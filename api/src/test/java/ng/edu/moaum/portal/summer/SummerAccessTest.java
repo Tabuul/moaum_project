@@ -130,6 +130,7 @@ class SummerAccessTest {
         assertThat(SummerAccess.verifiedByWord("RESULTS")).isEqualTo("Confirmed by your results");
         assertThat(SummerAccess.verifiedByWord("AUTHORISATION")).isEqualTo("Named by the Academic Office");
         assertThat(SummerAccess.verifiedByWord("OFFICER")).isEqualTo("Confirmed by the Academic Office");
+        assertThat(SummerAccess.verifiedByWord("ELECTIVE_POOL")).isEqualTo("Allowed as an elective of your programme");
         assertThat(SummerAccess.verifiedByWord(null)).isEmpty();
     }
 

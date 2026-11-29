@@ -182,6 +182,9 @@ class SummerController {
         out.put("fee", jdbc.sql("SELECT * FROM finance.summer_fee_for(:st, :s)").param("st", student).param("s", s).query().listOfRows().stream().findFirst().orElse(null));
         out.put("account", json(jdbc.sql("SELECT registration.summer_account(:st, :s)::text").param("st", student).param("s", s).query(String.class).single()));
         out.put("summary", json(jdbc.sql("SELECT registration.summer_summary(:st, :s)::text").param("st", student).param("s", s).query(String.class).single()));
+        // V793: the Total Credit Earned the portal calculates, the programme's requirement as the Academic Office recorded it (none when none
+        // is), what the Summer holds and the projection, and the credit-unit cap with what is left of it
+        out.put("tce", period == null ? null : json(jdbc.sql("SELECT registration.summer_tce(:st, :s)::text").param("st", student).param("s", s).query(String.class).single()));
         out.put("registered", registered(student, s));
         out.put("payments", jdbc.sql("""
                 SELECT r.reference, r.amount, r.purpose, r.confirmed_at, r.receipt_no, r.generated_at, r.expires_at
@@ -235,7 +238,8 @@ class SummerController {
                        coalesce(sel.basis, ch.basis, 'CARRY_OVER') AS basis,
                        sel.state AS verification, sel.verified_via,
                        CASE coalesce(sel.basis, ch.basis, 'CARRY_OVER') WHEN 'STUDENT_SELECTED' THEN 'Student-selected course'
-                                                                           WHEN 'AUTHORISED' THEN 'Authorised course' ELSE 'Carry-over' END AS category_label
+                                                                           WHEN 'AUTHORISED' THEN 'Authorised course'
+                                                                           WHEN 'ELECTIVE' THEN 'Elective course' ELSE 'Carry-over' END AS category_label
                   FROM registration.course_registration r
                   JOIN registration.entry e ON e.registration_id = r.id AND e.status NOT IN ('DROPPED', 'WITHDRAWN')
                   JOIN catalogue.offering o ON o.id = e.offering_id

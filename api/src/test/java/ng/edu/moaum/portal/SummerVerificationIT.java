@@ -67,7 +67,7 @@ class SummerVerificationIT {
      *  run's own with four core courses and an elective in its structure, the Bursary's fee published, and the Summer open */
     final class Scene {
         final String before, session, path, prog, dept, faculty, otherDept, otherFaculty, px, yy;
-        final String c1, c2, c3, c4, elective;
+        final String c1, c2, c3, c4, elective, outside;
         final int n;
         private final String beforeState, sessionState, previousCurrent;
 
@@ -110,6 +110,7 @@ class SummerVerificationIT {
             c3 = px + " 301";
             c4 = px + " 302";
             elective = px + " 405";
+            outside = px + " 406";
             it.db(() -> {
                 jdbc.sql("UPDATE policy.academic_session SET state = 'CLOSED' WHERE state = 'CURRENT'").update();
                 jdbc.sql("UPDATE policy.academic_session SET state = 'CLOSED' WHERE name = :n").param("n", before).update();
@@ -125,6 +126,9 @@ class SummerVerificationIT {
                     jdbc.sql("INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES (:c, :p, :l, :k) ON CONFLICT DO NOTHING")
                             .param("c", c[0]).param("p", prog).param("l", c[3]).param("k", c[4]).update();
                 }
+                // a live course no programme offers: outside every pool (V793: the programme's own elective is in the pool now)
+                jdbc.sql("INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES (:c, 'Summer Verification ' || :c, 2, 1, 400, :d, 'Elective', 'LIVE') ON CONFLICT (code) DO NOTHING")
+                        .param("c", outside).param("d", dept).update();
                 return null;
             });
             // the Bursary's fee, the Academic Office's period: the Summer is open
@@ -307,13 +311,17 @@ class SummerVerificationIT {
             // ── 1: a final-year student with no result at all reads the programme's courses of both semesters ──
             Map<String, Object> page = mine(ta, s);
             assertThat((Map<String, Object>) page.get("eligibility")).containsEntry("eligible", true).containsEntry("category", "FINAL_YEAR");
-            assertThat(coursesOf(page)).extracting(c -> c.get("course_code")).contains(s.c1, s.c2, s.c3, s.c4).doesNotContain(s.elective);
+            // V793: the programme's own elective is in the pool, apart: source ELECTIVE (it was never offered before)
+            assertThat(coursesOf(page)).extracting(c -> c.get("course_code")).contains(s.c1, s.c2, s.c3, s.c4, s.elective);
+            assertThat(row(page, s.elective)).containsEntry("source", "ELECTIVE").containsEntry("basis", "ELECTIVE").containsEntry("selectable", true);
+            assertThat(coursesOf(page)).filteredOn(c -> !"ELECTIVE".equals(c.get("source"))).extracting(c -> c.get("course_code")).doesNotContain(s.elective);
             assertThat(row(page, s.c1)).containsEntry("selectable", true).containsEntry("evidence", "NO_RESULT").containsEntry("source", "STRUCTURE").containsEntry("course_semester", 1);
             assertThat(row(page, s.c2)).containsEntry("course_semester", 2).containsEntry("level", 400);
             assertThat(page.get("registered")).isEqualTo(List.of());
 
             // the server, not the form, refuses a course outside the pool, too many at once, and more than the ceiling
-            ResponseEntity<Map> outside = select(ta, s, s.elective);
+            // (V793: the programme's own elective is in the pool now; a live course no programme of the student's offers is what stays outside it)
+            ResponseEntity<Map> outside = select(ta, s, s.outside);
             assertThat(outside.getStatusCode().value()).isEqualTo(422);
             assertThat(outside.getBody()).containsEntry("code", "SUMMER_COURSE_NOT_AVAILABLE");
             ResponseEntity<Map> nothing = select(ta, s, s.px + " 999");

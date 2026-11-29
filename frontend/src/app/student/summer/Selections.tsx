@@ -10,7 +10,7 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { useAct } from "../common";
 import {
   courseSemesterWord, evidenceWord, failedInWord, naira, num, originSourceWord, plural, registrationCategoryWord, registrationStatusWord, verificationTone,
-  verificationWord, viaWord, type MySummer, type SummerCourse,
+  selectionVerificationWord, viaWord, type MySummer, type SummerCourse,
 } from "@/lib/summer";
 
 /** the reply to a question the Office asked about a selection, at most 500 characters (POST /me/summer/note) */
@@ -62,8 +62,8 @@ export function Selections({ d, printHref }: { d: MySummer; printHref: string | 
               : c.status === "SELECTED" ? <Pil key={`r${c.course_code}`} kind="warn">{registrationStatusWord("SELECTED").toUpperCase()}</Pil>
               : <Pil key={`r${c.course_code}`} kind="grey">{registrationStatusWord(c.status).toUpperCase()}</Pil>,
             <span key={`v${c.course_code}`}>
-              {c.verification ? <Pil kind={verificationTone(c.verification)}>{verificationWord(c.verification)}</Pil> : <span className="sub2">—</span>}
-              {c.verification === "CONFIRMED_OUTSTANDING" && c.verified_via ? <span className="blk sub2">{viaWord(c.verified_via)}</span>
+              {c.verification ? <Pil kind={verificationTone(c.verification)}>{selectionVerificationWord(c)}</Pil> : <span className="sub2">—</span>}
+              {c.verification === "CONFIRMED_OUTSTANDING" && c.verified_via && c.basis !== "ELECTIVE" ? <span className="blk sub2">{viaWord(c.verified_via)}</span>
                 : c.verification === "PENDING_VERIFICATION" && c.evidence ? <span className="blk sub2">{evidenceWord(c.evidence)}</span> : null}
             </span>,
             <span key={`w${c.course_code}`}>

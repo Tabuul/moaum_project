@@ -12,10 +12,11 @@ import { onDay, when } from "../common";
 import { reasonHeader } from "@/lib/reason";
 import {
   categoryPill, courseSemesterWord, failedInWord, incompleteResultsNote, naira, nextStep, notEligibleWord, num, periodForSentence, periodWords, plural,
-  registrationCategoryWord, verificationTone, verificationWord, type MySummer,
+  registrationCategoryWord, selectionVerificationWord, verificationTone, type MySummer,
 } from "@/lib/summer";
 import { Breakdown } from "./Breakdown";
 import { Picker } from "./Picker";
+import { TcePanel } from "./Electives";
 import { Selections } from "./Selections";
 
 function Period({ d }: { d: MySummer }) {
@@ -58,7 +59,7 @@ function Registered({ d, name, number, printHref }: { d: MySummer; name: string;
         <span key={`s${r.course_code}`}>{courseSemesterWord({ both_semesters: false, course_semester: r.course_semester })}</span>,
         <span key={`f${r.course_code}`} className="sub2">{failedInWord({ original_session: r.original_session, original_semester: r.original_semester, basis: r.basis ?? "STUDENT_SELECTED" })}</span>,
         <span key={`g${r.course_code}`}>{r.basis ? registrationCategoryWord(r.basis) : r.category_label ?? "—"}</span>,
-        r.verification ? <Pil key={`v${r.course_code}`} kind={verificationTone(r.verification)}>{verificationWord(r.verification)}</Pil> : <span key={`v${r.course_code}`} className="sub2">—</span>,
+        r.verification ? <Pil key={`v${r.course_code}`} kind={verificationTone(r.verification)}>{selectionVerificationWord(r)}</Pil> : <span key={`v${r.course_code}`} className="sub2">—</span>,
         <span key={`l${r.course_code}`}>{r.lecturer ?? "Not yet allocated"}</span>,
         r.paid_reference ? <LinkBtn key={`p${r.course_code}`} kind="ghost" href={`/student/receipt/${encodeURIComponent(r.paid_reference)}`}>{r.receipt_no ?? "Receipt"}</LinkBtn>
           : <span key={`p${r.course_code}`} className="tnum t-xs">—</span>,
@@ -136,7 +137,7 @@ export function Summer({ d, paid = null, name, number, sessions = [] }: { d: MyS
       ) : null}
       <Period d={d} />
       {e?.eligible || took ? <Breakdown d={d} /> : null}
-      {e?.eligible && d.period.open_now ? <Picker d={d} sessions={sessions} /> : null}
+      {e?.eligible && d.period.open_now ? <Picker d={d} sessions={sessions} /> : (e?.eligible || took) ? <TcePanel d={d} /> : null}
       {e?.eligible || took ? <Selections d={d} printHref={printHref} /> : null}
       <Registered d={d} name={name} number={number} printHref={printHref} />
       {payments.length ? (

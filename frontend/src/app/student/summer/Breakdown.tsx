@@ -9,7 +9,7 @@ import { DTable } from "@/components/proto/DTable";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { notify } from "@/components/proto/Toast";
 import { PayByCard, useAct } from "../common";
-import { chargeLines, chargeStateWord, feeFormula, naira, num, plural, verificationTone, verificationWord, type MySummer } from "@/lib/summer";
+import { chargeLines, chargeStateWord, feeFormula, naira, num, plural, selectionVerificationWord, verificationTone, type MySummer } from "@/lib/summer";
 
 export function Breakdown({ d }: { d: MySummer }) {
   const { act, busy, problem } = useAct();
@@ -52,7 +52,7 @@ export function Breakdown({ d }: { d: MySummer }) {
           <DTable pageSize={0} noPrint cols={["Item", "Detail", "Amount|num", "State|mid"]} title="Summer Semester fees" rows={lines.map((l, i) => [
             <b key={`i${i}`} className="tnum">{l.kind === "PROGRAMME" ? "Programme fee" : l.code}</b>,
             <span key={`t${i}`} className="sub2">{l.kind === "PROGRAMME" ? "Charged once a Summer, with your first course" : (l.title ?? "")}
-              {l.kind === "COURSE" && l.verification ? <span className="blk"><Pil kind={verificationTone(l.verification)}>{verificationWord(l.verification).toUpperCase()}</Pil></span> : null}</span>,
+              {l.kind === "COURSE" && l.verification ? <span className="blk"><Pil kind={verificationTone(l.verification)}>{selectionVerificationWord({ basis: l.basis, verification: l.verification, verified_via: l.verifiedVia }).toUpperCase()}</Pil></span> : null}</span>,
             <span key={`a${i}`} className="tnum">{naira(l.amount)}</span>,
             <Pil key={`s${i}`} kind={l.state === "PAID" ? "ok" : l.state === "DUE" ? "warn" : "grey"}>{chargeStateWord(l.state).toUpperCase()}</Pil>,
           ])} foot={["Total", plural(lines.filter((l) => l.kind === "COURSE").length, "course"), <b key="t" className="tnum">{naira(total)}</b>, null]} />

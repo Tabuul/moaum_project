@@ -15,7 +15,7 @@ import { notify, notifyProblem } from "@/components/proto/Toast";
 import { day } from "@/lib/format";
 import {
   REVIEW_ACTION_WORD, categoryPill, chargeStateWord, evidenceTone, evidenceWord, failedInWord, naira, originSourceWord, registrationCategoryWord, reviewReasonWord, sessionPath,
-  verificationTone, verificationWord, viaWord, semesterWord, type SummerSelectionDetail, type SummerSelectionRow,
+  selectionVerificationWord, verificationTone, viaWord, semesterWord, type SummerSelectionDetail, type SummerSelectionRow,
 } from "@/lib/summer";
 import { call, read, type DeskResult } from "./deskApi";
 
@@ -77,7 +77,7 @@ export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChan
             <KvGrid cls="grid--3" pairs={[
               ["Course", <span key="c"><b className="tnum">{sel.course_code}</b> {sel.title ?? ""} · {sel.units ?? "—"} unit{sel.units === 1 ? "" : "s"}</span>],
               ["Owed in", <span key="o">{failedInWord(sel)}{sel.original_source ? <span className="blk sub2">{originSourceWord(sel.original_source)}</span> : null}</span>],
-              ["Status", <span key="s"><Pil kind={verificationTone(sel.state)}>{verificationWord(sel.state)}</Pil>{sel.verified_via ? <span className="blk sub2">{viaWord(sel.verified_via)}</span> : null}</span>],
+              ["Status", <span key="s"><Pil kind={verificationTone(sel.state)}>{selectionVerificationWord({ basis: sel.basis, verification: sel.state, verified_via: sel.verified_via })}</Pil>{sel.verified_via && sel.basis !== "ELECTIVE" ? <span className="blk sub2">{viaWord(sel.verified_via)}</span> : null}</span>],
               ["Result evidence", sel.evidence ? <Pil key="e" kind={evidenceTone(sel.evidence)}>{evidenceWord(sel.evidence)}</Pil> : "—"],
               ["Flag", sel.needs_review ? <Pil key="f" kind="warn">{reviewReasonWord(sel.review_flag, sel.basis)}</Pil> : "None"],
               ["Charge", d.charge ? <span key="ch" className="tnum">{chargeStateWord(d.charge.state)} · {naira(d.charge.amount)}{d.charge.receiptNo ? ` · receipt ${d.charge.receiptNo}` : ""}</span> : "No charge"],
@@ -99,7 +99,7 @@ export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChan
           {d.history.length ? (
             <DTable pageSize={0} noPrint cols={["When", "What", "By", "Reason or note", "Money"]} rows={d.history.map((h, i) => [
               <span key={`w${i}`} className="sub2 tnum">{day(h.at)}</span>,
-              <span key={`a${i}`}>{REVIEW_ACTION_WORD[h.action] ?? h.action}{h.to_state && h.from_state !== h.to_state ? <span className="blk sub2">{verificationWord(h.from_state)} → {verificationWord(h.to_state)}</span> : null}</span>,
+              <span key={`a${i}`}>{REVIEW_ACTION_WORD[h.action] ?? h.action}{h.to_state && h.from_state !== h.to_state ? <span className="blk sub2">{selectionVerificationWord({ basis: sel.basis, verification: h.from_state })} → {selectionVerificationWord({ basis: sel.basis, verification: h.to_state, verified_via: h.to_state !== "CONFIRMED_OUTSTANDING" ? null : h.via === "SYSTEM" ? "ELECTIVE_POOL" : h.via })}</span> : null}</span>,
               <span key={`b${i}`}>{h.actor_name ?? (h.via === "SYSTEM" ? "The portal" : h.via === "STUDENT" ? "The student" : h.actor_office ?? "—")}</span>,
               <span key={`r${i}`} className="sub2">{[h.reason, h.note].filter(Boolean).join(" · ") || "—"}</span>,
               <span key={`m${i}`} className="sub2">{h.money_effect === "CREDITED" ? `Credited ${naira(h.credit_amount)}` : h.money_effect === "CHARGE_CANCELLED" ? "Charge cancelled" : "—"}{h.removal_ref ? ` · ${h.removal_ref}` : ""}</span>,
@@ -111,7 +111,7 @@ export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChan
               <div className="eyebrow mt-3 mb-1">The student&rsquo;s other selections this Summer</div>
               <DTable pageSize={0} noPrint cols={["Course", "Title", "Status", "Result evidence"]} rows={d.others.map((o) => [
                 <b key={`c${o.selection_id}`} className="tnum">{o.course_code}</b>, <span key={`t${o.selection_id}`}>{o.title ?? "—"}</span>,
-                <Pil key={`s${o.selection_id}`} kind={verificationTone(o.state)}>{verificationWord(o.state)}</Pil>,
+                <Pil key={`s${o.selection_id}`} kind={verificationTone(o.state)}>{selectionVerificationWord({ basis: o.basis, verification: o.state })}</Pil>,
                 o.evidence ? <Pil key={`p${o.selection_id}`} kind={evidenceTone(o.evidence)}>{evidenceWord(o.evidence)}</Pil> : <span key={`p${o.selection_id}`} className="sub2">—</span>,
               ])} />
             </>

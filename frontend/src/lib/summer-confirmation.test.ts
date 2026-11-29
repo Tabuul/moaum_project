@@ -115,6 +115,22 @@ test("a student-selected course is never called a carry-over on the sheet", () =
   assert.ok(cells.every((l) => !/carry-?over/i.test(l)));
 });
 
+test("an elective is printed as an elective: nothing owed, never confirmed outstanding, and the sheet says what an elective is", () => {
+  primeInstitution(inst);
+  const c = confirmation({ rows: [row("BIO 311", { category_label: "Elective course", verification: "CONFIRMED_OUTSTANDING", verified_via: "ELECTIVE_POOL" })] });
+  const t = text(summerConfirmationPdf(c, inst, QR).finish());
+  const cells = t.split("\n").filter((l) => l.includes(" Tj")).map((l) => l.replace(/^.*\((.*)\) Tj.*$/, "$1"));
+  // the row says what it is (the category the server prints, "Elective course") and the verification column says "Elective", not the word of an owed course
+  assert.ok(cells.includes("BIO 311"));
+  assert.ok(cells.includes("Elective course"), "the category column");
+  assert.ok(cells.includes("Elective"), "the verification column");
+  assert.ok(!cells.some((l) => /confirmed outstanding/i.test(l) && l.includes("BIO")), "an elective is not called confirmed outstanding");
+  assert.ok(cells.some((l) => /nothing is owed for it/.test(l)), "the legend says what an elective is");
+  // an owed course on the same sheet keeps its own words and the legend is not printed for a sheet with no elective
+  const plain = text(summerConfirmationPdf(confirmation({ rows: [row("CSC 402")] }), inst, QR).finish());
+  assert.ok(!plain.includes("nothing is owed for it"));
+});
+
 test("a long list runs onto a second page with the table header again", () => {
   primeInstitution(inst);
   const rows = Array.from({ length: 70 }, (_, i) => row(`CSC ${String(100 + i)}`, { title: `Course number ${i}` }));

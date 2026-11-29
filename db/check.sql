@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 887
+\set EXPECTED 939
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -45776,9 +45776,9 @@ BEGIN
     GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
     IF v_err <> 'the V779 check undoes its writes' THEN RAISE; END IF;
   END;
-  PERFORM pg_temp.assert('V779: with no history a student reads the programme''s structure of both semesters to the final level, never an elective, a deficiency course, an ended or a SIWES course, with a failed course outside the structure; a passed course and one passed through its twin are not selectable, and one awaiting its result is selectable like any other (V787)',
+  PERFORM pg_temp.assert('V779, V793: with no history a student reads the programme''s structure of both semesters to the final level and, apart, the programme''s own electives (V793), never a deficiency course, an ended or a SIWES course, with a failed course outside the structure; a passed course and one passed through its twin are not selectable, and one awaiting its result is selectable like any other (V787)',
       coalesce(m_pool || ' | siwes ' || m_siwes = 'ZZV 101 100 STRUCTURE NO_RESULT yes, ZZV 102 100 STRUCTURE NO_RESULT yes, ZZV 201 200 STRUCTURE NO_RESULT yes, ZZV 202 200 STRUCTURE RESULT_AWAITED yes, '
-                   || 'ZZV 301 300 STRUCTURE NO_RESULT yes, MOAU-ZZV 420 400 STRUCTURE RESULT_PASSED PASSED, MOAU-ZZV 421 400 STRUCTURE NO_RESULT yes, '
+                   || 'ZZV 301 300 STRUCTURE NO_RESULT yes, ZZV 302 300 ELECTIVE NO_RESULT yes, MOAU-ZZV 420 400 STRUCTURE RESULT_PASSED PASSED, MOAU-ZZV 421 400 STRUCTURE NO_RESULT yes, '
                    || 'ZZV 401 400 CARRY_OVER RESULT_FAILED yes, ZZV 402 400 STRUCTURE RESULT_PASSED PASSED, ZZV 410 - CARRY_OVER RESULT_FAILED yes '
                    || '| siwes CARRY_OVER RESULT_FAILED SIWES_OWN_PAGE | SUMMER_COURSE_REFUSED siwes own page)', false),
       m_pool || ' | siwes ' || m_siwes);
@@ -48383,6 +48383,817 @@ BEGIN
         AND coalesce((SELECT p.prosrc LIKE '%registration.carryovers(p_student)%' AND p.prosrc LIKE '%catalogue.course_offer co%' AND p.prosrc LIKE '%c.state <> ''ENDED''%'
                        FROM pg_proc p WHERE p.oid = 'registration.student_class_candidates(uuid,integer)'::regprocedure), false),
         'registration.open_student_classes, registration.cce_gate and catalogue.cce_open_classes carry the V794 changes');
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- V793: electives in the Summer Semester — selectable within the credit load, the
+-- TCE shown, the pool set by the Academic Office. Seven blocks, each with its own
+-- made-up calendar (9950/9951 to 9963/9964), programmes (C979xx), courses (ZZV, ZZW)
+-- and students (ZZSUMMER), each undoing its writes. They stand on the V779 fixtures
+-- (pg_temp.v779_world, v779_student, v779_result).
+-- ═══════════════════════════════════════════════════════════════════════════
+-- a V779 world and, beside the programme, a second and a third programme of the department and the electives of the check:
+-- ZZW 220 (200 Level, 3 units) and ZZW 221 (200, 2) and ZZW 320 (400, 3) and ZZW 350 (400, 3, requires ZZV 101) of the programme, ZZW 310 of the second
+-- programme alone, a GST course (ZZW 330) and an ended course (ZZW 340) the programme lists as electives; the structure's own ZZV 302 (300 Level, 2 units)
+CREATE OR REPLACE FUNCTION pg_temp.v793_world(p_sp text, p_s text, p_prog text, p_prog_b text, p_prog_c text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE dept text; fac text;
+BEGIN
+    dept := pg_temp.v779_world(p_sp, p_s, p_prog);
+    SELECT faculty_code INTO fac FROM ref.programme WHERE code = p_prog;
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level, duration_years, matric_code) VALUES
+        (p_prog_b, 'B.Sc. Summer Check 793 B', dept, fac, 'UNDER GRADUATE', 0, 400, 4, 'ZSY'),
+        (p_prog_c, 'B.Sc. Summer Check 793 C', dept, fac, 'UNDER GRADUATE', 0, 400, 4, 'ZSZ');
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, both_semesters) VALUES
+        ('ZZW 220', 'Check elective two-twenty', 3, 1, 200, dept, 'Elective', 'LIVE', false),
+        ('ZZW 221', 'Check elective two-twenty-one', 2, 1, 200, dept, 'Elective', 'LIVE', false),
+        ('ZZW 310', 'Check elective of another programme', 2, 2, 300, dept, 'Elective', 'LIVE', false),
+        ('ZZW 320', 'Check elective three-twenty', 3, 1, 400, dept, 'Elective', 'LIVE', false),
+        ('ZZW 330', 'Check GST elective', 2, 1, 100, dept, 'GST', 'LIVE', false),
+        ('ZZW 340', 'Check ended elective', 2, 1, 300, dept, 'Elective', 'LIVE', false),
+        ('ZZW 350', 'Check elective with a prerequisite', 3, 2, 400, dept, 'Elective', 'LIVE', false);
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES
+        ('ZZW 220', p_prog, 200, 'Elective'), ('ZZW 221', p_prog, 200, 'Elective'), ('ZZW 320', p_prog, 400, 'Elective'),
+        ('ZZW 330', p_prog, 100, 'Elective'), ('ZZW 340', p_prog, 300, 'Elective'), ('ZZW 350', p_prog, 400, 'Elective'),
+        ('ZZW 310', p_prog_b, 300, 'Elective');
+    UPDATE catalogue.course SET state = 'ENDED', ended_on = current_date WHERE code = 'ZZW 340';
+    INSERT INTO catalogue.course_prerequisite (course_code, requires_code) VALUES ('ZZW 350', 'ZZV 101');
+    RETURN dept;
+END $$;
+-- who acts
+CREATE OR REPLACE FUNCTION pg_temp.v793_as(p_office text, p_actor uuid) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM set_config('moaum.actor_office', p_office, true);
+    PERFORM set_config('moaum.actor_id', p_actor::text, true);
+END $$;
+-- the electives of a student's Summer, as the pool reads them: code, level, selectable or why not
+CREATE OR REPLACE FUNCTION pg_temp.v793_elec(p_student uuid, p_session text) RETURNS text LANGUAGE sql AS $$
+    SELECT coalesce(string_agg(x.course_code || ' ' || coalesce(x.level::text, '-') || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END, ', ' ORDER BY x.course_code), '')
+      FROM registration.summer_selectable(p_student, p_session) x WHERE x.source = 'ELECTIVE'
+$$;
+-- the refusal of a call, as a code and what follows it
+CREATE OR REPLACE FUNCTION pg_temp.v793_try(p_student uuid, p_session text, p_courses text[]) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE j jsonb;
+BEGIN
+    j := registration.summer_select(p_student, p_session, p_courses);
+    RETURN 'selected ' || (j ->> 'selected');
+EXCEPTION WHEN check_violation THEN
+    RETURN split_part(SQLERRM, ':', 1) || CASE WHEN SQLERRM LIKE 'SUMMER_COURSE_REFUSED%' THEN ' (' || split_part(split_part(SQLERRM, '(', 2), ')', 1) || ')' ELSE '' END;
+END $$;
+
+-- ── V793 (1): what a student may select as an elective, within the credit load. In 9951/9952 (its Summer, results of 9950/9951), a four-year programme whose structure
+--          lists three electives of its own beside the structure's ZZV 302, a second programme's elective, a GST course, an ended course and one with a prerequisite:
+--          A at 400 Level has passed ZZW 220, failed ZZV 401 and holds ZZW 221 this session with its result awaited. The pool lists the programme's electives only (never
+--          the second programme's, the GST, the ended or the Deficiency course), the passed and the awaited one with their reasons; A selects two electives (confirmed by
+--          the pool, basis ELECTIVE, charged the Summer course fee), and the unrelated programme's, a passed, an awaited, a repeated, a GST and an ended elective are each
+--          refused with their own code; paid, the entries are of the type ELECTIVE; with a Summer maximum of six units a third elective is refused by the credit load,
+--          an owed course is not, and the cap is the policy's maximum, tightened by the Summer's and never loosened by it. The block undoes its writes. ──
+DO $$
+DECLARE
+    SP text := '9950/9951'; S text := '9951/9952'; who uuid := gen_random_uuid(); prog text := 'C97950'; dept text;
+    a uuid; j jsonb; ref1 text; v_err text; msg text;
+    m_pool text; m_other int; m_sel text; m_hist1 text; m_hist2 text; m_refuse text; m_money text; m_entries text; m_cap text; m_owed text; m_cap2 text; m_hist_regs int; m_hist_regs2 int;
+    m_review int; m_prereq text; m_prereq2 text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V793', true);
+    dept := pg_temp.v793_world(SP, S, prog, 'C97951', 'C97952');
+    a := pg_temp.v779_student('995001', prog, SP, 400);
+    PERFORM pg_temp.v779_result(a, 'ZZW 220', SP, 1, 25, 40);
+    PERFORM pg_temp.v779_result(a, 'ZZV 401', SP, 1, 10, 15);
+    PERFORM pg_temp.v779_result(a, 'ZZW 221', S, 1, 10, 10, 'GRADED', false);
+    m_hist1 := (SELECT md5(coalesce(string_agg(r::text, '|' ORDER BY r::text), '')) FROM assessment.student_results(a) r WHERE NOT (r.session = S AND r.semester = 3));
+    m_hist_regs := (SELECT count(*) FROM registration.course_registration WHERE student_id = a);
+    m_pool := pg_temp.v793_elec(a, S);
+    m_other := (SELECT count(*) FROM registration.summer_selectable(a, S) x WHERE x.source <> 'ELECTIVE');
+    -- the student selects
+    PERFORM pg_temp.v793_as('student', a);
+    m_refuse := pg_temp.v793_try(a, S, ARRAY['ZZW 310']) || ',' || pg_temp.v793_try(a, S, ARRAY['ZZW 220']) || ',' || pg_temp.v793_try(a, S, ARRAY['ZZW 221']) || ','
+             || pg_temp.v793_try(a, S, ARRAY['ZZW 330']) || ',' || pg_temp.v793_try(a, S, ARRAY['ZZW 340']) || ',' || pg_temp.v793_try(a, S, ARRAY['ZZV 303']);
+    j := registration.summer_select(a, S, ARRAY['ZZV 302', 'zzw  320']);
+    m_sel := (SELECT string_agg(x.course_code || ' ' || x.basis || ' ' || x.state || ' ' || coalesce(x.verified_via, '-') || ' ' || x.units, ', ' ORDER BY x.course_code)
+                FROM registration.summer_selection x WHERE x.student_id = a);
+    m_review := (SELECT count(*) FROM registration.summer_selection_review v JOIN registration.summer_selection x ON x.id = v.selection_id
+                  WHERE x.student_id = a AND v.action = 'CONFIRMED' AND v.via = 'SYSTEM' AND v.to_state = 'CONFIRMED_OUTSTANDING');
+    m_refuse := m_refuse || ',' || pg_temp.v793_try(a, S, ARRAY['ZZV 302']);
+    m_money := (j ->> 'due') || ' formula ' || (registration.summer_summary(a, S) -> 'formula' ->> 'total');
+    -- paid, the registration is made and the entries are electives
+    ref1 := registration.summer_reference(a, S);
+    PERFORM pg_temp.v793_as('bursar', who);
+    PERFORM finance.confirm_payment(ref1, 'Bank transfer', 'check V793');
+    m_entries := (SELECT string_agg(o.course_code || ' ' || e.entry_type || ' ' || e.units || ' ' || e.status, ', ' ORDER BY o.course_code)
+                    FROM registration.course_registration cr JOIN registration.entry e ON e.registration_id = cr.id JOIN catalogue.offering o ON o.id = e.offering_id
+                   WHERE cr.student_id = a AND cr.session = S AND cr.semester = 3);
+    -- the credit load: the Summer's maximum of six units, the electives held are five
+    PERFORM pg_temp.v793_as('academic', who);
+    m_cap := (registration.summer_unit_cap(a, S))::text;
+    PERFORM registration.summer_set_electives(S, true, 6, 'a Summer maximum of six units for the check');
+    PERFORM pg_temp.v793_as('student', a);
+    m_cap := m_cap || ' then ' || registration.summer_unit_cap(a, S) || ' | ' || pg_temp.v793_try(a, S, ARRAY['ZZW 350']);
+    m_owed := pg_temp.v793_try(a, S, ARRAY['ZZV 401']) || ' | after it ' || pg_temp.v793_try(a, S, ARRAY['ZZW 350']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_set_electives(S, true, 40, 'a Summer maximum of forty units, above the policy');
+    m_cap2 := registration.summer_unit_cap(a, S) || ' vs policy ' || (SELECT l.max_units FROM policy.level_limit l WHERE l.level = 400);
+    PERFORM registration.summer_set_electives(S, true, NULL, 'no Summer maximum of its own for the check');
+    m_cap2 := m_cap2 || ' | none ' || registration.summer_unit_cap(a, S);
+    -- prerequisites, where the Academic Office enforces them, hold an elective
+    m_prereq := pg_temp.v793_elec(a, S);
+    PERFORM registration.set_prerequisite_mode('ENFORCED', 'check V793 enforces prerequisites');
+    m_prereq2 := pg_temp.v793_elec(a, S);
+    PERFORM registration.set_prerequisite_mode('ADVISORY', 'check V793 puts it back');
+    m_hist2 := (SELECT md5(coalesce(string_agg(r::text, '|' ORDER BY r::text), '')) FROM assessment.student_results(a) r WHERE NOT (r.session = S AND r.semester = 3));
+    m_hist_regs2 := (SELECT count(*) FROM registration.course_registration WHERE student_id = a AND NOT (session = S AND semester = 3));
+    msg := 'done';
+    RAISE EXCEPTION 'the V793 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V793 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V793: the pool of electives is the programme''s own Elective offers up to the student''s level — a passed one and one held this session with its result awaited are shown with their reasons — and never another programme''s, a GST, an ended or a Deficiency course; the structure''s compulsory courses are the seven they were',
+      coalesce(m_pool = 'ZZV 302 300 yes, ZZW 220 200 PASSED, ZZW 221 200 ELECTIVE_RESULT_AWAITED, ZZW 320 400 yes, ZZW 350 400 yes' AND m_other = 7, false), m_pool || ' | ' || coalesce(m_other::text, '-'));
+  PERFORM pg_temp.assert('V793: an elective is the selection''s own basis, confirmed by the pool at the course''s units with one row of history, never pending the Academic Office; the same course again is refused as already selected',
+      coalesce(m_sel = 'ZZV 302 ELECTIVE CONFIRMED_OUTSTANDING ELECTIVE_POOL 2, ZZW 320 ELECTIVE CONFIRMED_OUTSTANDING ELECTIVE_POOL 3' AND m_review = 2, false), m_sel || ' | ' || coalesce(m_review::text, '-'));
+  PERFORM pg_temp.assert('V793: another programme''s elective, a passed one, one whose result this session is awaited, a GST, an ended and a Deficiency course are each refused with their own code, and so is a second selection of one held',
+      coalesce(m_refuse = 'SUMMER_COURSE_NOT_AVAILABLE,SUMMER_COURSE_REFUSED (passed),SUMMER_COURSE_REFUSED (elective result awaited),SUMMER_COURSE_NOT_AVAILABLE,'
+                       || 'SUMMER_COURSE_NOT_AVAILABLE,SUMMER_COURSE_NOT_AVAILABLE,SUMMER_COURSE_REFUSED (already selected)', false), m_refuse);
+  PERFORM pg_temp.assert('V793: ₦50,000 + 2 × ₦5,000 is owed for two electives (the Summer course fee like any course); paid, the entries are of the type ELECTIVE at the courses'' units, approved by the payment',
+      coalesce(m_money = '60000.00 formula 60000.00' AND m_entries = 'ZZV 302 ELECTIVE 2 APPROVED, ZZW 320 ELECTIVE 3 APPROVED', false), m_money || ' | ' || coalesce(m_entries, '-'));
+  PERFORM pg_temp.assert('V793: under a Summer maximum of six units a student holding five refuses a third elective of three units (SUMMER_UNIT_CEILING) while a call of an owed course alone is judged as before; the cap is the policy''s maximum, tightened and never loosened by the Summer''s',
+      coalesce(m_cap = '24 then 6 | SUMMER_UNIT_CEILING' AND m_owed = 'selected 1 | after it SUMMER_UNIT_CEILING' AND m_cap2 = '24 vs policy 24 | none 24', false), m_cap || ' | ' || coalesce(m_owed, '-') || ' | ' || coalesce(m_cap2, '-'));
+  PERFORM pg_temp.assert('V793: an elective whose prerequisite is not passed is offered under advisory prerequisites and held with its reason where the Academic Office enforces them',
+      coalesce(m_prereq LIKE '%ZZW 350 400 yes' AND m_prereq2 LIKE '%ZZW 350 400 ELECTIVE_PREREQUISITE', false), coalesce(m_prereq, '-') || ' | ' || coalesce(m_prereq2, '-'));
+  PERFORM pg_temp.assert('V793: selecting and paying electives leaves every result and every earlier registration of the student as it was',
+      coalesce(m_hist1 IS NOT NULL AND m_hist1 = m_hist2 AND m_hist_regs = m_hist_regs2, false), coalesce(m_hist1, '-') || ' | ' || coalesce(m_hist2, '-') || ' | ' || coalesce(m_hist_regs::text, '-') || '/' || coalesce(m_hist_regs2::text, '-'));
+END $$;
+
+-- the code a statement is refused with, or ok
+CREATE OR REPLACE FUNCTION pg_temp.v793_code(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE p_sql;
+    RETURN 'ok';
+EXCEPTION WHEN OTHERS THEN
+    RETURN split_part(SQLERRM, ':', 1);
+END $$;
+
+-- ── V793 (2): the Academic Office sets the pool. In 9953/9954, a student of the programme (B), of the second programme (C) and of a third with no electives of its own (E),
+--          all at 400 Level: a rule ALLOWing the second programme's ZZW 310 for E's programme brings it to E and to no one else; a department rule at 300 Level does not reach
+--          a student at 400 and the same rule at 400 does; a DENY removes the programme's own ZZV 302 for B and its withdrawal gives it back; a University rule reaches all; where the
+--          Summer offers no electives none is offered, while the compulsory courses and an elective already selected stand; and the setters refuse what they should, each with its
+--          own code, to anyone but the Academic Office or the Registry. The block undoes its writes. ──
+DO $$
+DECLARE
+    SP text := '9952/9953'; S text := '9953/9954'; who uuid := gen_random_uuid(); prog text := 'C97953'; progb text := 'C97954'; progc text := 'C97955'; dept text; fac text;
+    b uuid; c uuid; e uuid; r1 uuid; r2 uuid; r3 uuid; r4 uuid; r5 uuid; v_err text; msg text;
+    m0 text; m1 text; m2 text; m3 text; m4 text; m5 text; m6 text; m7 text; m8 text; m_closed text; m_other int; m_refuse text; m_aud int;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V793', true);
+    dept := pg_temp.v793_world(SP, S, prog, progb, progc);
+    SELECT faculty_code INTO fac FROM ref.programme WHERE code = prog;
+    b := pg_temp.v779_student('995201', prog, SP, 400);
+    c := pg_temp.v779_student('995202', progb, SP, 400);
+    e := pg_temp.v779_student('995203', progc, SP, 400);
+    m0 := pg_temp.v793_elec(b, S) || ' | ' || pg_temp.v793_elec(c, S) || ' | ' || pg_temp.v793_elec(e, S);
+    r1 := registration.summer_elective_rule_set(S, 'ZZW 310', 'ALLOW', 'PROGRAMME', progc, NULL, 'the third programme may take it');
+    m1 := pg_temp.v793_elec(b, S) || ' | ' || pg_temp.v793_elec(c, S) || ' | ' || pg_temp.v793_elec(e, S);
+    r2 := registration.summer_elective_rule_set(S, 'ZZW 310', 'ALLOW', 'DEPARTMENT', dept, 300, 'the department''s 300 Level students may take it');
+    m2 := pg_temp.v793_elec(b, S);
+    r3 := registration.summer_elective_rule_set(S, 'ZZW 310', 'ALLOW', 'DEPARTMENT', dept, 400, 'the department''s 400 Level students may take it');
+    m3 := pg_temp.v793_elec(b, S);
+    r4 := registration.summer_elective_rule_set(S, 'ZZV 302', 'DENY', 'PROGRAMME', prog, NULL, 'withdrawn for this programme for the check');
+    m4 := pg_temp.v793_elec(b, S) || ' | ' || (SELECT string_agg(o.course_code || ' ' || o.state, ',' ORDER BY o.course_code) FROM registration.summer_elective_offered(S, prog) o WHERE o.course_code IN ('ZZV 302', 'ZZW 320'));
+    PERFORM registration.summer_elective_rule_withdraw(r4, 'the programme takes it again, for the check');
+    m5 := pg_temp.v793_elec(b, S) || ' | ' || (SELECT string_agg(o.course_code || ' ' || o.state, ',' ORDER BY o.course_code) FROM registration.summer_elective_offered(S, prog) o WHERE o.course_code IN ('ZZV 302', 'ZZW 320'));
+    r5 := registration.summer_elective_rule_set(S, 'ZZW 320', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'every undergraduate may take it');
+    m6 := pg_temp.v793_elec(c, S) || ' | ' || pg_temp.v793_elec(e, S);
+    -- the Summer offers no electives: the compulsory courses and a selection already made stand
+    PERFORM pg_temp.v793_as('student', b);
+    PERFORM registration.summer_select(b, S, ARRAY['ZZV 302']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_set_electives(S, false, NULL, 'no electives this Summer, for the check');
+    m_closed := pg_temp.v793_elec(b, S) || ' | ' || pg_temp.v793_elec(c, S) || ' | ' || pg_temp.v793_elec(e, S);
+    m_other := (SELECT count(*) FROM registration.summer_selectable(b, S) x WHERE x.source <> 'ELECTIVE');
+    PERFORM pg_temp.v793_as('student', b);
+    m_closed := m_closed || ' | ' || pg_temp.v793_try(b, S, ARRAY['ZZW 320']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_set_electives(S, true, NULL, 'electives again, for the check');
+    -- what the setters refuse
+    m_refuse := pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 999', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'a course of no catalogue')$q$, S))
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 330', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'a GST course is no elective')$q$, S))
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 320', 'ALLOW', 'PROGRAMME', 'NOPROG', NULL, 'a programme that is not there')$q$, S))
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 320', 'ALLOW', 'UNIVERSITY', 'X', NULL, 'the University takes no code')$q$, S))
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 320', 'ALLOW', 'PROGRAMME', %L, 250, 'a level that is none')$q$, S, prog))
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 320', 'ALLOW', 'PROGRAMME', %L, NULL, 'short')$q$, S, prog))
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 320', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'the same rule twice')$q$, S))
+        || ',' || pg_temp.v793_code($q$SELECT registration.summer_elective_rule_set('9990/9991', 'ZZW 320', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'a Summer that is not set')$q$)
+        || ',' || pg_temp.v793_code($q$SELECT registration.summer_elective_rule_withdraw(gen_random_uuid(), 'a rule that is not there')$q$)
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_set_electives(%L, true, 61, 'sixty-one units is too many')$q$, S));
+    PERFORM pg_temp.v793_as('student', b);
+    m_refuse := m_refuse || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 320', 'DENY', 'UNIVERSITY', NULL, NULL, 'a student has no say here')$q$, S))
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_set_electives(%L, false, NULL, 'a student has no say here')$q$, S))
+        || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_withdraw(%L, 'a student has no say here')$q$, r5));
+    PERFORM pg_temp.v793_as('academic', who);
+    m_aud := (SELECT count(*) FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgname LIKE 'trg_audit%'
+                 AND t.tgrelid IN ('registration.summer_elective_rule'::regclass, 'catalogue.programme_tce_requirement'::regclass));
+    msg := 'done';
+    RAISE EXCEPTION 'the V793 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V793 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V793: with no rule the programme''s own electives are its students'' alone (the second programme''s elective is its students'' only, the third programme has none); a rule allowing a course for a programme brings it to that programme''s students and no one else''s, with no level of its own',
+      coalesce(m0 = 'ZZV 302 300 yes, ZZW 220 200 yes, ZZW 221 200 yes, ZZW 320 400 yes, ZZW 350 400 yes | ZZW 310 300 yes | '
+               AND m1 = 'ZZV 302 300 yes, ZZW 220 200 yes, ZZW 221 200 yes, ZZW 320 400 yes, ZZW 350 400 yes | ZZW 310 300 yes | ZZW 310 - yes', false), coalesce(m0, '-') || ' || ' || coalesce(m1, '-'));
+  PERFORM pg_temp.assert('V793: a department rule for 300 Level does not reach a student of 400 Level and the same rule for 400 does, with no level of its own on the course',
+      coalesce(m2 NOT LIKE '%ZZW 310%' AND m3 LIKE '%ZZW 220 200 yes, ZZW 221 200 yes, ZZW 310 - yes, ZZW 320 400 yes%', false), coalesce(m2, '-') || ' | ' || coalesce(m3, '-'));
+  PERFORM pg_temp.assert('V793: a DENY removes the programme''s own elective from its students and shows on the programme''s list as withdrawn by a rule; withdrawing the rule gives it back',
+      coalesce(m4 NOT LIKE 'ZZV 302 300%' AND m4 LIKE '% | ZZV 302 DENIED,ZZW 320 AVAILABLE' AND m5 LIKE 'ZZV 302 300 yes%' AND m5 LIKE '% | ZZV 302 AVAILABLE,ZZW 320 AVAILABLE', false),
+      coalesce(m4, '-') || ' || ' || coalesce(m5, '-'));
+  PERFORM pg_temp.assert('V793: a University rule reaches the students of every programme',
+      coalesce(m6 = 'ZZW 310 300 yes, ZZW 320 - yes | ZZW 310 - yes, ZZW 320 - yes', false), coalesce(m6, '-'));
+  PERFORM pg_temp.assert('V793: where the Summer offers no electives none is offered and none is selected, the compulsory courses are as they were and an elective already selected stands',
+      coalesce(m_closed = 'ZZV 302 - ALREADY_SELECTED |  |  | SUMMER_COURSE_NOT_AVAILABLE' AND m_other = 7, false), coalesce(m_closed, '-') || ' | ' || coalesce(m_other::text, '-'));
+  PERFORM pg_temp.assert('V793: the setters refuse an unknown course, a GST course, an unknown programme, a code for the whole University, a level that is none, a short reason, the same rule twice, a Summer not set, a rule that is not there and a maximum of sixty-one units, each with its own code, and a student is refused all three acts',
+      coalesce(m_refuse = 'SUMMER_ELECTIVE_COURSE,SUMMER_ELECTIVE_COURSE,SUMMER_ELECTIVE_SCOPE,SUMMER_ELECTIVE_SCOPE,SUMMER_ELECTIVE_LEVEL,SUMMER_REASON,SUMMER_ELECTIVE_RULE_EXISTS,NO_SUMMER,'
+                       || 'SUMMER_ELECTIVE_RULE,SUMMER_UNITS_RANGE,SUMMER_OFFICE,SUMMER_OFFICE,SUMMER_OFFICE', false), m_refuse);
+  PERFORM pg_temp.assert('V793: the rules and the programmes'' credit requirements are audited like every table of the register',
+      coalesce(m_aud >= 2, false), coalesce(m_aud::text, '-'));
+END $$;
+
+-- ── V793 (3): the Total Credit Earned. In 9955/9956, T at 400 Level has passed two courses of three units (a TCE of six) and failed a third. With no requirement recorded
+--          none is shown, no remainder is given and the projection is the TCE plus the units the Summer holds; with the Academic Office's requirement for the programme the
+--          remainder and the projection follow it, a curriculum's own row winning over the programme's; the projection moves when an elective is taken off; and only the Academic
+--          Office or the Registry records one, with the document that states it. The block undoes its writes. ──
+DO $$
+DECLARE
+    SP text := '9954/9955'; S text := '9955/9956'; who uuid := gen_random_uuid(); prog text := 'C97956'; dept text; pg text;
+    t uuid; v_err text; msg text; j jsonb; m1 text; m2 text; m3 text; m4 text; m5 text; m6 text; m_refuse text; m_hist1 text; m_hist2 text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V793', true);
+    dept := pg_temp.v793_world(SP, S, prog, 'C97957', 'C97958');
+    t := pg_temp.v779_student('995301', prog, SP, 400);
+    PERFORM pg_temp.v779_result(t, 'ZZV 101', SP, 1, 25, 40);
+    PERFORM pg_temp.v779_result(t, 'ZZV 102', SP, 2, 25, 40);
+    PERFORM pg_temp.v779_result(t, 'ZZV 401', SP, 1, 10, 15);
+    m_hist1 := (SELECT md5(coalesce(string_agg(r::text, '|' ORDER BY r::text), '')) FROM assessment.student_results(t) r WHERE NOT (r.session = S AND r.semester = 3));
+    -- no requirement is recorded: none is shown
+    j := registration.summer_tce(t, S);
+    m1 := (j ->> 'current') || ' req ' || coalesce(j ->> 'requirement', 'none') || ' remaining ' || coalesce(j ->> 'remaining', 'none') || ' met ' || coalesce(j ->> 'met', 'none')
+          || ' projected ' || (j ->> 'projected') || ' cap ' || (j ->> 'cap') || ' open ' || (j ->> 'electivesOpen');
+    -- the student holds two electives and an owed course
+    PERFORM pg_temp.v793_as('student', t);
+    PERFORM registration.summer_select(t, S, ARRAY['ZZV 302', 'ZZW 320', 'ZZV 401']);
+    j := registration.summer_tce(t, S);
+    m2 := 'electives ' || (j ->> 'electiveUnits') || '/' || (j ->> 'electiveCourses') || ' other ' || (j ->> 'otherUnits') || '/' || (j ->> 'otherCourses') || ' projected ' || (j ->> 'projected')
+          || ' held ' || (j ->> 'unitsHeld') || ' registered ' || (j ->> 'registeredUnits') || ' req ' || coalesce(j ->> 'requirement', 'none');
+    -- the Academic Office records the requirement
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM catalogue.set_programme_tce_requirement(prog, NULL, 130, 'Programme document, all curricula', 'recorded for the check');
+    j := registration.summer_tce(t, S);
+    m3 := (j -> 'requirement' ->> 'units') || ' ' || (j -> 'requirement' ->> 'reference') || ' remaining ' || (j ->> 'remaining') || ' met ' || (j ->> 'met')
+          || ' projected ' || (j ->> 'projected') || ' projectedRemaining ' || (j ->> 'projectedRemaining') || ' projectedMet ' || (j ->> 'projectedMet');
+    -- a curriculum's own row wins over the programme's
+    UPDATE people.student SET curriculum_version = 'BMAS' WHERE id = t;
+    PERFORM catalogue.set_programme_tce_requirement(prog, 'BMAS', 12, 'BMAS minimum for the programme', 'the curriculum''s own figure');
+    j := registration.summer_tce(t, S);
+    m4 := (j -> 'requirement' ->> 'units') || ' ' || (j -> 'requirement' ->> 'curriculum') || ' remaining ' || (j ->> 'remaining') || ' met ' || (j ->> 'met')
+          || ' projectedRemaining ' || (j ->> 'projectedRemaining') || ' projectedMet ' || (j ->> 'projectedMet');
+    PERFORM catalogue.set_programme_tce_requirement(prog, 'BMAS', 6, 'BMAS minimum for the programme, revised', 'the figure is revised');
+    j := registration.summer_tce(t, S);
+    m5 := (j -> 'requirement' ->> 'units') || ' remaining ' || (j ->> 'remaining') || ' met ' || (j ->> 'met') || ' | rows ' || (SELECT count(*) FROM catalogue.programme_tce_requirement WHERE programme_code = prog);
+    -- taking an elective off moves the projection
+    PERFORM pg_temp.v793_as('student', t);
+    PERFORM registration.summer_unselect(t, S, 'ZZW 320');
+    j := registration.summer_tce(t, S);
+    m6 := 'electives ' || (j ->> 'electiveUnits') || ' projected ' || (j ->> 'projected') || ' held ' || (j ->> 'unitsHeld');
+    -- who records it, and what
+    SELECT code INTO pg FROM ref.programme WHERE category <> 'UNDER GRADUATE' ORDER BY code LIMIT 1;
+    m_refuse := pg_temp.v793_code(format($q$SELECT catalogue.set_programme_tce_requirement(%L, NULL, 120, 'a document', 'a student has no say here')$q$, prog));
+    PERFORM pg_temp.v793_as('academic', who);
+    m_refuse := m_refuse || ',' || pg_temp.v793_code(format($q$SELECT catalogue.set_programme_tce_requirement(%L, NULL, 0, 'a document', 'no units at all')$q$, prog))
+        || ',' || pg_temp.v793_code(format($q$SELECT catalogue.set_programme_tce_requirement(%L, NULL, 120, '', 'no document named')$q$, prog))
+        || ',' || pg_temp.v793_code(format($q$SELECT catalogue.set_programme_tce_requirement(%L, 'XYZ', 120, 'a document', 'a curriculum that is none')$q$, prog))
+        || ',' || pg_temp.v793_code(format($q$SELECT catalogue.set_programme_tce_requirement(%L, NULL, 120, 'a document', 'a postgraduate programme')$q$, coalesce(pg, 'NOPROG')))
+        || ',' || pg_temp.v793_code(format($q$SELECT catalogue.set_programme_tce_requirement(%L, NULL, 120, 'a document', 'short')$q$, prog))
+        || ',' || pg_temp.v793_code($q$SELECT catalogue.clear_programme_tce_requirement(gen_random_uuid(), 'a requirement not there')$q$);
+    PERFORM catalogue.clear_programme_tce_requirement((SELECT id FROM catalogue.programme_tce_requirement WHERE programme_code = prog AND curriculum IS NULL), 'the programme''s own figure removed, for the check');
+    m_refuse := m_refuse || ',' || coalesce((SELECT 'cleared ' || count(*) FROM catalogue.programme_tce_requirement WHERE programme_code = prog), '-');
+    m_hist2 := (SELECT md5(coalesce(string_agg(r::text, '|' ORDER BY r::text), '')) FROM assessment.student_results(t) r WHERE NOT (r.session = S AND r.semester = 3));
+    msg := 'done';
+    RAISE EXCEPTION 'the V793 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V793 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V793: with no requirement recorded the student''s TCE is the six units the results give, no requirement and no remainder are shown (never one of the portal''s own), and the projection is the TCE itself',
+      coalesce(m1 = '6 req none remaining none met none projected 6 cap 24 open true', false), coalesce(m1, '-'));
+  PERFORM pg_temp.assert('V793: two electives of five units and an owed course of three are held in the Summer: the projection is the six units earned plus eight, as many units are held, none is registered before payment',
+      coalesce(m2 = 'electives 5/2 other 3/1 projected 14 held 8 registered 0 req none', false), coalesce(m2, '-'));
+  PERFORM pg_temp.assert('V793: the programme''s recorded requirement gives the remainder (130 less the six earned), the projection (14) and what is still to earn after it, and says it is not yet met',
+      coalesce(m3 = '130 Programme document, all curricula remaining 124 met false projected 14 projectedRemaining 116 projectedMet false', false), coalesce(m3, '-'));
+  PERFORM pg_temp.assert('V793: a curriculum''s own requirement wins over the programme''s; the requirement is met once the TCE reaches it, and recording it again replaces it and leaves one row',
+      coalesce(m4 = '12 BMAS remaining 6 met false projectedRemaining 0 projectedMet true' AND m5 = '6 remaining 0 met true | rows 2', false), coalesce(m4, '-') || ' | ' || coalesce(m5, '-'));
+  PERFORM pg_temp.assert('V793: taking an elective off the selection takes its units off the projection and off what is held',
+      coalesce(m6 = 'electives 2 projected 11 held 5', false), coalesce(m6, '-'));
+  PERFORM pg_temp.assert('V793: only the Academic Office or the Registry records a requirement, for an undergraduate programme, a known curriculum, 1 to 400 units, with the document that states it and a reason; one is removed with a reason',
+      coalesce(m_refuse = 'TCE_OFFICE,TCE_UNITS,TCE_REFERENCE,TCE_CURRICULUM,TCE_PROGRAMME,SUMMER_REASON,TCE_UNKNOWN,cleared 1', false), coalesce(m_refuse, '-'));
+  PERFORM pg_temp.assert('V793: recording a requirement and holding electives leave the student''s results exactly as they were',
+      coalesce(m_hist1 IS NOT NULL AND m_hist1 = m_hist2, false), coalesce(m_hist1, '-') || ' | ' || coalesce(m_hist2, '-'));
+END $$;
+
+-- ── V793 (4): eligibility, the Academic Office's say, the pass that comes after, and the report. In 9957/9958, F at 200 Level, neither final-year nor spillover, is refused an
+--          elective as a compulsory course (SUMMER_NOT_ELIGIBLE); H and K at 400 Level select electives and owed or compulsory courses and pay; the elective report holds the
+--          electives apart from every other course by group, the queue lists the students who selected electives, the Academic Office's reopening and confirming of an
+--          elective leaves its entry an elective and its rejection withdraws the entry and holds the fee as a credit; and a pass published after an elective was selected takes it
+--          back. The block undoes its writes. ──
+DO $$
+DECLARE
+    SP text := '9956/9957'; S text := '9957/9958'; who uuid := gen_random_uuid(); prog text := 'C97959'; dept text;
+    f uuid; h uuid; k uuid; v_err text; msg text; j jsonb; ref text; sel_h uuid; sel_k uuid; m_f text; m_rep text; m_rep2 text; m_rep3 text; m_q text; m_v1 text; m_v2 text; m_v3 text; m_pass text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V793', true);
+    dept := pg_temp.v793_world(SP, S, prog, 'C97960', 'C97961');
+    f := pg_temp.v779_student('995401', prog, SP, 200);
+    h := pg_temp.v779_student('995402', prog, SP, 400);
+    k := pg_temp.v779_student('995403', prog, SP, 400);
+    PERFORM pg_temp.v779_result(h, 'ZZV 401', SP, 1, 10, 15);
+    -- not eligible: an elective is no easier to take than any other course
+    PERFORM pg_temp.v793_as('student', f);
+    m_f := pg_temp.v793_try(f, S, ARRAY['ZZV 302']) || ',' || pg_temp.v793_try(f, S, ARRAY['ZZV 101']);
+    -- H takes an elective and an owed course; K an elective and a compulsory course chosen from the structure
+    PERFORM pg_temp.v793_as('student', h);
+    PERFORM registration.summer_select(h, S, ARRAY['ZZV 302', 'ZZV 401']);
+    ref := registration.summer_reference(h, S);
+    PERFORM pg_temp.v793_as('bursar', who);
+    PERFORM finance.confirm_payment(ref, 'Bank transfer', 'check V793 h');
+    PERFORM pg_temp.v793_as('student', k);
+    PERFORM registration.summer_select(k, S, ARRAY['ZZW 320', 'ZZV 301']);
+    ref := registration.summer_reference(k, S);
+    PERFORM pg_temp.v793_as('bursar', who);
+    PERFORM finance.confirm_payment(ref, 'Bank transfer', 'check V793 k');
+    -- the report, apart
+    PERFORM pg_temp.v793_as('academic', who);
+    SELECT x.students_selecting || '/' || x.students_electives || '/' || x.students_other || ' el ' || x.elective_courses || '/' || x.elective_units || '/' || x.elective_registered_courses || '/' || x.elective_registered_units
+           || '/' || x.elective_fees_paid || '/' || x.elective_fees_due || ' other ' || x.other_courses || '/' || x.other_units || '/' || x.other_registered_courses || '/' || x.other_registered_units
+           || '/' || x.other_fees_paid || '/' || x.other_fees_due INTO m_rep FROM registration.summer_elective_report(S, 'ALL', NULL, NULL, NULL, NULL) x;
+    SELECT string_agg(x.group_code || ':' || x.elective_courses || '/' || x.other_courses, ',' ORDER BY x.group_code) INTO m_rep2 FROM registration.summer_elective_report(S, 'COURSE', NULL, NULL, NULL, NULL) x;
+    SELECT string_agg(x.group_code || ':' || x.students_electives, ',') INTO m_rep3 FROM registration.summer_elective_report(S, 'PROGRAMME', NULL, NULL, 'C97960', NULL) x;
+    m_rep3 := coalesce(m_rep3, 'none') || ' | ' || (SELECT string_agg(x.group_code || ':' || x.students_electives, ',') FROM registration.summer_elective_report(S, 'LEVEL', NULL, NULL, prog, 400) x);
+    -- the students who selected electives, as the verification queue lists them
+    SELECT count(*) || ' ' || string_agg(DISTINCT q.basis, ',') INTO m_q FROM registration.summer_queue(S, NULL, NULL, NULL, NULL, 'ANY', NULL, NULL, 'ELECTIVE', NULL, NULL, 50, 0) q;
+    -- the Academic Office reopens and confirms H's elective: its entry stays an elective; and rejects K's: the entry is withdrawn and the fee is held as a credit
+    SELECT x.id INTO sel_h FROM registration.summer_selection x WHERE x.student_id = h AND x.course_code = 'ZZV 302';
+    SELECT x.id INTO sel_k FROM registration.summer_selection x WHERE x.student_id = k AND x.course_code = 'ZZW 320';
+    PERFORM registration.summer_verify(ARRAY[sel_h], 'REOPEN', NULL, NULL);
+    m_v1 := (SELECT x.state || '/' || coalesce(x.verified_via, '-') FROM registration.summer_selection x WHERE x.id = sel_h) || ' ' || (SELECT string_agg(e.entry_type, ',') FROM registration.entry e
+             JOIN registration.course_registration cr ON cr.id = e.registration_id JOIN catalogue.offering o ON o.id = e.offering_id WHERE cr.student_id = h AND cr.semester = 3 AND o.course_code = 'ZZV 302');
+    PERFORM registration.summer_verify(ARRAY[sel_h], 'CONFIRM', NULL, NULL);
+    m_v2 := (SELECT x.state || '/' || coalesce(x.verified_via, '-') FROM registration.summer_selection x WHERE x.id = sel_h) || ' ' || (SELECT string_agg(e.entry_type, ',') FROM registration.entry e
+             JOIN registration.course_registration cr ON cr.id = e.registration_id JOIN catalogue.offering o ON o.id = e.offering_id WHERE cr.student_id = h AND cr.semester = 3 AND o.course_code = 'ZZV 302');
+    PERFORM registration.summer_verify(ARRAY[sel_k], 'REJECT', 'The elective was chosen in error, rejected for the check', NULL);
+    m_v3 := (SELECT x.state || '/' || coalesce(x.verified_via, '-') FROM registration.summer_selection x WHERE x.id = sel_k)
+            || ' entry ' || coalesce((SELECT string_agg(e.status, ',') FROM registration.entry e JOIN registration.course_registration cr ON cr.id = e.registration_id
+                                        JOIN catalogue.offering o ON o.id = e.offering_id WHERE cr.student_id = k AND cr.semester = 3 AND o.course_code = 'ZZW 320'), 'none')
+            || ' credit ' || (SELECT count(*) || '/' || coalesce(sum(cr.amount), 0) FROM registration.summer_credit cr JOIN registration.summer_charge c ON c.id = cr.source_charge_id WHERE c.student_id = k AND c.course_code = 'ZZW 320')
+            || ' pool ' || (SELECT coalesce(x.reason, 'yes') FROM registration.summer_selectable(k, S) x WHERE x.course_code = 'ZZW 320');
+    -- a pass published after K selected an elective takes it back
+    PERFORM pg_temp.v793_as('student', k);
+    PERFORM registration.summer_select(k, S, ARRAY['ZZW 220']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v779_result(k, 'ZZW 220', SP, 1, 25, 40);
+    PERFORM registration.summer_reconcile_student(k, S);
+    m_pass := (SELECT x.state || '/' || coalesce(x.verified_via, '-') FROM registration.summer_selection x WHERE x.student_id = k AND x.course_code = 'ZZW 220')
+              || ' charge ' || coalesce((SELECT string_agg(c.state, ',') FROM registration.summer_charge c WHERE c.student_id = k AND c.course_code = 'ZZW 220' AND c.kind = 'COURSE'), 'none');
+    msg := 'done';
+    RAISE EXCEPTION 'the V793 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V793 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V793: a student who is neither final-year nor spillover keeps the restriction — an elective is refused SUMMER_NOT_ELIGIBLE as a compulsory course is',
+      coalesce(m_f = 'SUMMER_NOT_ELIGIBLE,SUMMER_NOT_ELIGIBLE', false), coalesce(m_f, '-'));
+  PERFORM pg_temp.assert('V793: the elective report holds the electives apart from every other course — two students, one elective each (2 + 3 units, both registered, ₦10,000 paid) and one owed and one compulsory course (3 + 3 units, ₦10,000 paid)',
+      coalesce(m_rep = '2/2/2 el 2/5/2/5/10000.00/0 other 2/6/2/6/10000.00/0', false), coalesce(m_rep, '-'));
+  PERFORM pg_temp.assert('V793: by course the report names each course with its elective and other counts, by programme and level it follows the scope the server gives, and the queue filtered on the elective basis lists the two selections',
+      coalesce(m_rep2 = 'ZZV 301:0/1,ZZV 302:1/0,ZZV 401:0/1,ZZW 320:1/0' AND m_rep3 = 'none | 400:2' AND m_q = '2 ELECTIVE', false), coalesce(m_rep2, '-') || ' | ' || coalesce(m_rep3, '-') || ' | ' || coalesce(m_q, '-'));
+  PERFORM pg_temp.assert('V793: the Academic Office reopening an elective sends it back to pending and confirming it again confirms it as the Office''s own — its entry is an elective throughout',
+      coalesce(m_v1 = 'PENDING_VERIFICATION/- ELECTIVE' AND m_v2 = 'CONFIRMED_OUTSTANDING/OFFICER ELECTIVE', false), coalesce(m_v1, '-') || ' | ' || coalesce(m_v2, '-'));
+  PERFORM pg_temp.assert('V793: the Academic Office rejecting a paid elective withdraws its entry, holds its fee as a Summer credit for the Bursar and closes the course to the student',
+      coalesce(m_v3 = 'REJECTED/OFFICER entry WITHDRAWN credit 1/5000.00 pool DECIDED_REJECTED', false), coalesce(m_v3, '-'));
+  PERFORM pg_temp.assert('V793: a pass published after an elective was selected takes the unpaid selection back (not outstanding by the results, its charge cancelled)',
+      coalesce(m_pass = 'NOT_OUTSTANDING/RESULTS charge CANCELLED', false), coalesce(m_pass, '-'));
+END $$;
+
+-- ── V793 (5): what the review of the first build found. In 9959/9960 (its Summer, results of 9958/9959), a programme with the electives of the check:
+--          H registered ZZW 220 last session with its sheet unpublished, ZZW 221 with a published INCOMPLETE and ZZV 301 (a compulsory course) with its sheet unpublished, and
+--          failed ZZW 320: the two electives with no settled result are held (never taken again on top of themselves), the failed one is not, and the compulsory course is
+--          still selected and waits for the Academic Office; with a Summer maximum of eight units K, who owes ZZV 401 and ZZV 402 (five units), may take an elective of three
+--          and not a second, may take the owed courses in any order, and may not add a course of his own choosing from the structure once an elective is held — the end
+--          state is eight, whatever the order — while a student holding no elective is not judged by the cap at all; a course and its twin code are one course; a pass
+--          that arrives after an elective was selected is not counted twice in the projection; a rule that names a programme reaches the programme merged into it; the
+--          roster and the report do not count an elective as a course the results confirm as owed. The block undoes its writes. ──
+DO $$
+DECLARE
+    SP text := '9958/9959'; S text := '9959/9960'; who uuid := gen_random_uuid(); prog text := 'C97970'; progc text := 'C97972'; dept text;
+    h uuid; k uuid; g uuid; w uuid; t uuid; r uuid; m uuid; j jsonb; jr0 jsonb; jr1 jsonb; v_err text; msg text;
+    m_h text; m_hc text; m_k text; m_g text; m_w text; m_t text; m_alias text; m_roster text; m_report text; m_k_end int;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V793', true);
+    dept := pg_temp.v793_world(SP, S, prog, 'C97971', progc);
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES
+        ('BSU-ZZT 301', 'Check BSU three-oh-one', 2, 1, 300, dept, 'Elective', 'LIVE'), ('MOAU-ZZT 301', 'Check MOAU three-oh-one', 2, 1, 300, dept, 'Elective', 'LIVE');
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES ('BSU-ZZT 301', prog, 300, 'Elective'), ('MOAU-ZZT 301', prog, 300, 'Elective');
+    INSERT INTO catalogue.course_twin (bsu_code, moau_code) VALUES ('BSU-ZZT 301', 'MOAU-ZZT 301');
+    -- H: the history that is not settled
+    h := pg_temp.v779_student('995501', prog, SP, 400);
+    PERFORM pg_temp.v779_result(h, 'ZZW 220', SP, 1, 0, 0, 'GRADED', false);
+    PERFORM pg_temp.v779_result(h, 'ZZW 221', SP, 2, 0, 0, 'INCOMPLETE', true);
+    PERFORM pg_temp.v779_result(h, 'ZZW 320', SP, 1, 5, 5);
+    PERFORM pg_temp.v779_result(h, 'ZZV 301', SP, 1, 0, 0, 'GRADED', false);
+    m_h := pg_temp.v793_elec(h, S);
+    PERFORM pg_temp.v793_as('student', h);
+    m_hc := pg_temp.v793_try(h, S, ARRAY['ZZW 220']) || ',' || pg_temp.v793_try(h, S, ARRAY['ZZW 221']) || ',' || pg_temp.v793_try(h, S, ARRAY['ZZW 320']) || ',' || pg_temp.v793_try(h, S, ARRAY['ZZV 301']);
+    m_hc := m_hc || ' ' || (SELECT x.state FROM registration.summer_selection x WHERE x.student_id = h AND x.course_code = 'ZZV 301');
+    -- K: the credit load, with owed courses
+    PERFORM pg_temp.v793_as('academic', who);
+    k := pg_temp.v779_student('995502', prog, SP, 400);
+    PERFORM pg_temp.v779_result(k, 'ZZV 401', SP, 1, 5, 5);
+    PERFORM pg_temp.v779_result(k, 'ZZV 402', SP, 2, 5, 5);
+    PERFORM registration.summer_set_electives(S, true, 8, 'a Summer maximum of eight units for the check');
+    PERFORM pg_temp.v793_as('student', k);
+    m_k := pg_temp.v793_try(k, S, ARRAY['ZZW 320']) || ' | ' || pg_temp.v793_try(k, S, ARRAY['ZZW 220']) || ' | ' || pg_temp.v793_try(k, S, ARRAY['ZZV 401']) || ' | '
+        || pg_temp.v793_try(k, S, ARRAY['ZZV 301']) || ' | ' || pg_temp.v793_try(k, S, ARRAY['ZZV 402']);
+    m_k_end := (SELECT coalesce(sum(x.units), 0) FROM registration.summer_selection x JOIN registration.summer_charge ch ON ch.student_id = x.student_id AND ch.course_code = x.course_code
+                                                                                                                     AND ch.session = x.session AND ch.kind = 'COURSE' AND ch.state <> 'CANCELLED' WHERE x.student_id = k);
+    m_k := m_k || ' | held ' || m_k_end || ' cap ' || registration.summer_unit_cap(k, S);
+    -- G: no elective is held, so the cap does not judge the courses chosen from the structure
+    g := pg_temp.v779_student('995503', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', g);
+    m_g := pg_temp.v793_try(g, S, ARRAY['ZZV 301', 'ZZV 201', 'ZZV 102']);
+    -- W: a course and its twin code are one course
+    w := pg_temp.v779_student('995504', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', w);
+    m_w := pg_temp.v793_try(w, S, ARRAY['BSU-ZZT 301', 'MOAU-ZZT 301']) || ' | ' || pg_temp.v793_try(w, S, ARRAY['BSU-ZZT 301']) || ' | ' || pg_temp.v793_try(w, S, ARRAY['MOAU-ZZT 301']);
+    m_w := m_w || ' | ' || (SELECT string_agg(x.course_code || ' ' || coalesce(x.reason, 'yes'), ', ' ORDER BY x.course_code) FROM registration.summer_selectable(w, S) x WHERE x.course_code LIKE '%ZZT 301');
+    -- T: a pass that arrives after the selection is in the TCE already
+    t := pg_temp.v779_student('995505', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', t);
+    PERFORM registration.summer_select(t, S, ARRAY['ZZW 320']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v779_result(t, 'ZZW 320', SP, 1, 25, 40);
+    j := registration.summer_tce(t, S);
+    m_t := 'current ' || (j ->> 'current') || ' projected ' || (j ->> 'projected') || ' passed ' || (j ->> 'passedHeldUnits') || ' held ' || (j ->> 'unitsHeld');
+    -- a rule for a programme reaches the programme merged into it
+    m := pg_temp.v779_student('995506', prog, SP, 400);
+    PERFORM registration.summer_elective_rule_set(S, 'ZZW 310', 'ALLOW', 'PROGRAMME', progc, NULL, 'the merged programme''s students may take it');
+    m_alias := (pg_temp.v793_elec(m, S) LIKE '%ZZW 310%')::text;
+    INSERT INTO ref.programme_alias (alias_code, programme_code) VALUES (progc, prog);
+    m_alias := m_alias || ' then ' || (pg_temp.v793_elec(m, S) LIKE '%ZZW 310 - yes%')::text || ' offered ' || coalesce((SELECT o.state FROM registration.summer_elective_offered(S, prog) o WHERE o.course_code = 'ZZW 310'), 'not listed');
+    -- R: an elective and an owed course; the older readers count the owed course only as confirmed. The report counts every student of the block: what R adds is judged.
+    r := pg_temp.v779_student('995507', prog, SP, 400);
+    PERFORM pg_temp.v779_result(r, 'ZZV 401', SP, 1, 5, 5);
+    SELECT to_jsonb(x) INTO jr0 FROM registration.summer_report(S, 'ALL', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) x;
+    PERFORM pg_temp.v793_as('student', r);
+    PERFORM registration.summer_select(r, S, ARRAY['ZZV 302', 'ZZV 401']);
+    PERFORM pg_temp.v793_as('academic', who);
+    SELECT x.selected || '/' || x.confirmed || '/' || x.pending INTO m_roster FROM registration.summer_roster(S, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'SELECTED', '995507', 50, 0) x WHERE x.student_id = r;
+    SELECT to_jsonb(x) INTO jr1 FROM registration.summer_report(S, 'ALL', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) x;
+    m_report := ((jr1 ->> 'courses_selected')::int - (jr0 ->> 'courses_selected')::int) || '/' || ((jr1 ->> 'confirmed')::int - (jr0 ->> 'confirmed')::int) || '/'
+                || ((jr1 ->> 'selections_no_result')::int - (jr0 ->> 'selections_no_result')::int);
+    msg := 'done';
+    RAISE EXCEPTION 'the V793 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V793 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V793: an elective registered earlier with no published result, or one held (INCOMPLETE), is not taken again on top of itself; one with a published failure is; a compulsory course with the same history is still selected, pending the Academic Office',
+      coalesce(m_h = 'BSU-ZZT 301 300 yes, MOAU-ZZT 301 300 yes, ZZV 302 300 yes, ZZW 220 200 ELECTIVE_RESULT_AWAITED, ZZW 221 200 ELECTIVE_RESULT_AWAITED, ZZW 320 400 yes, ZZW 350 400 yes'
+               AND m_hc = 'SUMMER_COURSE_REFUSED (elective result awaited),SUMMER_COURSE_REFUSED (elective result awaited),selected 1,selected 1 PENDING_VERIFICATION', false), coalesce(m_h, '-') || ' | ' || coalesce(m_hc, '-'));
+  PERFORM pg_temp.assert('V793: the credit load keeps room for the courses the student owes and is the same whatever the order of the calls — an elective of three units fits beside five owed units under a maximum of eight, a second does not, the owed courses are never refused, a course chosen from the structure is refused once an elective is held, and the end state is eight',
+      coalesce(m_k = 'selected 1 | SUMMER_UNIT_CEILING | selected 1 | SUMMER_UNIT_CEILING | selected 1 | held 8 cap 8', false), coalesce(m_k, '-'));
+  PERFORM pg_temp.assert('V793: a student holding no elective is not judged by the cap: six units chosen from the structure under a Summer maximum of eight and a held elective is refused, and here nothing is held and nothing refused',
+      coalesce(m_g = 'selected 3', false), coalesce(m_g, '-'));
+  PERFORM pg_temp.assert('V793: a course and its twin code are one course — both in one call are refused, one is selected and the other is then held back with its reason',
+      coalesce(m_w = 'SUMMER_TWIN_IN_CALL | selected 1 | SUMMER_COURSE_REFUSED (elective twin held) | BSU-ZZT 301 ALREADY_SELECTED, MOAU-ZZT 301 ELECTIVE_TWIN_HELD', false), coalesce(m_w, '-'));
+  PERFORM pg_temp.assert('V793: a pass that arrives after an elective was selected is in the TCE already and is not counted again in the projection (3 earned, 3 held, projected 3)',
+      coalesce(m_t = 'current 3 projected 3 passed 3 held 3', false), coalesce(m_t, '-'));
+  PERFORM pg_temp.assert('V793: a rule that names a programme reaches the students of the programme merged into it, and the offer list of the programme the rule allows a course for does not show that course (it is not one of the programme''s own electives)',
+      coalesce(m_alias = 'false then true offered not listed', false), coalesce(m_alias, '-'));
+  PERFORM pg_temp.assert('V793: the roster and the report do not count an elective among the courses the results confirm as owed or among the selections with no result; both still count it as selected',
+      coalesce(m_roster = '2/1/0' AND m_report = '2/1/0', false), coalesce(m_roster, '-') || ' | ' || coalesce(m_report, '-'));
+END $$;
+
+-- ── V793 (6): what the second review of the build found, and the ground it showed untested. In 9961/9962 (its Summer, results of 9960/9961): a registration with no result
+--          at or after it holds an elective, one with a later published failure does not, a draft registration and a dropped entry do not, and an entry on the Summer's own
+--          registration with no charge does; the pool's level bounds (a student at 300 Level does not see a 400 Level elective, one who entered at 200 Level does not see a
+--          100 Level one); rules at the programme, department, faculty and University scope; the elective report by every group and every filter; the TCE of a student
+--          with results of the Summer's own session, and the units registered once paid; the College programme rule where the Academic Office has recorded none, and
+--          the Academic Office's own figure over it; a twin code of a held elective in either order; a rule with no effect; the policy's maximum alone. The block undoes its writes. ──
+DO $$
+DECLARE
+    SP text := '9960/9961'; S text := '9961/9962'; who uuid := gen_random_uuid(); prog text := 'C97975'; progb text := 'C97976'; progc text := 'C97977'; dept text; fac text; dept2 text; fac2 text;
+    ha uuid; hb uuid; hc uuid; l3 uuid; l2 uuid; rs uuid; rb uuid; rc uuid; tt uuid; pc uuid; pa uuid; tw uuid; ref1 text; j jsonb; v_err text; msg text;
+    m_ha text; m_hb text; m_hc text; m_lv text; m_rules text; m_rep text; m_tce text; m_col text; m_null text; m_pol text; m_tw text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V793', true);
+    dept := pg_temp.v793_world(SP, S, prog, progb, progc);
+    SELECT faculty_code INTO fac FROM ref.programme WHERE code = prog;
+    SELECT d.code, d.faculty_code INTO dept2, fac2 FROM ref.department d WHERE d.code <> dept AND d.faculty_code <> fac AND d.faculty_code IS NOT NULL ORDER BY d.code LIMIT 1;
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES
+        ('ZZW 130', 'Check elective one-thirty', 2, 1, 100, dept, 'Elective', 'LIVE'),
+        ('BSU-ZZT 302', 'Check BSU three-oh-two', 2, 1, 300, dept, 'Elective', 'LIVE'), ('MOAU-ZZT 302', 'Check MOAU three-oh-two', 2, 1, 300, dept, 'Core', 'LIVE');
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES ('ZZW 130', prog, 100, 'Elective'), ('BSU-ZZT 302', prog, 300, 'Elective'), ('MOAU-ZZT 302', prog, 300, 'Core');
+    INSERT INTO catalogue.course_twin (bsu_code, moau_code) VALUES ('BSU-ZZT 302', 'MOAU-ZZT 302');
+    -- the history: an unpublished registration is settled by a published result of the course at or after it, a draft registration and a dropped entry never held it,
+    -- an entry on the Summer's own registration with no charge does
+    ha := pg_temp.v779_student('995601', prog, SP, 400);
+    PERFORM pg_temp.v779_result(ha, 'ZZW 220', SP, 1, 0, 0, 'GRADED', false);
+    PERFORM pg_temp.v779_result(ha, 'ZZW 220', SP, 2, 5, 5);
+    PERFORM pg_temp.v779_result(ha, 'ZZW 350', S, 3, 0, 0, 'GRADED', false);
+    m_ha := (SELECT string_agg(x.course_code || ' ' || coalesce(x.level::text, '-') || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END, ', ' ORDER BY x.course_code)
+               FROM registration.summer_selectable(ha, S) x WHERE x.source = 'ELECTIVE' AND x.course_code NOT LIKE '%ZZT 302');
+    hb := pg_temp.v779_student('995602', prog, SP, 400);
+    PERFORM pg_temp.v779_result(hb, 'ZZW 221', SP, 1, 0, 0, 'GRADED', false, 'DRAFT');
+    m_hb := (SELECT x.course_code || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END FROM registration.summer_selectable(hb, S) x WHERE x.course_code = 'ZZW 221');
+    hc := pg_temp.v779_student('995603', prog, SP, 400);
+    PERFORM pg_temp.v779_result(hc, 'ZZW 320', SP, 1, 0, 0, 'GRADED', false);
+    m_hc := (SELECT x.course_code || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END FROM registration.summer_selectable(hc, S) x WHERE x.course_code = 'ZZW 320');
+    UPDATE registration.entry e SET status = 'DROPPED' FROM registration.course_registration r, catalogue.offering o
+     WHERE e.registration_id = r.id AND o.id = e.offering_id AND r.student_id = hc AND o.course_code = 'ZZW 320';
+    m_hc := m_hc || ' then ' || (SELECT x.course_code || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END FROM registration.summer_selectable(hc, S) x WHERE x.course_code = 'ZZW 320');
+    -- the level bounds of the pool
+    l3 := pg_temp.v779_student('995604', prog, SP, 300);
+    l2 := pg_temp.v779_student('995605', prog, SP, 400);
+    UPDATE people.student SET entry_level = 200 WHERE id = l2;
+    m_lv := (SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.summer_selectable(l3, S) x WHERE x.source = 'ELECTIVE' AND x.course_code NOT LIKE '%ZZT 302')
+            || ' | ' || (SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.summer_selectable(l2, S) x WHERE x.source = 'ELECTIVE' AND x.course_code NOT LIKE '%ZZT 302');
+    -- the rules at every scope
+    rs := pg_temp.v779_student('995606', prog, SP, 400);
+    rc := pg_temp.v779_student('995607', progc, SP, 400);
+    PERFORM registration.summer_elective_rule_set(S, 'ZZW 320', 'DENY', 'DEPARTMENT', dept, NULL, 'withdrawn for the department, for the check');
+    PERFORM registration.summer_elective_rule_set(S, 'ZZW 220', 'DENY', 'FACULTY', fac, NULL, 'withdrawn for the faculty, for the check');
+    PERFORM registration.summer_elective_rule_set(S, 'ZZW 221', 'DENY', 'UNIVERSITY', NULL, NULL, 'withdrawn for the University, for the check');
+    PERFORM registration.summer_elective_rule_set(S, 'ZZW 310', 'ALLOW', 'FACULTY', fac, NULL, 'allowed for the faculty, for the check');
+    m_rules := (SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.summer_selectable(rs, S) x WHERE x.source = 'ELECTIVE' AND x.course_code NOT LIKE '%ZZT 302')
+               || ' | ' || (SELECT string_agg(x.course_code || ' ' || coalesce(x.level::text, '-'), ',' ORDER BY x.course_code) FROM registration.summer_selectable(rc, S) x WHERE x.source = 'ELECTIVE');
+    -- the elective report by every group and every filter: RS and RB each hold one elective
+    rb := pg_temp.v779_student('995608', progb, SP, 400);
+    PERFORM pg_temp.v793_as('student', rs);
+    PERFORM registration.summer_select(rs, S, ARRAY['ZZV 302']);
+    PERFORM pg_temp.v793_as('student', rb);
+    PERFORM registration.summer_select(rb, S, ARRAY['ZZW 310']);
+    PERFORM pg_temp.v793_as('academic', who);
+    m_rep := (SELECT string_agg(x.group_code || ':' || x.students_electives, ',' ORDER BY x.group_code) FROM registration.summer_elective_report(S, 'PROGRAMME', NULL, NULL, NULL, NULL) x)
+        || ' | ' || (SELECT string_agg(x.group_code || ':' || x.students_electives, ',') FROM registration.summer_elective_report(S, 'DEPARTMENT', NULL, NULL, NULL, NULL) x)
+        || ' | ' || (SELECT string_agg(x.group_code || ':' || x.students_electives, ',') FROM registration.summer_elective_report(S, 'FACULTY', NULL, NULL, NULL, NULL) x)
+        || ' | ' || coalesce((SELECT string_agg(x.group_code, ',') FROM registration.summer_elective_report(S, 'ALL', NULL, dept2, NULL, NULL) x), 'none')
+        || ' | ' || coalesce((SELECT string_agg(x.group_code, ',') FROM registration.summer_elective_report(S, 'ALL', fac2, NULL, NULL, NULL) x), 'none')
+        || ' | ' || coalesce((SELECT string_agg(x.group_code || ':' || x.students_electives, ',') FROM registration.summer_elective_report(S, 'PROGRAMME', NULL, NULL, progb, NULL) x), 'none')
+        || ' | ' || coalesce((SELECT string_agg(x.group_code || ':' || x.students_electives, ',') FROM registration.summer_elective_report(S, 'ALL', NULL, NULL, NULL, 300) x), 'none')
+        || ' | ' || coalesce((SELECT string_agg(x.group_code || ':' || x.students_electives, ',') FROM registration.summer_elective_report(S, 'ALL', fac, dept, NULL, 400) x), 'none');
+    -- TCE with results of the Summer's own session, and the units registered once paid
+    tt := pg_temp.v779_student('995609', prog, SP, 400);
+    PERFORM pg_temp.v779_result(tt, 'ZZV 101', S, 1, 25, 40);
+    PERFORM pg_temp.v779_result(tt, 'ZZV 102', SP, 2, 25, 40);
+    PERFORM pg_temp.v779_result(tt, 'ZZV 201', S, 3, 25, 40);
+    PERFORM pg_temp.v793_as('student', tt);
+    PERFORM registration.summer_select(tt, S, ARRAY['ZZV 302']);
+    j := registration.summer_tce(tt, S);
+    m_tce := 'current ' || (j ->> 'current') || ' registered ' || (j ->> 'registeredUnits') || '/' || (j ->> 'registeredElectiveUnits') || ' held ' || (j ->> 'unitsHeld');
+    ref1 := registration.summer_reference(tt, S);
+    PERFORM pg_temp.v793_as('bursar', who);
+    PERFORM finance.confirm_payment(ref1, 'Bank transfer', 'check V793 tt');
+    j := registration.summer_tce(tt, S);
+    m_tce := m_tce || ' | paid: current ' || (j ->> 'current') || ' registered ' || (j ->> 'registeredUnits') || '/' || (j ->> 'registeredElectiveUnits');
+    -- the College programme rule where nothing is recorded, the Academic Office's own figure over it
+    PERFORM pg_temp.v793_as('academic', who);
+    pc := pg_temp.v779_student('995610', progc, SP, 400);
+    INSERT INTO college.programme_rule (programme_code, degree, min_years_utme, min_years_de, min_total_cu, regs_effective_from) VALUES (progc, 'B.Sc. Check', 4, 3, 150, current_date - 1000);
+    j := registration.summer_tce(pc, S);
+    m_col := (j -> 'requirement' ->> 'units') || ' ' || (j -> 'requirement' ->> 'source') || ' remaining ' || (j ->> 'remaining');
+    PERFORM catalogue.set_programme_tce_requirement(progc, NULL, 140, 'Programme document (check), page 3', 'the Office records its own figure');
+    j := registration.summer_tce(pc, S);
+    m_col := m_col || ' | ' || (j -> 'requirement' ->> 'units') || ' ' || (j -> 'requirement' ->> 'source') || ' remaining ' || (j ->> 'remaining');
+    PERFORM catalogue.clear_programme_tce_requirement((SELECT id FROM catalogue.programme_tce_requirement WHERE programme_code = progc), 'the Office withdraws its own figure, for the check');
+    j := registration.summer_tce(pc, S);
+    m_col := m_col || ' | ' || (j -> 'requirement' ->> 'units') || ' ' || (j -> 'requirement' ->> 'source');
+    -- a rule with no effect
+    m_null := pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 320', NULL, 'UNIVERSITY', NULL, NULL, 'a rule that has no effect at all')$q$, S));
+    -- the policy's maximum alone (no maximum of the Summer's own)
+    UPDATE policy.level_limit SET min_units = 0, max_units = 4, probation_max_units = NULL WHERE level = 400;
+    pa := pg_temp.v779_student('995611', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', pa);
+    m_pol := pg_temp.v793_try(pa, S, ARRAY['ZZW 350']) || ' | ' || pg_temp.v793_try(pa, S, ARRAY['ZZW 130']);
+    m_pol := m_pol || ' | cap ' || registration.summer_unit_cap(pa, S);
+    PERFORM pg_temp.v793_as('academic', who);
+    -- a twin code of a held elective is the same course in either order
+    UPDATE policy.level_limit SET min_units = 18, max_units = 24 WHERE level = 400;
+    tw := pg_temp.v779_student('995612', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', tw);
+    m_tw := pg_temp.v793_try(tw, S, ARRAY['BSU-ZZT 302']);
+    m_tw := m_tw || ' | ' || pg_temp.v793_try(tw, S, ARRAY['MOAU-ZZT 302']);
+    msg := 'done';
+    RAISE EXCEPTION 'the V793 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V793 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V793: an elective registered with a later published failure, on a draft registration or on an entry since dropped is not held, one on the Summer''s own registration with no charge is (it is already there)',
+      coalesce(m_ha = 'ZZV 302 300 yes, ZZW 130 100 yes, ZZW 220 200 yes, ZZW 221 200 yes, ZZW 320 400 yes, ZZW 350 400 ELECTIVE_RESULT_AWAITED' AND m_hb = 'ZZW 221 yes' AND m_hc = 'ZZW 320 ELECTIVE_RESULT_AWAITED then ZZW 320 yes', false),
+      coalesce(m_ha, '-') || ' | ' || coalesce(m_hb, '-') || ' | ' || coalesce(m_hc, '-'));
+  PERFORM pg_temp.assert('V793: the pool is bounded by the student''s level above (a student at 300 Level does not see a 400 Level elective) and by the level they entered at below (one who entered at 200 Level does not see a 100 Level elective)',
+      coalesce(m_lv = 'ZZV 302,ZZW 130,ZZW 220,ZZW 221 | ZZV 302,ZZW 220,ZZW 221,ZZW 320,ZZW 350', false), coalesce(m_lv, '-'));
+  PERFORM pg_temp.assert('V793: a DENY at the department, the faculty and the University withdraws the course from the students it names, and an ALLOW at the faculty brings a course to every programme of the faculty (the student of a programme with none of its own too)',
+      coalesce(m_rules = 'ZZV 302,ZZW 130,ZZW 310,ZZW 350 | ZZW 310 -', false), coalesce(m_rules, '-'));
+  PERFORM pg_temp.assert('V793: the elective report by programme, department and faculty, and filtered by department, faculty, programme and level, follows the unit it is asked for',
+      coalesce(m_rep = 'C97975:1,C97976:1 | ' || dept || ':2 | ' || fac || ':2 | none | none | C97976:1 | none | ALL:2', false), coalesce(m_rep, '-') || ' vs ' || dept || '/' || fac);
+  PERFORM pg_temp.assert('V793: current TCE counts the results of the Summer''s own first and second semesters and not those of its own third (6 units); once paid the units registered are the entries that stand (2, all of them an elective)',
+      coalesce(m_tce = 'current 6 registered 0/0 held 2 | paid: current 6 registered 2/2', false), coalesce(m_tce, '-'));
+  PERFORM pg_temp.assert('V793: where the Academic Office has recorded nothing the College programme rule stands as the requirement (150), the Academic Office''s own figure (140) wins over it, and removing that gives the rule back',
+      coalesce(m_col = '150 COLLEGE_RULE remaining 150 | 140 RECORDED remaining 140 | 150 COLLEGE_RULE', false), coalesce(m_col, '-'));
+  PERFORM pg_temp.assert('V793: a rule with no effect is refused with its own code',
+      coalesce(m_null = 'SUMMER_ELECTIVE_RULE', false), coalesce(m_null, '-'));
+  PERFORM pg_temp.assert('V793: the academic policy''s maximum alone (no maximum of the Summer''s own) binds the electives: with four units allowed an elective of three fits and a second of two does not',
+      coalesce(m_pol = 'selected 1 | SUMMER_UNIT_CEILING | cap 4', false), coalesce(m_pol, '-'));
+  PERFORM pg_temp.assert('V793: a structure course that is the twin code of an elective already held is refused (it is not selectable: elective twin held): the twin guard works in either order',
+      coalesce(m_tw = 'selected 1 | SUMMER_COURSE_REFUSED (elective twin held)', false), coalesce(m_tw, '-'));
+END $$;
+
+-- ── V793 (7): what the third review of the build found. In 9963/9964 (its Summer, results of 9962/9963): the twin code of a course held as an elective is not offered, whether it
+--          is owed or in the structure, and the units kept back for it are released (a further elective fits again); an elective carries no "where I owe it" (the call's origin
+--          is ignored and the tables refuse one); the student's summary counts an elective apart from the courses the results confirm and the notice of a decision calls it an
+--          elective; two twin courses of the structure chosen with an unrelated elective are one call's business and are accepted, an elective and its twin are not; a rule at
+--          department scope reaches the department's students only and at faculty scope the faculty's, a DENY likewise; an earlier registration under the twin code holds the
+--          elective, and a paid course whose entry is gone is not "registered"; a student holding no elective is not judged by the credit load whatever the structure courses
+--          add up to; a DMO or SIWES elective is never in the pool and a rule cannot allow an ended, GST, SIWES or DMO course; the desk's offer list says ended and not offered;
+--          a withdrawn rule is kept and every rule and requirement is in the audit trail. The block undoes its writes. ──
+DO $$
+DECLARE
+    SP text := '9962/9963'; S text := '9963/9964'; who uuid := gen_random_uuid(); prog text := 'C97980'; progb text := 'C97981'; progc text := 'C97982'; progd text := 'C97983'; progf text := 'C97984';
+    dept text; fac text; dept3 text; dept2 text; fac2 text;
+    t1 uuid; t1b uuid; t2 uuid; t3 uuid; t4 uuid; sp_ uuid; sd uuid; sf uuid; th uuid; td uuid; tc uuid;
+    sel2 uuid; sel3 uuid; rule1 uuid; req1 uuid; ref1 text; j jsonb; v_err text; msg text; v_t0 timestamptz := clock_timestamp(); v_tx timestamptz := now();
+    m_tw1 text; m_tw2 text; m_org text; m_sum text; m_note text; m_pair text; m_scope text; m_hist text; m_reg text; m_cap text; m_pool text; m_rule text; m_off text; m_aud text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V793', true);
+    dept := pg_temp.v793_world(SP, S, prog, progb, progc);
+    SELECT faculty_code INTO fac FROM ref.programme WHERE code = prog;
+    SELECT d.code INTO dept3 FROM ref.department d WHERE d.faculty_code = fac AND d.code <> dept AND d.ended_on IS NULL ORDER BY d.code LIMIT 1;
+    SELECT d.code, d.faculty_code INTO dept2, fac2 FROM ref.department d WHERE d.faculty_code <> fac AND d.ended_on IS NULL ORDER BY d.code LIMIT 1;
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level, duration_years, matric_code) VALUES
+        (progd, 'B.Sc. Summer Check 793 D', dept3, fac, 'UNDER GRADUATE', 0, 400, 4, 'ZSY'),
+        (progf, 'B.Sc. Summer Check 793 F', dept2, fac2, 'UNDER GRADUATE', 0, 400, 4, 'ZSZ');
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES
+        ('BSU-ZZT 302', 'Check BSU three-oh-two', 2, 1, 300, dept, 'Elective', 'LIVE'), ('MOAU-ZZT 302', 'Check MOAU three-oh-two', 2, 1, 300, dept, 'Core', 'LIVE'),
+        ('BSU-ZZT 401', 'Check BSU four-oh-one', 2, 1, 400, dept, 'Core', 'LIVE'), ('MOAU-ZZT 401', 'Check MOAU four-oh-one', 2, 1, 400, dept, 'Core', 'LIVE'),
+        ('DMO 391', 'Check DMO elective', 2, 1, 300, dept, 'Elective', 'LIVE'), ('ZZW 360', 'Check SIWES elective', 2, 1, 400, dept, 'Elective', 'LIVE');
+    UPDATE catalogue.course SET industrial_training = true WHERE code = 'ZZW 360';
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES
+        ('BSU-ZZT 302', prog, 300, 'Elective'), ('MOAU-ZZT 302', prog, 300, 'Core'), ('BSU-ZZT 401', prog, 400, 'Core'), ('MOAU-ZZT 401', prog, 400, 'Core'),
+        ('DMO 391', prog, 300, 'Elective'), ('ZZW 360', prog, 400, 'Elective');
+    INSERT INTO catalogue.course_twin (bsu_code, moau_code) VALUES ('BSU-ZZT 302', 'MOAU-ZZT 302'), ('BSU-ZZT 401', 'MOAU-ZZT 401');
+
+    -- 1 · the twin of a course held as an elective: owed (a failure of the earlier session), and in the structure; the Summer's own maximum is six units
+    PERFORM registration.summer_set_electives(S, true, 6, 'a Summer maximum of six units, for the check');
+    t1 := pg_temp.v779_student('996601', prog, SP, 400);
+    PERFORM pg_temp.v779_result(t1, 'MOAU-ZZT 302', SP, 1, 5, 5);
+    PERFORM pg_temp.v793_as('student', t1);
+    m_tw1 := (SELECT x.source || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END FROM registration.summer_selectable(t1, S) x WHERE x.course_code = 'MOAU-ZZT 302');
+    m_tw1 := m_tw1 || ' | ' || pg_temp.v793_try(t1, S, ARRAY['BSU-ZZT 302']);
+    m_tw1 := m_tw1 || ' | ' || (SELECT x.source || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END FROM registration.summer_selectable(t1, S) x WHERE x.course_code = 'MOAU-ZZT 302');
+    -- what was kept back for the twin is released: a further elective of three units fits (2 held + 3 = 5 of 6)
+    m_tw1 := m_tw1 || ' | ' || pg_temp.v793_try(t1, S, ARRAY['ZZW 220']) || ' | ' || pg_temp.v793_try(t1, S, ARRAY['MOAU-ZZT 302']);
+    t1b := pg_temp.v779_student('996602', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', t1b);
+    PERFORM registration.summer_select(t1b, S, ARRAY['BSU-ZZT 302']);
+    m_tw2 := (SELECT x.source || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END FROM registration.summer_selectable(t1b, S) x WHERE x.course_code = 'MOAU-ZZT 302')
+             || ' | ' || pg_temp.v793_try(t1b, S, ARRAY['MOAU-ZZT 302']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_set_electives(S, true, NULL, 'no Summer maximum of its own again, for the check');
+
+    -- 2 · an elective carries no place of failure, whatever the call says, and the tables refuse one
+    t2 := pg_temp.v779_student('996603', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', t2);
+    PERFORM registration.summer_select(t2, S, ARRAY['ZZW 221'], jsonb_build_array(jsonb_build_object('course', 'ZZW 221', 'session', SP, 'semester', 1)));
+    SELECT x.id INTO sel2 FROM registration.summer_selection x WHERE x.student_id = t2 AND x.course_code = 'ZZW 221';
+    m_org := (SELECT coalesce(x.original_session, '-') || '/' || coalesce(x.original_semester::text, '-') || '/' || coalesce(x.original_source, '-') FROM registration.summer_selection x WHERE x.id = sel2)
+             || ' charge ' || (SELECT coalesce(c.original_session, '-') || '/' || coalesce(c.original_semester::text, '-') FROM registration.summer_charge c WHERE c.student_id = t2 AND c.course_code = 'ZZW 221')
+             || ' | ' || pg_temp.v793_code(format($q$UPDATE registration.summer_selection SET original_session = %L, original_semester = 1, original_source = 'STUDENT' WHERE id = %L$q$, SP, sel2))
+             || ' | ' || pg_temp.v793_code(format($q$UPDATE registration.summer_charge SET original_session = %L, original_semester = 1 WHERE student_id = %L AND course_code = 'ZZW 221'$q$, SP, t2));
+    -- an owed course still carries its own
+    PERFORM pg_temp.v779_result(t2, 'ZZV 401', SP, 1, 5, 5);
+    PERFORM registration.summer_select(t2, S, ARRAY['ZZV 401']);
+    m_org := m_org || ' | owed ' || (SELECT coalesce(x.original_session, '-') || '/' || coalesce(x.original_source, '-') FROM registration.summer_selection x WHERE x.student_id = t2 AND x.course_code = 'ZZV 401');
+
+    -- 3 · the summary counts an elective apart; the notice of a decision calls it an elective
+    j := registration.summer_summary(t2, S);
+    m_sum := 'confirmed ' || (j ->> 'confirmed') || ' electives ' || (j ->> 'electives') || ' selected ' || (j ->> 'selected');
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_verify(ARRAY[sel2], 'REOPEN', NULL, NULL);
+    PERFORM registration.summer_verify(ARRAY[sel2], 'CONFIRM', NULL, NULL);
+    m_note := (SELECT count(*) FROM platform.notice n WHERE n.created_at >= v_tx AND n.body LIKE '%ZZW 221: elective confirmed by the Academic Office%')
+              || '/' || (SELECT count(*) FROM platform.notice n WHERE n.created_at >= v_tx AND n.body LIKE '%ZZW 221: academically confirmed outstanding%');
+
+    -- 4 · twin courses of the structure with an unrelated elective in the call are accepted; an elective and its twin in one call are not
+    t3 := pg_temp.v779_student('996604', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', t3);
+    m_pair := pg_temp.v793_try(t3, S, ARRAY['BSU-ZZT 401', 'MOAU-ZZT 401', 'ZZW 220']);
+    t4 := pg_temp.v779_student('996605', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', t4);
+    m_pair := m_pair || ' | ' || pg_temp.v793_try(t4, S, ARRAY['BSU-ZZT 302', 'MOAU-ZZT 302']);
+
+    -- 5 · rules at department scope reach the department's students and at faculty scope the faculty's; a DENY likewise
+    PERFORM pg_temp.v793_as('academic', who);
+    sp_ := pg_temp.v779_student('996606', prog, SP, 400);
+    sd := pg_temp.v779_student('996607', progd, SP, 400);
+    sf := pg_temp.v779_student('996608', progf, SP, 400);
+    PERFORM registration.summer_elective_rule_set(S, 'ZZW 310', 'ALLOW', 'DEPARTMENT', dept, NULL, 'allowed for one department, for the check');
+    PERFORM registration.summer_elective_rule_set(S, 'ZZW 320', 'ALLOW', 'FACULTY', fac, NULL, 'allowed for one faculty, for the check');
+    rule1 := registration.summer_elective_rule_set(S, 'ZZW 221', 'DENY', 'DEPARTMENT', dept, NULL, 'withdrawn for one department, for the check');
+    PERFORM registration.summer_elective_rule_set(S, 'ZZW 220', 'DENY', 'FACULTY', fac2, NULL, 'withdrawn for another faculty, for the check');
+    m_scope := (SELECT coalesce(string_agg(x.course_code, ','  ORDER BY x.course_code), '-') FROM registration.summer_selectable(sp_, S) x WHERE x.source = 'ELECTIVE' AND x.course_code IN ('ZZW 310', 'ZZW 320', 'ZZW 221', 'ZZW 220'))
+               || ' | ' || (SELECT coalesce(string_agg(x.course_code, ',' ORDER BY x.course_code), '-') FROM registration.summer_selectable(sd, S) x WHERE x.source = 'ELECTIVE' AND x.course_code IN ('ZZW 310', 'ZZW 320', 'ZZW 221', 'ZZW 220'))
+               || ' | ' || (SELECT coalesce(string_agg(x.course_code, ',' ORDER BY x.course_code), '-') FROM registration.summer_selectable(sf, S) x WHERE x.source = 'ELECTIVE' AND x.course_code IN ('ZZW 310', 'ZZW 320', 'ZZW 221', 'ZZW 220'));
+
+    -- 6 · an earlier registration under the twin code holds the elective; a paid course whose entry is gone is not registered
+    th := pg_temp.v779_student('996609', prog, SP, 400);
+    PERFORM pg_temp.v779_result(th, 'MOAU-ZZT 302', SP, 2, 0, 0, 'GRADED', false); -- the second semester: its own sheet, unpublished (the first semester's is T1's, published)
+    m_hist := (SELECT x.course_code || ' ' || CASE WHEN x.selectable THEN 'yes' ELSE x.reason END FROM registration.summer_selectable(th, S) x WHERE x.course_code = 'BSU-ZZT 302');
+    td := pg_temp.v779_student('996610', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', td);
+    PERFORM registration.summer_select(td, S, ARRAY['ZZW 220']);
+    ref1 := registration.summer_reference(td, S);
+    PERFORM pg_temp.v793_as('bursar', who);
+    PERFORM finance.confirm_payment(ref1, 'Bank transfer', 'check V793 td');
+    j := registration.summer_tce(td, S);
+    m_reg := 'paid ' || (j ->> 'registeredUnits') || '/' || (j ->> 'registeredElectiveUnits') || ' held ' || (j ->> 'unitsHeld');
+    UPDATE registration.entry e SET status = 'DROPPED' FROM registration.course_registration r, catalogue.offering o
+     WHERE e.registration_id = r.id AND o.id = e.offering_id AND r.student_id = td AND r.semester = 3 AND o.course_code = 'ZZW 220';
+    j := registration.summer_tce(td, S);
+    m_reg := m_reg || ' | dropped ' || (j ->> 'registeredUnits') || '/' || (j ->> 'registeredElectiveUnits') || ' held ' || (j ->> 'unitsHeld');
+
+    -- 7 · a student holding no elective is not judged by the credit load: structure courses that add up to more than the Summer's maximum are accepted
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_set_electives(S, true, 6, 'a Summer maximum of six units, for the check');
+    tc := pg_temp.v779_student('996611', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', tc);
+    m_cap := pg_temp.v793_try(tc, S, ARRAY['ZZV 401', 'ZZV 402', 'ZZV 301']) || ' | ' || pg_temp.v793_try(tc, S, ARRAY['ZZW 220']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_set_electives(S, true, NULL, 'no Summer maximum of its own again, for the check');
+
+    -- 8 · a DMO or SIWES elective is never in the pool; a rule cannot allow an ended, GST, SIWES or DMO course; the desk's offer list says ended and not offered
+    m_pool := (SELECT coalesce(string_agg(x.course_code, ','), '-') FROM registration.summer_selectable(sp_, S) x WHERE x.course_code IN ('DMO 391', 'ZZW 360'));
+    m_rule := pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'DMO 391', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'allowing a DMO course, for the check')$q$, S))
+              || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 360', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'allowing a SIWES course, for the check')$q$, S))
+              || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 340', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'allowing an ended course, for the check')$q$, S))
+              || ',' || pg_temp.v793_code(format($q$SELECT registration.summer_elective_rule_set(%L, 'ZZW 330', 'ALLOW', 'UNIVERSITY', NULL, NULL, 'allowing a GST course, for the check')$q$, S));
+    m_off := (SELECT string_agg(o.course_code || ':' || o.state, ',' ORDER BY o.course_code) FROM registration.summer_elective_offered(S, prog) o WHERE o.course_code IN ('ZZW 220', 'ZZW 221', 'ZZW 330', 'ZZW 340', 'ZZW 360'));
+
+    -- 9 · a withdrawn rule is kept; every rule and requirement is in the audit trail
+    PERFORM registration.summer_elective_rule_withdraw(rule1, 'the department may have it back, for the check');
+    req1 := catalogue.set_programme_tce_requirement(prog, NULL, 120, 'Programme document (check), page 9', 'the Office records the figure for the check');
+    m_aud := (SELECT (r.withdrawn_at IS NOT NULL) || '/' || (r.withdrawn_reason IS NOT NULL) FROM registration.summer_elective_rule r WHERE r.id = rule1)
+             || ' audit ' || (SELECT count(*) FROM audit.entries a WHERE a.subject_type = 'registration.summer_elective_rule' AND a.actor_id = who AND a.occurred_at >= v_t0 AND a.action = 'INSERT') || '/'
+             || (SELECT count(*) FROM audit.entries a WHERE a.subject_type = 'registration.summer_elective_rule' AND a.actor_id = who AND a.occurred_at >= v_t0 AND a.action = 'UPDATE') || '/'
+             || (SELECT count(*) FROM audit.entries a WHERE a.subject_type = 'catalogue.programme_tce_requirement' AND a.actor_id = who AND a.occurred_at >= v_t0);
+    msg := 'done';
+    RAISE EXCEPTION 'the V793 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V793 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V793: the twin code of a course held as an elective is not selectable, owed or in the structure (the page never offers what the server refuses), the units kept back for it are released, and choosing it is refused with its reason',
+      coalesce(m_tw1 = 'CARRY_OVER yes | selected 1 | CARRY_OVER ELECTIVE_TWIN_HELD | selected 1 | SUMMER_COURSE_REFUSED (elective twin held)'
+               AND m_tw2 = 'STRUCTURE ELECTIVE_TWIN_HELD | SUMMER_COURSE_REFUSED (elective twin held)', false), coalesce(m_tw1, '-') || ' vs ' || coalesce(m_tw2, '-'));
+  PERFORM pg_temp.assert('V793: an elective carries no place of failure: the origin a call names is not kept, and neither the selection nor the charge of an elective accepts one; an owed course keeps its own',
+      coalesce(m_org = '-/-/- charge -/- | new row for relation "summer_selection" violates check constraint "ck_summer_selection_elective_origin" | new row for relation "summer_charge" violates check constraint "ck_summer_charge_elective_origin" | owed ' || SP || '/RESULTS', false), coalesce(m_org, '-'));
+  PERFORM pg_temp.assert('V793: the student''s summary counts an elective apart from the courses the results confirm, and the notice of a decision on an elective calls it an elective',
+      coalesce(m_sum = 'confirmed 1 electives 1 selected 2' AND m_note = '1/0', false), coalesce(m_sum, '-') || ' | ' || coalesce(m_note, '-'));
+  PERFORM pg_temp.assert('V793: two twin courses of the structure chosen with an unrelated elective are accepted; an elective and its twin code in one call are refused',
+      coalesce(m_pair = 'selected 3 | SUMMER_TWIN_IN_CALL', false), coalesce(m_pair, '-'));
+  PERFORM pg_temp.assert('V793: an ALLOW and a DENY at department scope reach that department''s students and no other, and at faculty scope the faculty''s and no other faculty''s',
+      coalesce(m_scope = 'ZZW 220,ZZW 310,ZZW 320 | ZZW 320 | -', false), coalesce(m_scope, '-'));
+  PERFORM pg_temp.assert('V793: an earlier registration under a course''s twin code with no published result holds the elective; a paid course whose entry has been dropped is not registered (its units are still held)',
+      coalesce(m_hist = 'BSU-ZZT 302 ELECTIVE_RESULT_AWAITED' AND m_reg = 'paid 3/3 held 3 | dropped 0/0 held 3', false), coalesce(m_hist, '-') || ' | ' || coalesce(m_reg, '-'));
+  PERFORM pg_temp.assert('V793: a student holding no elective is not judged by the credit load: structure courses adding up to eight units are accepted under a Summer maximum of six, and an elective chosen after them is refused',
+      coalesce(m_cap = 'selected 3 | SUMMER_UNIT_CEILING', false), coalesce(m_cap, '-'));
+  PERFORM pg_temp.assert('V793: a DMO or SIWES elective is never in the pool, a rule cannot allow an ended, GST, SIWES or DMO course, and the desk''s offer list says ended and not offered',
+      coalesce(m_pool = '-' AND m_rule = 'SUMMER_ELECTIVE_COURSE,SUMMER_ELECTIVE_COURSE,SUMMER_ELECTIVE_COURSE,SUMMER_ELECTIVE_COURSE'
+               AND m_off = 'ZZW 220:AVAILABLE,ZZW 221:DENIED,ZZW 330:NOT_OFFERED,ZZW 340:ENDED,ZZW 360:NOT_OFFERED', false), coalesce(m_pool, '-') || ' | ' || coalesce(m_rule, '-') || ' | ' || coalesce(m_off, '-'));
+  PERFORM pg_temp.assert('V793: a withdrawn rule is kept with who and why it was withdrawn, and the rules and the requirement the Academic Office sets are in the audit trail',
+      coalesce(m_aud = 'true/true audit 4/1/1', false), coalesce(m_aud, '-'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

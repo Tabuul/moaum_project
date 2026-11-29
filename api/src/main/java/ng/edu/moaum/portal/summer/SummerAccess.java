@@ -135,6 +135,7 @@ final class SummerAccess {
             case "RESULTS" -> "Confirmed by your results";
             case "AUTHORISATION" -> "Named by the Academic Office";
             case "OFFICER" -> "Confirmed by the Academic Office";
+            case "ELECTIVE_POOL" -> "Allowed as an elective of your programme";
             default -> via;
         };
     }

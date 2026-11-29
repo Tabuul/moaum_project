@@ -110,7 +110,7 @@ export function SummerReports({ session, view, filters, org }: { session: string
               ])}
               foot={total ? ["Total", num0(sum("registeredStudents")), num0(sum("registeredCourses")), num0(sum("unitsSelected")), num0(sum("studentsNotStarted")), num0(sum("studentsUnpaid")), num0(sum("studentsPartPaid")),
                 num0(sum("studentsPaid")), <span key="tp" className="tnum">{naira(sum("feesPaid"))}</span>, <span key="td" className="tnum">{naira(sum("feesDue"))}</span>, <span key="tc" className="tnum">{naira(sum("creditsOpen"))}</span>] : undefined} />
-            <PBody><div className="sub2">Owed, unpaid: Summer fees selected and not yet paid. Open credits: money held for students whose paid course was found not outstanding or rejected, for the Bursary to apply or refund. Missing results: students with no published result on the portal, so the Office verifies what they select against the record.</div></PBody>
+            <PBody><div className="sub2">Owed, unpaid: Summer fees selected and not yet paid. Open credits: money held for students whose paid course was found not outstanding or rejected, for the Bursary to apply or refund. Missing results: students with no published result on the portal, so the Office verifies what they select against the record. An elective is counted in the courses and units selected, not in Confirmed or in the selections with no result: the Electives tab reports it apart.</div></PBody>
           </Panel>
         </>
       )}

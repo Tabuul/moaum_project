@@ -462,7 +462,8 @@ class SummerReviewController {
     private static final Map<String, String> BASIS = Map.of(
             "CARRY_OVER", "Carry-over",
             "AUTHORISED", "Authorised course",
-            "STUDENT_SELECTED", "Student-selected course");
+            "STUDENT_SELECTED", "Student-selected course",
+            "ELECTIVE", "Elective course");
 
     /** the queue for the filters as a spreadsheet's CSV (at most 100,000 rows), recorded on the export log in the same transaction
      *  as every report handed out is; a text cell that begins like a formula is made plain */

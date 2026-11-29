@@ -22,6 +22,8 @@ interface RegVerify {
 /** the academic type shown: GST, Elective or Core (Core/Required → Core), Carryover flagged; V779: a Summer course shows whether the Academic Office
  *  has verified it (Pending verification, Confirmed outstanding) instead — its type is the verification's, never "carry-over" for a pending one */
 function courseType(co: Course): string {
+  // V793: an elective a Summer student took is an elective whatever its verification says: it is stored confirmed (the pool confirmed it), never "outstanding"
+  if ((co.entry_type ?? "").toUpperCase() === "ELECTIVE") return "Elective";
   if (co.verification) return printVerificationWord(co.verification);
   if ((co.entry_type ?? "").toUpperCase() === "CARRYOVER") return "Carryover";
   const k = (co.kind ?? "").toLowerCase();

@@ -18,7 +18,7 @@ import { useQueryNav } from "@/lib/query-nav";
 import type { Problem } from "@/lib/api";
 import {
   BASIS_WORD, DECISION_WORD, FLAG_FILTER_WORD, STATE_FILTER_WORD, VERIFICATIONS, categoryPill, chunk, decisionPreview, defaultQueueState, deskHref, evidenceTone, evidenceWord, failedInWord, naira,
-  num, plural, reasonOk, registrationCategoryWord, reviewReasonWord, sessionPath, verificationTone, verificationWord, viaWord,
+  num, plural, reasonOk, registrationCategoryWord, reviewReasonWord, selectionVerificationWord, sessionPath, verificationTone, viaWord,
   type SummerDecideAnswer, type SummerReconcileAnswer, type SummerSelectionRow, type SummerSelectionsView,
 } from "@/lib/summer";
 import { call, read, saveFile, type DeskResult } from "./deskApi";
@@ -327,7 +327,7 @@ export function SummerQueue({ session, view, filters, page, maySet }: { session:
                 <span key={`o${id}`}><b className="tnum">{r.course_code}</b><span className="blk">{r.title ?? ""}</span><span className="blk sub2 tnum">{plural(r.units ?? 0, "unit")}</span></span>,
                 <span key={`f${id}`}><span className="sub2">{failedInWord(r)}</span><span className="blk">{registrationCategoryWord(r.basis)}</span></span>,
                 r.evidence ? <Pil key={`e${id}`} kind={evidenceTone(r.evidence)}>{evidenceWord(r.evidence)}</Pil> : <span key={`e${id}`} className="sub2">—</span>,
-                <span key={`s${id}`}><Pil kind={verificationTone(r.state)}>{verificationWord(r.state)}</Pil>{r.verified_via ? <span className="blk sub2">{viaWord(r.verified_via)}</span> : null}</span>,
+                <span key={`s${id}`}><Pil kind={verificationTone(r.state)}>{selectionVerificationWord({ basis: r.basis, verification: r.state, verified_via: r.verified_via })}</Pil>{r.verified_via && r.basis !== "ELECTIVE" ? <span className="blk sub2">{viaWord(r.verified_via)}</span> : null}</span>,
                 <span key={`y${id}`}>
                   <PaymentPill r={r} />
                   {flagged ? <span className="blk"><Pil kind="warn" title={reviewReasonWord(r.review_flag, r.basis)}>NEEDS REVIEW</Pil><span className="blk sub2">{reviewReasonWord(r.review_flag, r.basis)}</span></span> : null}

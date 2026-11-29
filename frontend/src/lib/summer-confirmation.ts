@@ -71,11 +71,14 @@ export function summerConfirmationPdf(c: SummerConfirmation, inst: Institution, 
     const noteLines = notes.flatMap((n) => styledLines(n, COLS[2].w + COLS[3].w + COLS[4].w + COLS[5].w - 8, 6.8));
     // the words wrap inside their column (three lines at most); none is cut
     const wrap = (col: number, text: string) => styledLines(text, COLS[col].w - 6, 7.2).slice(0, 3);
-    const owed = failedInWord({ original_session: r.original_session, original_semester: r.original_semester, basis: "STUDENT_SELECTED" });
+    // V793: an elective is nothing owed and nothing "outstanding": it is an elective the pool allowed when it was selected
+    const elective = r.category_label === "Elective course";
+    const owed = failedInWord({ original_session: r.original_session, original_semester: r.original_semester, basis: elective ? "ELECTIVE" : "STUDENT_SELECTED" });
+    const verified = elective && r.verification === "CONFIRMED_OUTSTANDING" ? "Elective" : printVerificationWord(r.verification);
     const cells: { col: number; lines: string[]; bold?: boolean }[] = [
       { col: 0, lines: [String(i + 1)] }, { col: 1, lines: [ascii(r.course_code)], bold: true }, { col: 2, lines: wrap(2, ascii(r.title ?? "")) },
       { col: 3, lines: [r.units == null ? "-" : String(r.units)] }, { col: 4, lines: wrap(4, ascii(owed)) }, { col: 5, lines: wrap(5, ascii(r.category_label ?? "")) },
-      { col: 6, lines: wrap(6, ascii(confirmationRowWord(state, r.registration_status))) }, { col: 7, lines: wrap(7, ascii(printVerificationWord(r.verification))), bold: true },
+      { col: 6, lines: wrap(6, ascii(confirmationRowWord(state, r.registration_status))) }, { col: 7, lines: wrap(7, ascii(verified)), bold: true },
     ];
     const rows = Math.max(1, ...cells.map((x) => x.lines.length));
     const h = 5 + rows * 8.5 + noteLines.length * 8;
@@ -101,6 +104,7 @@ export function summerConfirmationPdf(c: SummerConfirmation, inst: Institution, 
   // the four states, each said once in full beside the short word the table uses
   doc.ensure(44);
   const legend = (Object.keys(VERIFICATION_WORD) as (keyof typeof VERIFICATION_WORD)[]).map((k) => `${ascii(printVerificationWord(k))}: ${ascii(VERIFICATION_WORD[k])}`);
+  if (c.rows.some((r) => r.category_label === "Elective course")) legend.push("Elective: a course of your programme (or one the Academic Office allows) you chose as an elective; nothing is owed for it.");
   legend.forEach((line, k) => doc.page.text(doc.L, doc.y - k * 8, line, 6.8, false, MUTED));
   doc.y -= legend.length * 8 + 6;
 

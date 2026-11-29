@@ -4,8 +4,8 @@ import { Shell, type Me } from "@/components/proto/Shell";
 import type { ScopeStructure } from "@/components/proto/ScopeBar";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import {
-  QUEUE_PARAMS, REPORT_PARAMS, ROSTER_PARAMS, defaultQueueState, deskReads, deskView, maySetSummer, pageOf, pickFilters, queryString, sessionPath,
-  type SummerPeriod, type SummerReportView, type SummerRosterView, type SummerSelectionsView,
+  ELECTIVE_GROUPS, ELECTIVE_PARAMS, QUEUE_PARAMS, REPORT_PARAMS, ROSTER_PARAMS, defaultQueueState, deskReads, deskView, maySetSummer, pageOf, pickFilters, queryString, sessionPath,
+  type SummerElectiveControls, type SummerElectiveReportView, type SummerPeriod, type SummerReportView, type SummerRosterView, type SummerSelectionsView, type SummerTceRequirement,
 } from "@/lib/summer";
 import { SummerDesk, type DeskData } from "./SummerDesk";
 import { orgFromStructure } from "@/lib/summer-org";
@@ -69,6 +69,19 @@ export default async function SummerDeskPage({ searchParams }: { searchParams: P
         api<ScopeStructure>("/api/v1/ref/structure"),
       ]);
       if (r.ok) desk = { view, filters, org: orgFromStructure(structure.ok ? structure.data : null), data: r.data }; else problem = r.problem;
+    } else if (view === "electives") {
+      // the Summer's elective controls, the programmes' recorded TCE requirements and the elective report (COURSE is the one group the
+      // reports tab does not have: read apart)
+      const filters = pickFilters(sp, ELECTIVE_PARAMS);
+      const g = typeof sp.group === "string" && (ELECTIVE_GROUPS as readonly string[]).includes(sp.group) ? sp.group : "ALL";
+      const [c, t, r, structure] = await Promise.all([
+        api<SummerElectiveControls>(`${base}/electives`),
+        api<SummerTceRequirement[]>("/api/v1/summer/tce-requirements"),
+        api<SummerElectiveReportView>(`${base}/electives/report?${queryString({ ...filters, group: g === "ALL" ? null : g })}`),
+        api<ScopeStructure>("/api/v1/ref/structure"),
+      ]);
+      if (!c.ok) problem = c.problem; else if (!t.ok) problem = t.problem; else if (!r.ok) problem = r.problem;
+      else desk = { view, filters: g === "ALL" ? filters : { ...filters, group: g }, org: orgFromStructure(structure.ok ? structure.data : null), controls: c.data, requirements: t.data, report: r.data };
     } else if (view === "courses") {
       const r = await api<SummerCourseRow[]>(`${base}/courses`);
       if (r.ok) desk = { view, data: r.data }; else problem = r.problem;

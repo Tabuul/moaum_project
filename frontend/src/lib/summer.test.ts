@@ -83,7 +83,9 @@ test("the course's reasons carry the words V779 adds, and the old ones", () => {
   assert.equal(COURSE_REASON_WORD.DECIDED_NOT_OUTSTANDING, "Found not outstanding by the Academic Office");
   assert.equal(COURSE_REASON_WORD.DECIDED_REJECTED, "Rejected by the Academic Office");
   // exactly the reasons registration.summer_selectable gives (its why-chain), each with a word; none the database never gives (F10)
-  const emitted = ["COURSE_UNKNOWN", "COURSE_ENDED", "ALREADY_REGISTERED", "ALREADY_SELECTED", "DECIDED_NOT_OUTSTANDING", "DECIDED_REJECTED", "SIWES_OWN_PAGE", "PASSED"];
+  // V793 adds the two an elective is held for: its result of this session awaited, and a prerequisite not passed
+  const emitted = ["COURSE_UNKNOWN", "COURSE_ENDED", "ALREADY_REGISTERED", "ALREADY_SELECTED", "DECIDED_NOT_OUTSTANDING", "DECIDED_REJECTED", "SIWES_OWN_PAGE", "PASSED",
+    "ELECTIVE_RESULT_AWAITED", "ELECTIVE_PREREQUISITE", "ELECTIVE_TWIN_HELD"];
   for (const k of emitted) assert.ok(COURSE_REASON_WORD[k], k);
   assert.deepEqual(Object.keys(COURSE_REASON_WORD).sort(), [...emitted].sort());
   assert.equal(courseReasonWord(null), "");
@@ -126,7 +128,7 @@ test("the four verification states, their tones and how each was confirmed", () 
   assert.equal(viaWord("AUTHORISATION"), "Named by the Academic Office");
   assert.equal(viaWord("OFFICER"), "Confirmed by the Academic Office");
   assert.equal(viaWord(null), "");
-  assert.deepEqual(Object.keys(VIA_WORD), ["RESULTS", "AUTHORISATION", "OFFICER"]);
+  assert.deepEqual(Object.keys(VIA_WORD), ["RESULTS", "AUTHORISATION", "OFFICER", "ELECTIVE_POOL"]);
 });
 
 test("the evidence words, for each thing the results can say", () => {
@@ -345,7 +347,7 @@ test("the course as it was taken, when it differs", () => {
 });
 
 test("the desk: its view follows the address, else the office's work", () => {
-  assert.deepEqual(DESK_VIEWS.map((v) => v.id), ["review", "students", "reports", "courses", "period"]);
+  assert.deepEqual(DESK_VIEWS.map((v) => v.id), ["review", "students", "reports", "electives", "courses", "period"]);
   assert.equal(deskView(undefined, true), "review");
   assert.equal(deskView(undefined, false), "students");
   assert.equal(deskView("reports", false), "reports");

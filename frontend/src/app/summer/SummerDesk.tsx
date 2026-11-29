@@ -9,10 +9,11 @@
 import { useState } from "react";
 import { Btn, Note, Pil, Tabs } from "@/components/proto/ui";
 import { useQueryNav } from "@/lib/query-nav";
-import { DESK_VIEWS, deskHref, periodForWord, periodWords, type DeskView, type SummerIssue, type SummerPeriod, type SummerReportView, type SummerRosterView, type SummerSelectionsView } from "@/lib/summer";
+import { DESK_VIEWS, deskHref, periodForWord, periodWords, type DeskView, type SummerElectiveControls, type SummerElectiveReportView, type SummerIssue, type SummerPeriod, type SummerReportView, type SummerRosterView, type SummerSelectionsView, type SummerTceRequirement } from "@/lib/summer";
 import { day } from "@/lib/format";
 import type { OrgOptions } from "@/lib/summer-org";
 import { SummerCourses, type SummerCourseRow } from "./SummerCourses";
+import { SummerElectives } from "./SummerElectives";
 import { SummerPeriodActs, type SummerAuthorisationToReview } from "./SummerPeriodActs";
 import { SummerQueue } from "./SummerQueue";
 import { SummerReports } from "./SummerReports";
@@ -23,6 +24,7 @@ export type DeskData =
   | { view: "review"; filters: Record<string, string>; page: number; data: SummerSelectionsView }
   | { view: "students"; filters: Record<string, string>; page: number; org: OrgOptions; data: SummerRosterView }
   | { view: "reports"; filters: Record<string, string>; org: OrgOptions; data: SummerReportView }
+  | { view: "electives"; filters: Record<string, string>; org: OrgOptions; controls: SummerElectiveControls; requirements: SummerTceRequirement[]; report: SummerElectiveReportView }
   | { view: "courses"; data: SummerCourseRow[] }
   | { view: "period"; period: SummerPeriod | null; issues: SummerIssue[]; toReview: SummerAuthorisationToReview[] };
 
@@ -71,6 +73,8 @@ export function SummerDesk({ periods, session, sessions, view, maySet, actingOff
             <SummerRoster session={session} view={desk.data} filters={desk.filters} page={desk.page} org={desk.org} />
           ) : desk?.view === "reports" ? (
             <SummerReports session={session} view={desk.data} filters={desk.filters} org={desk.org} />
+          ) : desk?.view === "electives" ? (
+            <SummerElectives session={session} controls={desk.controls} requirements={desk.requirements} report={desk.report} filters={desk.filters} org={desk.org} maySet={maySet} />
           ) : desk?.view === "courses" ? (
             <SummerCourses session={session} courses={desk.data} actingOffice={actingOffice} />
           ) : desk?.view === "period" ? (

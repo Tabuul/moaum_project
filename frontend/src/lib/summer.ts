@@ -12,9 +12,9 @@ export type Tone = "grey" | "info" | "ok" | "bad" | "warn";
 
 /** the four stored states of a selection (registration.summer_selection.state) */
 export type Verification = "PENDING_VERIFICATION" | "CONFIRMED_OUTSTANDING" | "NOT_OUTSTANDING" | "REJECTED";
-export type VerifiedVia = "RESULTS" | "AUTHORISATION" | "OFFICER";
+export type VerifiedVia = "RESULTS" | "AUTHORISATION" | "OFFICER" | "ELECTIVE_POOL";
 export type Evidence = "RESULT_FAILED" | "RESULT_PASSED" | "RESULT_AWAITED" | "NO_RESULT";
-export type SummerBasis = "CARRY_OVER" | "AUTHORISED" | "STUDENT_SELECTED";
+export type SummerBasis = "CARRY_OVER" | "AUTHORISED" | "STUDENT_SELECTED" | "ELECTIVE";
 export type ReviewFlag = "PASSED_ON_RECORD" | "EVIDENCE_CHANGED" | "ENTRY_REMOVED";
 
 export const VERIFICATIONS: Verification[] = ["PENDING_VERIFICATION", "CONFIRMED_OUTSTANDING", "NOT_OUTSTANDING", "REJECTED"];
@@ -27,6 +27,9 @@ export interface SummerPeriod {
   exam_session_id?: string | null; exam_state?: string | null;
   /** V779: the most courses a student may hold in this Summer (null: no ceiling) */
   max_courses?: number | null;
+  /** V793: whether the Summer offers electives, and the most credit units a student may hold once one is chosen (null: the policy's maximum alone) */
+  electives_open?: boolean;
+  max_units?: number | null;
   /** V779: paid courses not yet verified, read live — only in a single-period answer and only when the Summer holds a paid selection */
   unverified?: number | null;
   /** V779: what the examination acts were let through on, and why */
@@ -41,7 +44,7 @@ export interface SummerCourse {
   /** V779: the level of the programme's structure the course sits at (null: a course outside the structure) */
   level?: number | null; programme_basis?: string | null; is_gst?: boolean;
   /** where the course came from: the programme's structure, a detected carry-over, or the Academic Office's authorisation */
-  source?: "STRUCTURE" | "CARRY_OVER" | "AUTHORISED";
+  source?: "STRUCTURE" | "CARRY_OVER" | "AUTHORISED" | "ELECTIVE";
   evidence?: Evidence | null;
   original_session: string | null; original_semester: number | null; original_source?: "RESULTS" | "STUDENT" | null; attempts: number;
   /** V771: the course as the student took it, when its code or title has changed since */
@@ -63,11 +66,13 @@ export interface SummerAccount {
 }
 
 /** V779: one line of what the student is charged — the programme fee, then a course fee for each selected course */
-export interface SummerLine { kind: "PROGRAMME" | "COURSE"; code: string | null; title: string | null; amount: Money; state: string; verification?: Verification | null }
+export interface SummerLine { kind: "PROGRAMME" | "COURSE"; code: string | null; title: string | null; amount: Money; state: string; verification?: Verification | null; basis?: SummerBasis | null; verifiedVia?: VerifiedVia | null }
 
 /** V779 (registration.summer_summary): the student's counts and the itemised sum, from the server */
 export interface SummerSummary {
   selected: number; pending: number; confirmed: number; notOutstanding: number; rejected: number; clarifications: number; registered: number;
+  /** V793: the electives held (apart from `confirmed`, which is the courses the results or the Academic Office confirm) */
+  electives?: number;
   units: number; unitsRegistered: number; due: Money; paid: Money;
   paymentStatus?: "NOT_STARTED" | "UNPAID" | "PART_PAID" | "PAID"; registrationStatus?: "NOT_STARTED" | "SELECTED" | "REGISTERED";
   /** a selection waiting to be read against results exists, so the page asks the server to reconcile */
@@ -87,6 +92,21 @@ export interface SummerRegistered {
 
 export interface SummerPayment { reference: string; amount: Money; purpose: string; confirmed_at: string | null; receipt_no: string | null; generated_at: string; expires_at: string | null }
 
+/** V793 (registration.summer_tce): the student's Total Credit Earned for the Summer, the programme's requirement as the Academic Office recorded it
+ *  (null: none recorded, and nothing is said of a remainder), what the Summer holds and the projection if every course held is passed, and the
+ *  credit-unit cap with what is left of it */
+export interface SummerTce {
+  session: string; electivesOpen: boolean; current: number; tcr: number;
+  /** the API leaves a null out: every field that may be null may be absent */
+  requirement?: { units: number; reference: string; curriculum?: string | null } | null;
+  remaining?: number | null; met?: boolean | null;
+  otherUnits: number; otherCourses: number; electiveUnits: number; electiveCourses: number; registeredUnits: number; registeredElectiveUnits: number;
+  /** a course held that a pass on record has overtaken: in the TCE already, so not counted again in the projection */
+  passedHeldUnits?: number;
+  projected: number; projectedRemaining?: number | null; projectedMet?: boolean | null;
+  cap?: number | null; unitsHeld: number; capRemaining?: number | null; periodMaxUnits?: number | null;
+}
+
 export interface MySummer {
   session: string | null;
   period: SummerPeriod | null;
@@ -97,6 +117,8 @@ export interface MySummer {
   summary?: SummerSummary;
   registered?: SummerRegistered[];
   payments?: SummerPayment[];
+  /** V793 */
+  tce?: SummerTce | null;
 }
 
 /** V779: what GET /me/summer/card answers for the dashboard — the summary, the period, the eligibility and the fee, nothing else */
@@ -260,6 +282,9 @@ export const COURSE_REASON_WORD: Record<string, string> = {
   SIWES_OWN_PAGE: "SIWES is registered on its own page",
   DECIDED_NOT_OUTSTANDING: "Found not outstanding by the Academic Office",
   DECIDED_REJECTED: "Rejected by the Academic Office",
+  ELECTIVE_RESULT_AWAITED: "You registered it before and its result is not published yet",
+  ELECTIVE_PREREQUISITE: "A prerequisite is not yet passed",
+  ELECTIVE_TWIN_HELD: "Its twin code is already in your Summer selection",
 };
 
 export function courseReasonWord(r: string | null | undefined): string {
@@ -278,6 +303,7 @@ export function courseSemesterWord(c: Pick<SummerCourse, "both_semesters" | "cou
 /** where the student owes the course: "Second semester, 2024/2025", what is known of it, or "Not stated" — the Academic Office's own
  *  naming of a course says so */
 export function failedInWord(c: Pick<SummerCourse, "original_session" | "original_semester" | "basis">): string {
+  if (c.basis === "ELECTIVE") return "Not owed: an elective";
   if (c.basis === "AUTHORISED" && !c.original_session) return "Named by the Academic Office";
   if (!c.original_session && !c.original_semester) return "Not stated";
   if (!c.original_session) return `${semesterWord(c.original_semester)} semester`;
@@ -317,6 +343,16 @@ const VERIFICATION_TONE: Record<Verification, Tone> = {
 export function verificationWord(v: string | null | undefined): string {
   return v ? VERIFICATION_WORD[v as Verification] ?? v : "";
 }
+/** V793: what an elective's confirmation is called — it is not "confirmed outstanding" (nothing is owed): the pool allowed it when it was
+ *  selected; an officer's own decision on it reads as for any course */
+export function selectionVerificationWord(c: { basis?: string | null; verification?: string | null; verified_via?: string | null }): string {
+  if (c.basis === "ELECTIVE" && c.verification === "CONFIRMED_OUTSTANDING") {
+    if (c.verified_via === "ELECTIVE_POOL") return "Elective – allowed by the pool";
+    if (c.verified_via === "OFFICER") return "Elective – confirmed by the Academic Office";
+    return "Elective – confirmed";   // how it was confirmed is not said here: never claim an officer did
+  }
+  return verificationWord(c.verification);
+}
 export function verificationTone(v: string | null | undefined): Tone {
   return (v && VERIFICATION_TONE[v as Verification]) || "grey";
 }
@@ -342,6 +378,7 @@ export const VIA_WORD: Record<VerifiedVia, string> = {
   RESULTS: "Confirmed by your results",
   AUTHORISATION: "Named by the Academic Office",
   OFFICER: "Confirmed by the Academic Office",
+  ELECTIVE_POOL: "Allowed as an elective of your programme",
 };
 export function viaWord(v: string | null | undefined): string {
   return v ? VIA_WORD[v as VerifiedVia] ?? v : "";
@@ -367,6 +404,7 @@ export const REGISTRATION_CATEGORY_WORD: Record<SummerBasis, string> = {
   CARRY_OVER: "Carry-over",
   AUTHORISED: "Authorised course",
   STUDENT_SELECTED: "Student-selected course",
+  ELECTIVE: "Elective course",
 };
 export function registrationCategoryWord(basis: string | null | undefined): string {
   return basis ? REGISTRATION_CATEGORY_WORD[basis as SummerBasis] ?? basis : "—";
@@ -576,7 +614,8 @@ export function chargeStateWord(s: string | null | undefined): string {
 /** "Selected 4 · pending verification 3 · confirmed 1 · not outstanding or rejected 0 · registered 2 · units 12 · payable ₦20,000" */
 export function countsLine(s: SummerSummary | null | undefined): string {
   if (!s) return "";
-  return `Selected ${s.selected} · pending verification ${s.pending} · confirmed ${s.confirmed} · not outstanding or rejected ${s.notOutstanding + s.rejected} · registered ${s.registered} · units ${s.units} · payable ${naira(s.due)}`;
+  const el = s.electives ?? 0;
+  return `Selected ${s.selected} · pending verification ${s.pending} · confirmed ${s.confirmed}${el > 0 ? ` · electives ${el}` : ""} · not outstanding or rejected ${s.notOutstanding + s.rejected} · registered ${s.registered} · units ${s.units} · payable ${naira(s.due)}`;
 }
 
 /* ───────────────────────── the student's page: one sentence, the notes ───────────────────────── */
@@ -678,11 +717,12 @@ export function maySetSummer(office: string | null | undefined): boolean {
   return SETTER_OFFICES.includes(office ?? "");
 }
 
-export type DeskView = "review" | "students" | "reports" | "courses" | "period";
+export type DeskView = "review" | "students" | "reports" | "electives" | "courses" | "period";
 export const DESK_VIEWS: { id: DeskView; label: string }[] = [
   { id: "review", label: "Verification" },
   { id: "students", label: "Students" },
   { id: "reports", label: "Reports" },
+  { id: "electives", label: "Electives" },
   { id: "courses", label: "Courses" },
   { id: "period", label: "Period and acts" },
 ];
@@ -708,7 +748,7 @@ export const STATE_FILTER_WORD: Record<string, string> = {
 };
 export const FLAG_FILTER_WORD: Record<string, string> = { REVIEW: "Needs review", CLARIFICATION: "Clarification asked" };
 /** staff screens may name the basis; a student's never says "carry-over" of a course the student selected */
-export const BASIS_WORD: Record<SummerBasis, string> = { CARRY_OVER: "Carry-over", AUTHORISED: "Authorised", STUDENT_SELECTED: "Student-selected" };
+export const BASIS_WORD: Record<SummerBasis, string> = { CARRY_OVER: "Carry-over", AUTHORISED: "Authorised", STUDENT_SELECTED: "Student-selected", ELECTIVE: "Elective" };
 
 const QUEUE_KEYS = ["faculty", "dept", "programme", "level", "state", "evidence", "flag", "basis", "paid", "q"] as const;
 const ROSTER_KEYS = ["faculty", "dept", "programme", "level", "category", "pay", "reg", "scope", "q"] as const;
@@ -721,7 +761,7 @@ const ALLOWED: Record<string, string[] | "number" | "text"> = {
   state: ["PENDING_VERIFICATION", "CONFIRMED_OUTSTANDING", "NOT_OUTSTANDING", "REJECTED", "ANY"],
   evidence: ["RESULT_FAILED", "RESULT_PASSED", "RESULT_AWAITED", "NO_RESULT"],
   flag: ["REVIEW", "CLARIFICATION"],
-  basis: ["CARRY_OVER", "AUTHORISED", "STUDENT_SELECTED"],
+  basis: ["CARRY_OVER", "AUTHORISED", "STUDENT_SELECTED", "ELECTIVE"],
   paid: ["PAID", "UNPAID"],
   pay: ["NOT_STARTED", "UNPAID", "PART_PAID", "PAID"],
   reg: ["REGISTERED", "NOT_REGISTERED"],
@@ -985,4 +1025,155 @@ export function summerSittingEdit(
   if (!live) return null;
   if (isSummerSitting(row)) return "summer-fixed";
   return isSummerSitting(to) ? "into-summer" : null;
+}
+
+/* ───────────────────────── V793: electives in the Summer ───────────────────────── */
+
+/** an elective of the Summer: a course the pool offers as one (source ELECTIVE) or one selected as one (basis ELECTIVE). Which course is an
+ *  elective, and whether it may be selected, is the database's (registration.summer_elective_pool, summer_selectable); this only sorts */
+export function isElective(c: Pick<SummerCourse, "source" | "basis">): boolean {
+  return c.source === "ELECTIVE" || c.basis === "ELECTIVE";
+}
+
+/** the pool in two, as the page shows it: the compulsory courses (owed, authorised, or chosen from the programme's structure) and the electives */
+export function splitPool(courses: SummerCourse[]): { compulsory: SummerCourse[]; electives: SummerCourse[] } {
+  const compulsory: SummerCourse[] = [];
+  const electives: SummerCourse[] = [];
+  for (const c of courses) (isElective(c) ? electives : compulsory).push(c);
+  return { compulsory, electives };
+}
+
+/** the filters of the picker applied to the electives: the search and the semester narrow them; the level narrows only an elective that has one (a course
+ *  the Academic Office allows has no level of its own in the programme's structure, and is never hidden by the level) */
+export function filterElectives(electives: SummerCourse[], f: { q?: string; level?: number | "all" | null; semester?: 1 | 2 | "all" | null }): SummerCourse[] {
+  const level = f.level === "all" || f.level == null ? null : f.level;
+  const withLevel = level === null ? electives : electives.filter((c) => c.level == null || c.level === level);
+  return filterPool(withLevel, { q: f.q, level: "all", semester: f.semester, scope: "all" });
+}
+
+/** the electives still to choose (offered, neither selected nor registered: each selectable or with its reason) and the ones the student
+ *  holds (selected and unpaid, registered, or taken off by the Academic Office) */
+export function electiveSections(electives: SummerCourse[]): { available: SummerCourse[]; held: SummerCourse[] } {
+  const by = (a: SummerCourse, b: SummerCourse) => (a.level ?? 9999) - (b.level ?? 9999) || a.course_code.localeCompare(b.course_code);
+  return {
+    available: electives.filter((c) => c.status === "OUTSTANDING").sort(by),
+    held: electives.filter((c) => c.status !== "OUTSTANDING").sort(by),
+  };
+}
+
+/** what the TCE panel says, from the server's figures and the courses ticked but not yet selected (the projection moves as the student ticks and
+ *  unticks; the server's own figures are the ones that count, and it refuses what passes the cap). Null when the server sent none */
+export interface TceView {
+  current: number; recorded: boolean; requirement: number | null; reference: string | null; remaining: number | null; met: boolean | null;
+  heldUnits: number; heldElectiveUnits: number; pickedUnits: number; pickedElectiveUnits: number; electiveContribution: number;
+  projected: number; projectedRemaining: number | null; projectedMet: boolean | null;
+  cap: number | null; unitsAfter: number; capLeft: number | null; overCap: boolean;
+  /** the units of the courses the student is known to owe and has not yet selected: kept back, so an elective never takes the room they need */
+  reserved: number;
+  /** what the cap is judged against: the units held, the units kept back and the units this call chooses that are not owed courses */
+  load: number;
+}
+export function tceView(t: SummerTce | null | undefined, picked: Pick<SummerCourse, "units" | "source" | "basis">[] = [],
+                        pool: Pick<SummerCourse, "units" | "source" | "selectable" | "status">[] = []): TceView | null {
+  if (!t) return null;
+  const pickedUnits = picked.reduce((s, c) => s + num(c.units), 0);
+  const pickedElective = picked.filter(isElective);
+  const pickedElectiveUnits = pickedElective.reduce((s, c) => s + num(c.units), 0);
+  const req = t.requirement?.units ?? null;
+  const cap = t.cap ?? null;
+  const projected = t.projected + pickedUnits;
+  const unitsAfter = t.unitsHeld + pickedUnits;
+  // the server judges the cap when the load a call leaves holds an elective: a call that chooses one, or a course of the student's own choosing from the structure
+  // while one is held; it keeps back the units of the courses the student owes (a detected failure, a course the Academic Office named) and has not selected, and
+  // it never refuses an owed course. The page says it early; the server has the last word.
+  const owed = (c: Pick<SummerCourse, "source">) => c.source === "CARRY_OVER" || c.source === "AUTHORISED";
+  const reserved = pool.filter((c) => owed(c) && c.selectable && c.status === "OUTSTANDING").reduce((s, c) => s + num(c.units), 0);
+  const chosenNotOwed = picked.filter((c) => !owed(c)).reduce((s, c) => s + num(c.units), 0);
+  const load = t.unitsHeld + reserved + chosenNotOwed;
+  const judged = pickedElective.length > 0 || (picked.some((c) => c.source === "STRUCTURE") && t.electiveCourses > 0);
+  return {
+    current: t.current, recorded: req !== null, requirement: req, reference: t.requirement?.reference ?? null, remaining: t.remaining ?? null, met: t.met ?? null,
+    heldUnits: t.unitsHeld, heldElectiveUnits: t.electiveUnits, pickedUnits, pickedElectiveUnits, electiveContribution: t.electiveUnits + pickedElectiveUnits,
+    projected, projectedRemaining: req === null ? null : Math.max(req - projected, 0), projectedMet: req === null ? null : projected >= req,
+    cap, unitsAfter, capLeft: cap === null ? null : Math.max(cap - load, 0), reserved, load,
+    overCap: cap !== null && judged && load > cap,
+  };
+}
+
+/** where the student stands against the programme's requirement, in a word and a tone — never a figure the Academic Office has not recorded */
+export function tceStatusWords(v: TceView | null | undefined): [string, Tone] {
+  if (!v) return ["TCE not available", "grey"];
+  if (!v.recorded) return ["Requirement not recorded", "grey"];
+  if (v.met) return ["Requirement met", "ok"];
+  if (v.projectedMet) return ["Requirement met once these are passed", "ok"];
+  return [`${plural(v.projectedRemaining ?? 0, "unit")} still to earn`, "warn"];
+}
+
+/** the credit-unit cap as a line: "At most 24 units once an elective is chosen; 18 held or chosen, 6 left." */
+export function capLine(v: TceView | null | undefined): string {
+  if (!v || v.cap === null) return "No credit-unit maximum is stated for the Summer.";
+  const kept = v.reserved > 0 ? `, ${v.reserved} kept for the courses you owe` : "";
+  return `At most ${plural(v.cap, "unit")} once an elective is chosen; ${v.heldUnits} held${kept}, ${v.load - v.heldUnits - v.reserved} chosen, ${v.capLeft} left.`;
+}
+
+/** the Academic Office's elective controls (GET /summer/{session}/electives) */
+export interface SummerElectiveRule {
+  id: string; course_code: string; title: string | null; units: number | null; effect: "ALLOW" | "DENY"; scope: "UNIVERSITY" | "FACULTY" | "DEPARTMENT" | "PROGRAMME";
+  scope_code: string | null; scope_name: string | null; level: number | null; reason: string; added_at: string; added_office: string;
+  withdrawn_at: string | null; withdrawn_reason: string | null;
+}
+export interface SummerElectiveControls {
+  session: string; period: { session: string; electives_open: boolean; max_units: number | null; max_courses: number | null; state: string } | null; rules: SummerElectiveRule[];
+  /** the undergraduate programmes of the register: the only ones a rule, an offer list or a requirement may name */
+  programmes: { code: string; name: string }[];
+}
+export interface SummerTceRequirement {
+  id: string; programme_code: string; programme: string; curriculum: string | null; tce_units: number; reference: string; set_at: string; set_office: string;
+}
+export interface SummerElectiveOffered {
+  programme_code: string; programme: string; level: number; course_code: string; title: string | null; units: number | null;
+  state: "AVAILABLE" | "DENIED" | "ENDED" | "NOT_OFFERED"; rule_id: string | null;
+}
+
+export const RULE_SCOPES: { id: SummerElectiveRule["scope"]; label: string }[] = [
+  { id: "PROGRAMME", label: "A programme" }, { id: "DEPARTMENT", label: "A department" }, { id: "FACULTY", label: "A faculty" }, { id: "UNIVERSITY", label: "The whole University" },
+];
+export function ruleScopeWord(r: Pick<SummerElectiveRule, "scope" | "scope_code" | "scope_name">): string {
+  if (r.scope === "UNIVERSITY") return "The whole University";
+  const kind = r.scope === "PROGRAMME" ? "Programme" : r.scope === "DEPARTMENT" ? "Department" : "Faculty";
+  return `${kind} ${r.scope_name ?? r.scope_code ?? ""}`.trim();
+}
+export function ruleLevelWord(level: number | null | undefined): string {
+  return level ? `${level} Level` : "Every level";
+}
+export const OFFERED_WORD: Record<SummerElectiveOffered["state"], [string, Tone]> = {
+  AVAILABLE: ["Available", "ok"], DENIED: ["Withdrawn by a rule", "bad"], ENDED: ["Course ended", "grey"], NOT_OFFERED: ["Registered on its own terms (GST/EPS or SIWES)", "grey"],
+};
+
+/** the elective report: the electives apart from every other course, by group (registration.summer_elective_report, camelCase) */
+export interface SummerElectiveReportRow {
+  groupCode: string | null; groupName: string | null; studentsSelecting: number; studentsElectives: number; studentsOther: number;
+  electiveCourses: number; electiveUnits: number; electiveRegisteredCourses: number; electiveRegisteredUnits: number; electiveFeesPaid: Money; electiveFeesDue: Money;
+  otherCourses: number; otherUnits: number; otherRegisteredCourses: number; otherRegisteredUnits: number; otherFeesPaid: Money; otherFeesDue: Money;
+}
+export interface SummerElectiveReportView { session: string; group: string; rows: SummerElectiveReportRow[]; scope?: { office: string | null; faculty: string | null; dept: string | null }; at?: string | null }
+/** the filters the electives view reads from its address (the group is read apart: COURSE is its own) */
+export const ELECTIVE_PARAMS = ["faculty", "dept", "programme", "level"] as const;
+export const ELECTIVE_GROUPS = ["ALL", "FACULTY", "DEPARTMENT", "PROGRAMME", "LEVEL", "COURSE"] as const;
+export const ELECTIVE_GROUP_WORD: Record<(typeof ELECTIVE_GROUPS)[number], string> = {
+  ALL: "Every student", FACULTY: "By faculty", DEPARTMENT: "By department", PROGRAMME: "By programme", LEVEL: "By level", COURSE: "By course",
+};
+const ELECTIVE_NUMBERS = ["studentsSelecting", "studentsElectives", "studentsOther", "electiveCourses", "electiveUnits", "electiveRegisteredCourses", "electiveRegisteredUnits",
+  "otherCourses", "otherUnits", "otherRegisteredCourses", "otherRegisteredUnits"] as const;
+/** a report row as the screen reads it: every count a number */
+export function electiveReportRow(raw: Record<string, unknown>): SummerElectiveReportRow {
+  const r = camelKeys<Record<string, unknown>>(raw);
+  const out: Record<string, unknown> = { groupCode: r.groupCode ?? null, groupName: r.groupName ?? null, electiveFeesPaid: r.electiveFeesPaid ?? 0, electiveFeesDue: r.electiveFeesDue ?? 0,
+    otherFeesPaid: r.otherFeesPaid ?? 0, otherFeesDue: r.otherFeesDue ?? 0 };
+  for (const k of ELECTIVE_NUMBERS) out[k] = Number(r[k] ?? 0);
+  return out as unknown as SummerElectiveReportRow;
+}
+/** the sum of a column of the elective report, for its totals line */
+export function electiveReportTotal(rows: SummerElectiveReportRow[], key: (typeof ELECTIVE_NUMBERS)[number] | "electiveFeesPaid" | "electiveFeesDue" | "otherFeesPaid" | "otherFeesDue"): number {
+  return rows.reduce((s, r) => s + num(r[key] as Money), 0);
 }
