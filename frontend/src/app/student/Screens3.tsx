@@ -423,7 +423,7 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
       <>
         {switcher}
         <Note kind="bad" title={v.window.portal && v.window.portal.configured && v.window.portal.state !== "OPEN" ? "COURSE REGISTRATION IS CURRENTLY CLOSED" : v.window.state === "CLOSED" ? "Registration is closed for this semester" : "Registration is not yet open for this semester"}>
-          {v.window.gate}{v.window.cce ? " The Centre for Continuing Education sets up its classes and opens the semester on the CCE calendar." : v.window.fresh && v.window.fresh_registration_from ? "" : v.window.fresh_registration_from ? "" : " The Academic Office opens the semester on the University calendar."}
+          {v.window.gate}{v.window.cce ? (String(v.window.gate ?? "").includes("classes for it are set up") ? " Your courses are those your programme carries at your level in this semester; if it carries none for your level, tell your department or the Centre for Continuing Education." : " The Centre for Continuing Education opens the semester on the CCE calendar; your courses are then those your programme carries at your level.") : v.window.fresh && v.window.fresh_registration_from ? "" : v.window.fresh_registration_from ? "" : " The Academic Office opens the semester on the University calendar."}
         </Note>
       </>
     );

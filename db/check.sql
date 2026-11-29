@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 881
+\set EXPECTED 887
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -8400,7 +8400,7 @@ BEGIN
         BEGIN PERFORM policy.set_route_semester('CCE', S, 1, 'OPEN', NULL, NULL, current_date - 1, current_date + 20, NULL, NULL, NULL, NULL, NULL); r_cal_reason := 'SET';
         EXCEPTION WHEN check_violation THEN r_cal_reason := split_part(SQLERRM, ':', 1); END;
         PERFORM policy.set_route_semester('CCE', S, 1, 'OPEN', NULL, NULL, current_date - 1, current_date + 20, NULL, NULL, NULL, NULL, 'registration opens');
-        gate0 := registration.registration_gate(stu, S, 1);   -- no CCE class yet
+        gate0 := registration.registration_gate(stu, S, 1);   -- no CCE class yet; V794: the calendar is open and the student's classes can open, so the gate is open
 
         -- (2) the Centre's classes: opened by the Centre in the CCE session, beside the full-time class of the same course
         BEGIN PERFORM catalogue.cce_open_classes(T, 1); r_cls_session := 'OPENED';
@@ -8535,7 +8535,7 @@ BEGIN
     END;
     PERFORM pg_temp.assert('V380: CCE — the Centre opens its classes in the CCE session beside the full-time classes of the same courses; a CCE student is offered and registered only on the Centre''s, a full-time student only on the full-time ones, and the database refuses a mix; registration opens by the CCE calendar (the Centre''s, opened only in the CCE session, changed with a reason) and the CCE window, never by the full-time window of the same session; add/drop and the missed semesters read the CCE calendar; a CCE student registers within the CCE course load the Academic Office states (the University''s until it does); a CCE class is timetabled by the Centre with no venue or lecturer twice at once, and the rest reported; attendance is the register''s (late, a correction with its reason, locked, the class list only); an uploaded fee structure replaces only its own kind; the late fee reads the CCE window and the GST/EPS fee does not reach a CCE student; examination sessions stay the full-time classes''; the CCE session is not archived under the Centre',
         coalesce(r_cal_office = 'CCE_OFFICE' AND r_cal_session = 'CCE_CALENDAR_SESSION' AND r_cal_reason = 'CCE_CALENDAR_REASON'
-                 AND gate0 LIKE 'Course registration for the first semester of ' || S || ' opens when the Centre for Continuing Education''s classes for it are set up.'
+                 AND gate0 IS NULL
                  AND r_cls_session = 'CCE_CLASS_SESSION' AND r_cls_office = 'CCE_OFFICE' AND n_open >= 2 AND c101 IS NOT NULL AND c102 IS NOT NULL AND c101 <> ft_class
                  AND gate1 IS NULL AND gate_ug_closed IS NULL AND gate_cce_closed LIKE 'CCE course registration is currently closed%' AND gate_reopened IS NULL
                  AND menu_cce = 'CCX 101@CCE,CCX 102@CCE' AND menu_ft = 'CCX 101@REGULAR'
@@ -48219,6 +48219,170 @@ BEGIN
         AND coalesce((SELECT p.prosrc LIKE '%people.matric_states_cce(r.matric)%' AND p.prosrc LIKE '%p_row->>''matricNo''%' FROM pg_proc p WHERE p.oid = 'people.upload_states_cce(jsonb)'::regprocedure), false)
         AND to_regprocedure('people.repair_cce_by_matric()') IS NOT NULL,
         'the importers, the preview, the biography reading and the repair carry the V792 changes');
+END $$;
+
+-- ── V794: a CCE student's courses are their programme's at their level, opened as they open their registration, whatever the state of the CCE session ──
+-- The CCE session is the undergraduate session minus one, so the undergraduate calendar has CLOSED it while the Centre's students register in it;
+-- the opener of V655 refused a closed session, so no class of the Centre's existed for a student's own page to show, and the gate said "the Centre's
+-- classes … are set up". Now a CCE student's classes open as the page is read once the Centre's calendar (or ICT's window) has the semester open, in
+-- the Centre's session only, for the programme the student is on whether or not it is on the CCE route; the gate says what the calendar says; the
+-- Centre's button opens the programmes and levels its students are on. The block undoes its writes.
+DO $$
+DECLARE who uuid := gen_random_uuid(); S text := '9971/9972'; N text := '9972/9973'; O text := '9969/9970'; F text := '9973/9974';
+        pa text; pb text; pc text; da text; dbb text; dcc text; v_err text := NULL;
+        sw2 uuid := gen_random_uuid(); g_w_n1 text; g_a_n1 text; o_cancel int; sn_gate_after text; ok_s boolean; ok_o boolean; ok_s_cancelled boolean;
+        sa uuid := gen_random_uuid(); sb uuid := gen_random_uuid(); sn uuid := gen_random_uuid(); sw uuid := gen_random_uuid(); su uuid := gen_random_uuid();
+        sw_open int; cls0 int; sn_gate text; sn_open int;
+        g_a_before text; rg_a_before text; menu_a_before int; o_a int; cls_a text; menu_a text; o_a_again int; reg_in_s int; g_a_after text; rg_a_after text;
+        g_nyo text; o_nyo int; cls_s1 int; g_closed text; o_closed int;
+        g_win text; o_win int; o_b int; cls_b text;
+        o_old int; g_old text; o_far int; o_next int; cls_n text;
+        o_su_closed int; o_su_planned int; cls_n_cce text; reg_n int;
+        b1 int; b2 int; cls_btn1 text; cls_btn2 text; reg_after int;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.reason', 'CHECK V794', true);
+        PERFORM set_config('moaum.actor_id', who::text, true);
+        PERFORM set_config('moaum.actor_office', 'academic', true);
+        INSERT INTO policy.academic_session (id, name, starts_on, ends_on) VALUES
+               (gen_random_uuid(), O, date '9969-10-01', date '9970-08-31'), (gen_random_uuid(), S, date '9971-10-01', date '9972-08-31'),
+               (gen_random_uuid(), N, date '9972-10-01', date '9973-08-31'), (gen_random_uuid(), F, date '9973-10-01', date '9974-08-31')
+        ON CONFLICT (name) DO NOTHING;
+        UPDATE policy.academic_session SET state = 'CLOSED' WHERE name IN (O, S);   -- the CCE session as the undergraduate calendar holds it
+        PERFORM policy.set_route_session('CCE', -1, S, 'the check runs in a session of its own', NULL);
+        SELECT p.code, p.dept_code INTO pa, da FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND p.final_level = 400 AND p.dept_code IS NOT NULL ORDER BY p.code LIMIT 1;
+        SELECT p.code, p.dept_code INTO pb, dbb FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND p.final_level = 400 AND p.dept_code IS NOT NULL AND p.code <> pa ORDER BY p.code LIMIT 1;
+        SELECT p.code, p.dept_code INTO pc, dcc FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND p.final_level = 400 AND p.dept_code IS NOT NULL AND p.code NOT IN (pa, pb) ORDER BY p.code LIMIT 1;
+        PERFORM ref.set_programme_route(pb, 'CCE', true, NULL, NULL, 'the check');   -- B is on the route; A (where the students were merely uploaded) is not
+        INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES
+               ('ZVA 201', 'Check A one', 3, 1, 200, da, 'Core', 'LIVE'), ('ZVA 202', 'Check A two', 3, 2, 200, da, 'Core', 'LIVE'), ('ZVA 203', 'Check A three', 3, 2, 200, da, 'Core', 'LIVE'),
+               ('ZVA 301', 'Check A four', 3, 2, 300, da, 'Core', 'LIVE'), ('ZVA 302', 'Check A five', 3, 1, 300, da, 'Core', 'LIVE'),
+               ('ZVB 201', 'Check B one', 3, 2, 200, dbb, 'Core', 'LIVE'), ('ZVB 301', 'Check B two', 3, 2, 300, dbb, 'Core', 'LIVE'), ('ZVB 302', 'Check B three', 3, 1, 300, dbb, 'Core', 'LIVE'),
+               ('ZVC 201', 'Check C one', 3, 1, 200, dcc, 'Core', 'LIVE'),
+               ('DMO 205', 'Check demonstration', 3, 2, 200, da, 'Core', 'LIVE');
+        INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, ended_on) VALUES ('ZVA 204', 'Check A ended', 3, 2, 200, da, 'Core', 'ENDED', current_date);
+        INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES
+               ('ZVA 201', pa, 200, 'Core'), ('ZVA 202', pa, 200, 'Core'), ('ZVA 203', pa, 200, 'Core'), ('ZVA 301', pa, 300, 'Core'), ('ZVA 302', pa, 300, 'Core'),
+               ('ZVB 201', pb, 200, 'Core'), ('ZVB 301', pb, 300, 'Core'), ('ZVB 302', pb, 300, 'Core'), ('ZVC 201', pc, 200, 'Core'), ('DMO 205', pa, 200, 'Core'), ('ZVA 204', pa, 200, 'Core');
+        INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, study_mode, entry_session, entry_level, current_level, status, matriculated_at) VALUES
+               (sa, 'MOAUM/ADM/51/990941', 'CHK/CCE/PT/ZVA/51/0941', 'ZZV794A', 'Evening', pa, 'CCE', 'PART_TIME', O, 100, 200, 'ACTIVE', now()),
+               (sb, 'MOAUM/ADM/51/990942', 'CHK/CCE/PT/ZVB/51/0942', 'ZZV794B', 'Evening', pb, 'CCE', 'PART_TIME', O, 100, 200, 'ACTIVE', now()),
+               (sn, 'MOAUM/ADM/51/990943', 'CHK/CCE/PT/ZVA/51/0943', 'ZZV794N', 'Evening', pa, 'CCE', 'PART_TIME', O, 100, 400, 'ACTIVE', now()),
+               (sw, 'MOAUM/ADM/51/990944', 'CHK/CCE/PT/ZVA/51/0944', 'ZZV794W', 'Evening', pa, 'CCE', 'PART_TIME', O, 100, 200, 'WITHDRAWN', now()),
+               (su, 'MOAUM/ADM/51/990945', 'CHK/ZVA/51/0945', 'ZZV794U', 'Day', pa, 'UTME', 'FULL_TIME', O, 100, 200, 'ACTIVE', now()),
+               (sw2, 'MOAUM/ADM/51/990946', 'CHK/CCE/PT/ZVC/51/0946', 'ZZV794X', 'Evening', pc, 'CCE', 'PART_TIME', O, 100, 200, 'WITHDRAWN', now());
+        -- the Centre's calendar: the second semester open, the first not yet open
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        PERFORM policy.set_route_semester('CCE', S, 2, 'OPEN', NULL, NULL, current_date - 1, current_date + 20, NULL, NULL, NULL, NULL, NULL);
+        PERFORM policy.set_route_semester('CCE', S, 1, 'NOT_YET_OPEN', NULL, NULL, current_date + 5, current_date + 20, NULL, NULL, NULL, NULL, NULL);
+
+        PERFORM set_config('moaum.actor_office', 'student', true);   -- from here the student's page reads (office student), the Centre's acts name theirs
+        -- a withdrawn student's page opens nothing; a student whose programme carries nothing at their level (and no class of the semester exists) reads the old words
+        sw_open := registration.open_student_classes(sw, S, 2);
+        sn_gate := registration.cce_gate(sn, S, 2);
+        sn_open := registration.open_student_classes(sn, S, 2);
+        SELECT count(*) INTO cls0 FROM catalogue.offering WHERE course_code LIKE 'ZV_ %' AND session = S;
+
+        -- the screen of the user's student: 200 Level, second semester, the CCE session closed on the undergraduate calendar, the programme on no route
+        g_a_before := registration.cce_gate(sa, S, 2);
+        rg_a_before := registration.registration_gate(sa, S, 2);
+        SELECT count(*) INTO menu_a_before FROM registration.student_menu(sa, S, 2) m WHERE m.course_code LIKE 'ZV_ %';
+        o_a := registration.open_student_classes(sa, S, 2);
+        SELECT string_agg(course_code, ',' ORDER BY course_code) INTO cls_a FROM catalogue.offering WHERE course_code LIKE 'ZV_ %' AND session = S AND semester = 2 AND stream = 'CCE';
+        SELECT string_agg(m.course_code, ',' ORDER BY m.course_code) INTO menu_a FROM registration.student_menu(sa, S, 2) m WHERE m.course_code LIKE 'ZV_ %';
+        o_a_again := registration.open_student_classes(sa, S, 2);
+        SELECT count(*) INTO reg_in_s FROM catalogue.offering WHERE course_code LIKE 'ZV_ %' AND session = S AND stream <> 'CCE';
+        g_a_after := registration.cce_gate(sa, S, 2);
+        rg_a_after := registration.registration_gate(sa, S, 2);
+        sn_gate_after := registration.cce_gate(sn, S, 2);   -- classes of the semester exist now: the calendar's word, which is open
+
+        -- the Centre's calendar and ICT's window still decide WHEN: the first semester not yet open, then closed, opens nothing and says why
+        g_nyo := registration.cce_gate(sa, S, 1);
+        o_nyo := registration.open_student_classes(sa, S, 1);
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        PERFORM policy.set_route_semester('CCE', S, 1, 'CLOSED', NULL, NULL, current_date + 5, current_date + 20, NULL, NULL, NULL, NULL, 'the check closes it');
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        g_closed := registration.cce_gate(sa, S, 1);
+        o_closed := registration.open_student_classes(sa, S, 1);
+        SELECT count(*) INTO cls_s1 FROM catalogue.offering WHERE course_code LIKE 'ZV_ %' AND session = S AND semester = 1;
+        PERFORM policy.window_act('CCE_COURSE_REGISTRATION', S, 2, 'CLOSE', NULL, NULL, NULL, NULL, 'the Centre pauses registration', who, 'ict');
+        g_win := registration.cce_gate(sb, S, 2);
+        o_win := registration.open_student_classes(sb, S, 2);
+        PERFORM policy.window_act('CCE_COURSE_REGISTRATION', S, 2, 'REOPEN', NULL, NULL, NULL, NULL, 'resumed', who, 'ict');
+        o_b := registration.open_student_classes(sb, S, 2);   -- a programme on the route, a student of it: their level's course only
+        SELECT string_agg(course_code, ',' ORDER BY course_code) INTO cls_b FROM catalogue.offering WHERE course_code LIKE 'ZVB %' AND session = S AND semester = 2 AND stream = 'CCE';
+
+        -- only the Centre's session: an older one and the second after, whatever the window says, open nothing; the one after the CCE session does
+        PERFORM policy.window_act('CCE_COURSE_REGISTRATION', O, 2, 'OPEN', NULL, NULL, NULL, NULL, 'the check', who, 'ict');
+        PERFORM policy.window_act('CCE_COURSE_REGISTRATION', F, 2, 'OPEN', NULL, NULL, NULL, NULL, 'the check', who, 'ict');
+        PERFORM policy.window_act('CCE_COURSE_REGISTRATION', N, 2, 'OPEN', NULL, NULL, NULL, NULL, 'the check', who, 'ict');
+        PERFORM policy.window_act('CCE_COURSE_REGISTRATION', N, 1, 'OPEN', NULL, NULL, NULL, NULL, 'the check', who, 'ict');
+        o_old := registration.open_student_classes(sa, O, 2);
+        g_old := registration.cce_gate(sa, O, 2);
+        o_far := registration.open_student_classes(sa, F, 2);
+        g_w_n1 := registration.cce_gate(sw, N, 1);   -- withdrawn: nothing can open, no class exists, the window is open
+        g_a_n1 := registration.cce_gate(sa, N, 1);   -- active: the classes can open, the window is open
+        o_next := registration.open_student_classes(sa, N, 2);
+        SELECT string_agg(course_code, ',' ORDER BY course_code) INTO cls_n FROM catalogue.offering WHERE course_code LIKE 'ZVA %' AND session = N AND semester = 2 AND stream = 'CCE';
+
+        -- a full-time student is judged as before: a closed session opens nothing, a session still to come opens the level's courses of the full-time stream
+        o_su_closed := registration.open_student_classes(su, S, 2);
+        o_su_planned := registration.open_student_classes(su, N, 2);
+        SELECT count(*) INTO reg_n FROM catalogue.offering WHERE course_code LIKE 'ZV_ %' AND session = N AND stream = 'REGULAR';
+        SELECT string_agg(course_code, ',' ORDER BY course_code) INTO cls_n_cce FROM catalogue.offering WHERE course_code LIKE 'ZVA %' AND session = N AND semester = 2 AND stream = 'CCE';
+
+        PERFORM set_config('moaum.actor_office', 'academic', true);
+        UPDATE policy.academic_session SET state = 'CANCELLED', merged_reason = 'the check cancels it' WHERE name = N;
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        BEGIN o_cancel := registration.open_student_classes(sb, N, 2); EXCEPTION WHEN OTHERS THEN o_cancel := -1; END;   -- the course of sb that N has no class of yet
+        -- the Centre's button opens a route programme at every level and a programme the students merely sit in at the levels they are on
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        b1 := catalogue.cce_open_classes(S, 1);
+        b2 := catalogue.cce_open_classes(S, 2);
+        SELECT string_agg(course_code, ',' ORDER BY course_code) INTO cls_btn1 FROM catalogue.offering WHERE course_code LIKE 'ZV_ %' AND session = S AND semester = 1 AND stream = 'CCE';
+        SELECT string_agg(course_code, ',' ORDER BY course_code) INTO cls_btn2 FROM catalogue.offering WHERE course_code LIKE 'ZV_ %' AND session = S AND semester = 2 AND stream = 'CCE';
+        SELECT count(*) INTO reg_after FROM catalogue.offering WHERE course_code LIKE 'ZV_ %' AND session = S AND stream <> 'CCE';
+        ok_s := registration.cce_session_ok(S);
+        ok_o := registration.cce_session_ok(O);
+        PERFORM set_config('moaum.actor_office', 'academic', true);
+        UPDATE policy.academic_session SET state = 'CANCELLED', merged_reason = 'the check cancels it' WHERE name = S;
+        ok_s_cancelled := registration.cce_session_ok(S);
+        RAISE EXCEPTION 'the V794 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+        IF v_err = 'the V794 check undoes its writes' THEN v_err := NULL; END IF;
+    END;
+    PERFORM pg_temp.assert('V794: a CCE student of a programme on no route, in the CCE session the undergraduate calendar has closed, opens the courses of their programme at their level as their registration page is read — exactly the semester''s courses at that level, as classes of the Centre''s stream, once; the gate is open (the Centre''s calendar is) and the list is those courses; no full-time class is made',
+        coalesce(v_err IS NULL AND g_a_before IS NULL AND rg_a_before IS NULL AND menu_a_before = 0 AND o_a = 2 AND cls_a = 'ZVA 202,ZVA 203' AND menu_a = 'ZVA 202,ZVA 203'
+                 AND o_a_again = 0 AND reg_in_s = 0 AND g_a_after IS NULL AND rg_a_after IS NULL, false),
+        format('err=%s | before: gate %s / %s, menu %s | opened %s: classes %s, menu %s | again %s | full-time classes %s | after: gate %s / %s', v_err, g_a_before, rg_a_before, menu_a_before, o_a, cls_a, menu_a, o_a_again, reg_in_s, g_a_after, rg_a_after));
+    PERFORM pg_temp.assert('V794: the Centre''s calendar and ICT''s window still decide when — a semester not yet open, closed, or its window closed says so and opens nothing; a programme on the route opens its student''s level only; a withdrawn student opens nothing',
+        coalesce(v_err IS NULL AND g_nyo LIKE 'The CCE first semester of ' || S || ' is not yet open for registration%' AND o_nyo = 0 AND g_closed = 'The CCE first semester of ' || S || ' is closed for registration.' AND o_closed = 0 AND cls_s1 = 0
+                 AND g_win = 'CCE course registration is currently closed for ' || S || ' second semester. the Centre pauses registration' AND o_win = 0 AND o_b = 1 AND cls_b = 'ZVB 201'
+                 AND sw_open = 0 AND cls0 = 0, false),
+        format('err=%s | not yet open: %s (opened %s) | closed: %s (opened %s) semester-1 classes %s | window: %s (opened %s) then %s: %s | withdrawn %s, classes before %s', v_err, g_nyo, o_nyo, g_closed, o_closed, cls_s1, g_win, o_win, o_b, cls_b, sw_open, cls0));
+    PERFORM pg_temp.assert('V794: "the Centre''s classes … are set up" is said only where no class of the semester exists and none can open for the student — a student whose programme carries nothing at their level, a session that is not the Centre''s; the Centre''s session is the CCE route''s and the one after it, never an older one nor the second after, whatever the window says',
+        coalesce(v_err IS NULL AND sn_gate = 'Course registration for the second semester of ' || S || ' opens when the Centre for Continuing Education''s classes for it are set up.' AND sn_open = 0
+                 AND g_old = 'Course registration for the second semester of ' || O || ' opens when the Centre for Continuing Education''s classes for it are set up.'
+                 AND o_old = 0 AND o_far = 0 AND o_next = 2 AND cls_n = 'ZVA 202,ZVA 203'
+                 AND sn_gate_after IS NULL AND ok_s AND NOT ok_o AND NOT ok_s_cancelled
+                 AND g_w_n1 = 'Course registration for the first semester of ' || N || ' opens when the Centre for Continuing Education''s classes for it are set up.' AND g_a_n1 IS NULL AND o_cancel = 0, false),
+        format('err=%s | nothing at level: %s (opened %s) | older session: %s (opened %s) | second after: %s | the one after: %s (%s) | withdrawn %s, active %s | cancelled %s | after classes exist %s | the Centre''s session %s, an older one %s, the route session cancelled %s', v_err, sn_gate, sn_open, g_old, o_old, o_far, o_next, cls_n, g_w_n1, g_a_n1, o_cancel, sn_gate_after, ok_s, ok_o, ok_s_cancelled));
+    PERFORM pg_temp.assert('V794: a full-time student is judged as before — nothing opens in a closed session, a session still to come opens the level''s courses on the full-time stream and leaves the Centre''s classes as they were',
+        coalesce(v_err IS NULL AND o_su_closed = 0 AND o_su_planned = 2 AND reg_n = 2 AND cls_n_cce = 'ZVA 202,ZVA 203', false),
+        format('err=%s | closed %s | planned %s (%s full-time classes) | the Centre''s classes there %s', v_err, o_su_closed, o_su_planned, reg_n, cls_n_cce));
+    PERFORM pg_temp.assert('V794: the Centre''s Open classes covers the programmes and levels its students are on as well as the programmes active on the route — a route programme at every level, a programme merely sat in at the levels its students are at (not another level of it)',
+        coalesce(v_err IS NULL AND cls_btn1 = 'ZVA 201,ZVB 302' AND cls_btn2 = 'ZVA 202,ZVA 203,ZVB 201,ZVB 301' AND reg_after = 0, false),
+        format('err=%s | first semester %s (opened %s) | second semester %s (opened %s) | full-time classes %s', v_err, cls_btn1, b1, cls_btn2, b2, reg_after));
+    PERFORM pg_temp.assert('V794: the three functions carry the change — the opener judges a CCE student by the Centre''s session and calendar, the gate ends in the calendar''s words, the button reads each student''s level, the shared reading has its carry-over leg and its ended-course filter',
+        coalesce((SELECT p.prosrc LIKE '%registration.cce_session_ok(p_session)%' AND p.prosrc LIKE '%registration.cce_calendar_gate(p_session, p_semester) IS NOT NULL%' AND p.prosrc LIKE '%registration.student_class_candidates(p_student, p_semester)%'
+                    FROM pg_proc p WHERE p.oid = 'registration.open_student_classes(uuid,text,integer)'::regprocedure), false)
+        AND coalesce((SELECT p.prosrc LIKE '%registration.cce_classes_may_open(p_student, p_session, p_semester)%' AND p.prosrc LIKE '%registration.cce_calendar_gate(p_session, p_semester)%'
+                       FROM pg_proc p WHERE p.oid = 'registration.cce_gate(uuid,text,integer)'::regprocedure), false)
+        AND coalesce((SELECT p.prosrc LIKE '%registration.student_class_candidates(st.id, p_semester)%' FROM pg_proc p WHERE p.oid = 'catalogue.cce_open_classes(text,integer)'::regprocedure), false)
+        AND coalesce((SELECT p.prosrc LIKE '%registration.carryovers(p_student)%' AND p.prosrc LIKE '%catalogue.course_offer co%' AND p.prosrc LIKE '%c.state <> ''ENDED''%'
+                       FROM pg_proc p WHERE p.oid = 'registration.student_class_candidates(uuid,integer)'::regprocedure), false),
+        'registration.open_student_classes, registration.cce_gate and catalogue.cce_open_classes carry the V794 changes');
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

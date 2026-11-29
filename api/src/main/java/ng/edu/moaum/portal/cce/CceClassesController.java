@@ -458,9 +458,9 @@ class CceClassesController {
                   LEFT JOIN registration.course_registration r ON r.student_id = x.id AND r.session = :s AND r.semester = :sem
                  WHERE x.entry_mode = 'CCE' AND x.status IN ('ADMITTED', 'ACTIVE', 'PROBATION')
                 """).param("s", s).param("sem", semester).query().singleRow());
-        out.put("gate", jdbc.sql("""
-                SELECT registration.cce_gate(x.id, :s, :sem) FROM people.student x WHERE x.entry_mode = 'CCE' AND x.status IN ('ADMITTED', 'ACTIVE', 'PROBATION') LIMIT 1
-                """).param("s", s).param("sem", semester).query(String.class).optional().orElse(null));
+        // V794: the calendar's and the window's word on the semester — a student's classes open as they open their registration, so the desk
+        // no longer reads one student's gate (which said "classes … are set up" until the Centre pressed Open the classes)
+        out.put("gate", jdbc.sql("SELECT registration.cce_calendar_gate(:s, :sem)").param("s", s).param("sem", semester).query(String.class).optional().orElse(null));
         out.put("rows", rows);
         return out;
     }

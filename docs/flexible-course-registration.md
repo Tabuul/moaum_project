@@ -66,7 +66,8 @@ session"), CCMAS or BMAS. Now:
 - a carry-over with no class is added the same way, from **+ Add carry-over course**; the outstanding courses panel says so;
 - as the student opens their registration, the classes of their level's courses (every curriculum while curricula are open) and
   of their carry-overs, taught in the semester, are opened where the session has none (`registration.open_student_classes`) —
-  only in the session the student registers in now, never in ICT Support's read-only view. The courses uploaded are one pool for
+  only in the session the student registers in now, never in ICT Support's read-only view (a CCE student is judged by the Centre's session — the
+  CCE route's or the next, closed on the undergraduate calendar as it is — and the Centre's calendar and ICT's window, V794, docs/cce.md section O). The courses uploaded are one pool for
   every session: each student's recommended list holds every course of their level, whenever it was uploaded or bound, and they
   register it as they progress from level to level.
 

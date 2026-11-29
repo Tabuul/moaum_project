@@ -135,8 +135,8 @@ the date of birth on the list (a number read off a notice board is not enough); 
 loaded. The approving officer is never the recommending officer; the Director of the Centre or the Academic Office approves;
 the Academic Office publishes. A CCE applicant needs no checking window of the Director of ICT's; since V404 they pay the CCE
 admission checking fee the Bursary states, once the Centre's outcome is published (see H). The Centre's review is the screening, so the online screening is not asked of a CCE applicant. The
-passport is a JPEG (it goes on the CCE admission letter). Course registration refuses a CCE student until phase 2 gives CCE
-its own offerings in the CCE session.
+passport is a JPEG (it goes on the CCE admission letter). Course registration refused a CCE student until phase 2 gave CCE
+its own offerings in the CCE session (V380); since V794 the classes open as the student's registration is read (section O).
 
 **Tests.** check.sql — the V379 property (the whole path in the database; 223 properties with V383); `CceIT` (the whole path through the API, with the office and
 identity refusals); the applicant, admission, status-checking, window, student-portal, offers and calendar ITs unchanged;
@@ -164,7 +164,7 @@ lead to a voluntary withdrawal are read from it. `policy.archive_session` refuse
 
 **The windows.** `CCE_COURSE_REGISTRATION` and `CCE_SCHOOL_FEES_PAYMENT`, the Directorate of ICT's, beside the full-time
 two on Portal Windows (`policy.window_type_for(student, type)`); unset, each is open and the CCE calendar decides. A CCE
-student's gate (`registration.cce_gate`): the Centre's classes set up, then the CCE window if ICT set one, else the calendar.
+student's gate (`registration.cce_gate`): the Centre's classes set up, then the CCE window if ICT set one, else the calendar (since V794 the first test applies only where no class exists and none can open for the student: section O).
 The late registration and late payment fees read the student's own window. ICT's notices reach only the window's students.
 
 **The course load.** `policy.route_level_limit` — the units a CCE student registers within per level, stated by the Academic
@@ -479,3 +479,49 @@ is a numbering run that never appears in a number and is not read.
   such a student on the student's edit page (study mode first, then entry mode), with a reason.
 - **The desk.** The Overview's STUDENTS tile now counts them (section M).
 
+## O. A CCE student's courses are their programme's at their level (V794)
+
+The Centre's students register on the courses **their programme carries at their level** (the programme's course structure, `catalogue.course_offer`:
+programme × level — the list a full-time student of that programme and level reads), as **classes of the Centre's stream** (`catalogue.offering.stream =
+CCE`, section F). What was missing was the class: the student's own registration page opens the classes of their level as it is read
+(`registration.open_student_classes`, V655) but judged the *session* by its undergraduate state and refused one that is **CLOSED** — and the CCE session
+is, by its own rule, the undergraduate session minus one (`policy.route_session('CCE')`): it is closed on the undergraduate calendar the moment the
+Centre's students can register in it. So for a CCE student nothing ever opened by itself; the gate read "opens when the Centre for Continuing
+Education's classes for it are set up" until the Centre pressed *Open the classes* — and that button opened only the programmes **active on the CCE
+route** (`ref.programme_route`), which a programme whose students were merely uploaded (the part-time Philosophy students of the 2022/2023 intake) is not.
+
+- **The page opens the classes.** For a CCE student `registration.open_student_classes` judges the session with `registration.cce_session_ok` — on
+  the calendar, not cancelled or merged, the CCE route's session or the one after it (the rule of `catalogue.cce_class_session`), whatever its
+  undergraduate state — and the semester with the Centre's calendar and ICT's window (`registration.cce_calendar_gate`): once the Centre has opened
+  the semester, the classes of the student's level's courses and of their carry-overs, taught in the semester, open as the page is read
+  (`registration.student_class_candidates`, the one reading the opener, the gate and the Centre's button share). Never before the semester is open,
+  never in another session, never in ICT Support's read-only view; a full-time or postgraduate student is judged as before.
+- **The gate says what the calendar says.** `registration.cce_gate` says "the Centre's classes … are set up" only where no class of the semester
+  exists **and** none can open for the student (no course of their programme at their level runs in the semester, the session is not the Centre's, the
+  student is not on the register). A student whose courses can open is told what the Centre can act on: the Centre has not yet opened the semester,
+  it is not yet open (and from when), it is closed, or the Directorate of ICT's CCE window is closed. The Centre's calendar and the window still decide
+  **when** registration is open; this changes only that the classes no longer wait for the Centre to press a button.
+- **The Centre's button agrees.** `catalogue.cce_open_classes` also opens the courses of the programme and level each CCE student is on, whether or not
+  the programme is active on the route (a route programme still opens at every level). The desk's banner on *CCE course registration* now reports the
+  calendar's and the window's word (`registration.cce_calendar_gate`), not one student's gate.
+- **Allocation.** A class that opens this way has no lecturer and no timetable slot: the Centre allocates and schedules it as any other CCE class (the
+  HOD's allocation desk still refuses a CCE class, `ALLOC_CCE`), and no score sheet follows until a lecturer is allocated and a CCE examination session
+  of the semester is open with its sheets released. The Centre can withdraw a class nobody used (`catalogue.cce_withdraw_class`), but a class of a course
+  that a CCE student's programme carries at their level opens again the next time one of them reads their registration while the semester is open:
+  to stop it, take the course out of the programme's structure (or end it), not the class. The classes the Centre's *programmes* of the route reach at
+  other levels are opened only by the button.
+- **What the student still meets after the classes appear** (none of it changes here): the Centre's calendar for the session and semester; the CCE
+  school-fee lines the Bursary states for the student's level (entry mode CCE) and the payments on the portal; the unit range (the University's until the
+  Academic Office states a CCE course load, section F); and the level on the student's record. The list is the courses of the level the record shows.
+  The record's level is moved by the undergraduate roll-over and by the level desk; the cohort engine's own reading of the level for a CCE student can
+  differ from it, and the level desk shows both — check the level there when a list looks like the wrong year's.
+- **Left out, said.** ICT Support's read-only view and the Registry's late-registration desk never open classes: until the student first reads their own
+  registration page (or the Centre presses *Open the classes*) they show an open gate and an empty list for a CCE student, and for a semester the Centre
+  has closed on its calendar no page opens anything — ask the Centre to open its classes. A GST or EPS course the student has already passed is not hidden from a CCE student's list as it is from a full-time one (the
+  GST/EPS fee, and the reading that hides a passed course, are the full-time students'; `add by code` still refuses it); the Summer semester and the
+  SIWES fee remain as V756 and V777 left them for the Centre's students.
+
+**Tests.** check.sql — the V794 block (six properties: the closed CCE session and a programme on no route; the calendar and the window; "classes … are
+set up" only where none can open, the Centre's session; the full-time student as before; the Centre's button; the functions carrying the change) with the
+new functions broken in turn (the carry-over leg of the shared reading is pinned by its text here and by the carry-over integration tests), and the V380 property's gate expectation moved (the semester open and the student's classes able to open: the gate is open);
+`CceOwnClassesIT` (the whole of it through the API in a CCE session the undergraduate calendar has closed).

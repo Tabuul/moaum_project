@@ -407,7 +407,7 @@ export function CceRegistrations({ session, pick }: TabProps) {
       <PageHead title="CCE course registration" description={`${session}: the Head of Department of each programme approves.`}
         actions={<span className="row row--inline row--tight">{pick}<SemesterPick value={semester} onChange={(n) => setSemester(n ?? 1)} /></span>} />
       <Note kind={v.gate ? "bad" : "ok"} title={v.gate ? "Registration is closed to CCE students now" : `Registration is open for the ${semesterWord(semester).toLowerCase()} of ${session}`}>
-        {v.gate ?? "The Centre's classes are set up and the CCE calendar (and any CCE window the Directorate of ICT holds) lets students register."}{" "}
+        {v.gate ?? "The CCE calendar (and any CCE window the Directorate of ICT holds) lets students register. Each student's classes open as they open their registration, from the courses their programme carries at their level; Open the classes (CCE classes) opens a semester's at once."}{" "}
         <LinkBtn kind="ghost" size="sm" href="/cce/calendar">CCE calendar</LinkBtn>
       </Note>
       <Tiles cls="grid--5" items={[
