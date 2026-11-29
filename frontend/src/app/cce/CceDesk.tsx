@@ -120,7 +120,7 @@ function CceOverview({ ov, pick, powers }: { ov: Overview; pick: React.ReactNode
         ["APPLIED", c.started ?? 0, null, `${c.submitted ?? 0} submitted`, q("applications")],
         ["TO REVIEW", (c.pending ?? 0) + (c.under_review ?? 0), (c.pending ?? 0) ? "var(--amber-ink)" : null, `${c.with_applicant ?? 0} back with the applicant`, q("processing")],
         ["ADMITTED", c.admitted ?? 0, "var(--green-ink)", `${c.approved_unpublished ?? 0} approved, not yet published · ${c.not_admitted ?? 0} not admitted`, q("admission-list")],
-        ["STUDENTS", c.activated ?? 0, null, `${c.accepted ?? 0} accepted · ${c.acceptance_paid ?? 0} acceptance paid · ${c.matriculated ?? 0} matriculated`, q("students")],
+        ["STUDENTS", c.activated ?? 0, null, `${c.accepted ?? 0} accepted · ${c.acceptance_paid ?? 0} acceptance paid · ${c.matriculated ?? 0} matriculated · ${c.current_students ?? 0} on the register in every session`, q("students")],
       ]} />
       <div className="grid grid--2">
         <Panel title="The admission stages" right={`${ov.programmesOffered} programme${ov.programmesOffered === 1 ? "" : "s"} offered on CCE`}>

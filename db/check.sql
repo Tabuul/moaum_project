@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 866
+\set EXPECTED 876
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -47879,6 +47879,214 @@ BEGIN
        AND p.prosrc LIKE '%LIMIT 1) pgs ON true%';
     PERFORM pg_temp.assert('V788: each of the four single-student fee functions reads the postgraduate stage lookup as one row, exactly once; no bulk reader does',
         n_lim = 4 AND n_bulk = 0, format('single-student readers with LIMIT 1: %s of 4 | bulk readers with it: %s', n_lim, n_bulk));
+END $$;
+
+-- ── V790: the register uploads and the Centre for Continuing Education. The Student biography upload did not know CCE: it filed a student whose
+--          row said CCE (or part-time) UTME and full-time, so no screen that counts the Centre's students counted them, and the Students upload,
+--          which does read CCE, could not put them right (an upload leaves an existing student's mode as it stands). Now one reading of what
+--          makes a row CCE (people.upload_states_cce) serves both uploads and the preview; a new CCE student is filed CCE and part-time by
+--          either; a row that states CCE re-files a student wrongly filed UTME — by the Academic Office or the Registry only, never one with the
+--          traces of full-time study (people.cce_refile_blocker), the preview naming each it does not; the stored position follows the route.
+--          The block's students are made up and its writes undone. ──
+DO $$
+DECLARE who uuid := gen_random_uuid(); v_ug text; v_ug_name text; v_pg text; v_ses text; v_dur int; v_cce_dur int; v_err text := NULL;
+        pg_new text; de_new text; reason_why text; maint_why text; maint_why_off text; n_tables int; n_named int;
+        truth text; truth_want text;
+        n_utme text; bio_new text; stu_new text; bio_part text;
+        pos_before text; pos_after_bio text; pos_after_stu text; pos_ref text; modes_refile text;
+        ict_modes text; ict_skipped int; ict_why text; ict_new text; dbops_mode text; sup_mode text; academic_mode text;
+        trace_modes text; trace_why text; de_why text; wd_why text; kept_cce text; dregistrar_mode text;
+        pv jsonb; pv_changes jsonb; held_why text; pv_unchanged int;
+        trg text; edit_before int; edit_after int;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', who::text, true); PERFORM set_config('moaum.actor_office', 'registrar', true); PERFORM set_config('moaum.reason', 'CHECK V790', true);
+        v_ses := policy.university_current_session();
+        SELECT p.code INTO v_pg FROM ref.programme p WHERE p.category = 'POST GRADUATE' AND NOT coalesce(p.archived, false) ORDER BY p.code LIMIT 1;
+        SELECT default_duration_years INTO v_cce_dur FROM policy.study_route WHERE code = 'CCE';
+        -- a four-year programme (the Centre's default length is six): the two routes then give a student different positions
+        SELECT p.code, p.final_level / 100 INTO v_ug, v_dur FROM ref.programme p
+         WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND p.final_level = 400 AND p.final_level / 100 <> v_cce_dur ORDER BY p.code LIMIT 1;
+
+        SELECT p.name INTO v_ug_name FROM ref.programme p WHERE p.code = v_ug;
+        -- 1 · what makes a Student biography row CCE: an entry mode of CCE; or, where the entry mode is silent or UTME, a route or a study mode; never an explicit other mode, never a postgraduate programme
+        truth := concat_ws(',',
+            people.upload_states_cce('{"entryMode":"CCE"}'), people.upload_states_cce('{"entry_mode":"part-time"}'), people.upload_states_cce('{"mode_entry":"Part Time"}'),
+            people.upload_states_cce('{"entryMode":"Continuing Education"}'), people.upload_states_cce('{"route":"CCE"}'), people.upload_states_cce('{"admissionRoute":"Continuing Education"}'),
+            people.upload_states_cce('{"studyMode":"Part time"}'), people.upload_states_cce('{"study_mode":"PART_TIME","entryMode":"UTME"}'),
+            people.upload_states_cce(jsonb_build_object('studyMode', 'Part time', 'programme', v_ug)), people.upload_states_cce(jsonb_build_object('entryMode', 'CCE', 'programme', v_ug_name)),
+            people.upload_states_cce('{"entryMode":"UTME"}'), people.upload_states_cce('{"entryMode":"DE","studyMode":"Full time"}'), people.upload_states_cce('{"route":"Regular"}'),
+            people.upload_states_cce('{}'), people.upload_states_cce('{"entryMode":"PG"}'),
+            people.upload_states_cce('{"entryMode":"DE","studyMode":"Part time"}'), people.upload_states_cce('{"entryMode":"JUPEB","route":"CCE"}'),
+            people.upload_states_cce('{"entryMode":"TRANSFER","studyMode":"Part-time"}'), people.upload_states_cce('{"entryMode":"SANDWICH","studyMode":"Part-time"}'),
+            people.upload_states_cce(jsonb_build_object('entryMode', 'CCE', 'programme', v_pg)), people.upload_states_cce(jsonb_build_object('studyMode', 'Part time', 'programme', v_pg)));
+        truth_want := 't,t,t,t,t,t,t,t,t,t,f,f,f,f,f,f,f,f,f,f,f';
+
+        -- 2 · a new CCE student is filed CCE and part-time by either upload; a row that says nothing of CCE is filed as it always was
+        PERFORM people.import_biography_rows(jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0901', 'surname', 'CHECKV790', 'otherNames', 'Ada', 'programme', v_ug, 'entryMode', 'CCE', 'entrySession', '2022/2023', 'level', '200'),
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0902', 'surname', 'CHECKV790', 'otherNames', 'Bola', 'programme', v_ug, 'entryMode', 'UTME', 'studyMode', 'Part time', 'entrySession', '2022/2023', 'level', '200'),
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0903', 'surname', 'CHECKV790', 'otherNames', 'Chi', 'programme', v_ug, 'entryMode', 'UTME', 'entrySession', '2022/2023', 'level', '200'),
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0907', 'surname', 'CHECKV790', 'otherNames', 'Pat', 'programme', v_pg, 'entryMode', 'PG', 'studyMode', 'Part time', 'entrySession', '2022/2023'),
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0908', 'surname', 'CHECKV790', 'otherNames', 'Dee', 'programme', v_ug, 'entryMode', 'DE', 'studyMode', 'Part time', 'entrySession', '2022/2023', 'level', '200')));
+        PERFORM people.import_students_rows(jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0904', 'surname', 'CHECKV790', 'otherNames', 'Dayo', 'programme', v_ug, 'entryMode', 'CCE', 'entrySession', '2022/2023', 'level', '200')));
+        bio_new := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0901');
+        bio_part := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0902');
+        n_utme := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0903');
+        pg_new := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0907');
+        de_new := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0908');
+        stu_new := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0904');
+        pos_ref := (SELECT p.duration_years || '/' || p.expected_completion FROM people.academic_position p JOIN people.student x ON x.id = p.student_id WHERE x.matric_no = 'CHK/CCE/PT/ABC/55/0901');
+
+        -- 3 · students the old biography upload filed UTME and full-time (made as it made them): a row that states CCE re-files them
+        INSERT INTO people.student (id, matric_no, surname, other_names, programme_code, entry_mode, study_mode, entry_session, entry_level, current_level, status, matriculated_at)
+        SELECT gen_random_uuid(), 'CHK/CCE/PT/ABC/55/09' || n, 'CHECKV790', 'W' || n, v_ug, 'UTME', 'FULL_TIME', '2022/2023', 100, 200, 'ACTIVE', now()
+          FROM unnest(ARRAY[11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]) n;
+        PERFORM people.refresh_academic_positions(ARRAY(SELECT id FROM people.student WHERE matric_no LIKE 'CHK/CCE/PT/ABC/55/09%'));
+        pos_before := (SELECT p.duration_years || '/' || p.expected_completion FROM people.academic_position p JOIN people.student x ON x.id = p.student_id WHERE x.matric_no = 'CHK/CCE/PT/ABC/55/0911');
+        -- the preview, before: two re-filed, none held
+        pv := people.preview_register_upload('biodata', jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0911', 'surname', 'CHECKV790', 'otherNames', 'W11', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200'),
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0912', 'surname', 'CHECKV790', 'otherNames', 'W12', 'programme', v_ug, 'studyMode', 'Part-time', 'level', '200'),
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0905', 'surname', 'CHECKV790', 'otherNames', 'New', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        PERFORM people.import_biography(jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0911', 'surname', 'CHECKV790', 'otherNames', 'W11', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200'),
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0912', 'surname', 'CHECKV790', 'otherNames', 'W12', 'programme', v_ug, 'studyMode', 'Part-time', 'level', '200')));
+        PERFORM people.import_students(jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0913', 'surname', 'CHECKV790', 'otherNames', 'W13', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        modes_refile := (SELECT string_agg(entry_mode || '/' || study_mode, ' ' ORDER BY matric_no) FROM people.student WHERE matric_no IN ('CHK/CCE/PT/ABC/55/0911', 'CHK/CCE/PT/ABC/55/0912', 'CHK/CCE/PT/ABC/55/0913'));
+        pos_after_bio := (SELECT p.duration_years || '/' || p.expected_completion FROM people.academic_position p JOIN people.student x ON x.id = p.student_id WHERE x.matric_no = 'CHK/CCE/PT/ABC/55/0911');
+        pos_after_stu := (SELECT p.duration_years || '/' || p.expected_completion FROM people.academic_position p JOIN people.student x ON x.id = p.student_id WHERE x.matric_no = 'CHK/CCE/PT/ABC/55/0913');
+
+        -- 4 · the route is moved only by the Academic Office or the Registry (V379's guard stands): another office's upload leaves the student, and says so
+        PERFORM set_config('moaum.actor_office', 'ict', true);
+        pv_changes := people.preview_register_upload('biodata', jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0914', 'surname', 'CHECKV790', 'otherNames', 'W14', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        held_why := pv_changes->'changes'->0->>'to';
+        pv_unchanged := (pv_changes->>'unchanged')::int;
+        SELECT skipped INTO ict_skipped FROM people.import_biography_rows(jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0914', 'surname', 'CHECKV790', 'otherNames', 'W14', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        ict_modes := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0914');
+        ict_why := people.cce_refile_blocker((SELECT id FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0914'));
+        -- a NEW CCE student is not a move: any office's upload files one
+        PERFORM people.import_biography_rows(jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0906', 'surname', 'CHECKV790', 'otherNames', 'Ict', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        ict_new := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0906');
+        PERFORM set_config('moaum.actor_office', 'dbops', true);
+        PERFORM people.import_students_rows(jsonb_build_array(jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0914', 'surname', 'CHECKV790', 'otherNames', 'W14', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        dbops_mode := (SELECT entry_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0914');
+        PERFORM set_config('moaum.actor_office', 'academic', true);
+        PERFORM people.import_students_rows(jsonb_build_array(jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0914', 'surname', 'CHECKV790', 'otherNames', 'W14', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        academic_mode := (SELECT entry_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0914');
+        PERFORM set_config('moaum.actor_office', 'super', true);
+        PERFORM people.import_biography_rows(jsonb_build_array(jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0915', 'surname', 'CHECKV790', 'otherNames', 'W15', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        sup_mode := (SELECT entry_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0915');
+        PERFORM set_config('moaum.actor_office', 'dregistrar', true);
+        PERFORM people.import_biography_rows(jsonb_build_array(jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0916', 'surname', 'CHECKV790', 'otherNames', 'W16', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+        dregistrar_mode := (SELECT entry_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0916');
+        PERFORM set_config('moaum.actor_office', 'registrar', true);
+
+        -- 5 · a student with the traces of full-time study is left as filed (and told): a course registration, a payment, a wallet entry; a session enrolment is not one
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level) SELECT gen_random_uuid(), id, v_ses, 1, 200 FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0917';
+        INSERT INTO people.enrolment (id, student_id, session, level) SELECT gen_random_uuid(), id, v_ses, 200 FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0918';
+        INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, expires_at)
+            SELECT id, v_ses, 'CHKV790-PAY', 'School fees ' || v_ses, 1000, now() + interval '1 day' FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0919';
+        INSERT INTO finance.wallet_entry (student_id, session, kind, amount) SELECT id, v_ses, 'CREDIT', 500 FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0920';
+        UPDATE people.student SET entry_mode = 'DIRECT_ENTRY' WHERE matric_no = 'CHK/CCE/PT/ABC/55/0921';
+        UPDATE people.student SET entry_mode = 'CCE', study_mode = 'PART_TIME' WHERE matric_no = 'CHK/CCE/PT/ABC/55/0922';
+        UPDATE people.student SET status = 'WITHDRAWN' WHERE matric_no = 'CHK/CCE/PT/ABC/55/0923';
+        PERFORM people.import_biography_rows((SELECT jsonb_agg(jsonb_build_object('matric', matric_no, 'surname', 'CHECKV790', 'otherNames', other_names, 'programme', v_ug, 'entryMode', 'CCE', 'level', '200') ORDER BY matric_no)
+                                                FROM people.student WHERE matric_no IN ('CHK/CCE/PT/ABC/55/0917', 'CHK/CCE/PT/ABC/55/0918', 'CHK/CCE/PT/ABC/55/0919', 'CHK/CCE/PT/ABC/55/0920', 'CHK/CCE/PT/ABC/55/0921', 'CHK/CCE/PT/ABC/55/0923')));
+        trace_modes := (SELECT string_agg(entry_mode, ' ' ORDER BY matric_no) FROM people.student WHERE matric_no IN ('CHK/CCE/PT/ABC/55/0917', 'CHK/CCE/PT/ABC/55/0918', 'CHK/CCE/PT/ABC/55/0919', 'CHK/CCE/PT/ABC/55/0920', 'CHK/CCE/PT/ABC/55/0921', 'CHK/CCE/PT/ABC/55/0923'));
+        trace_why := (SELECT string_agg(people.cce_refile_blocker(id), ' | ' ORDER BY matric_no) FROM people.student WHERE matric_no IN ('CHK/CCE/PT/ABC/55/0917', 'CHK/CCE/PT/ABC/55/0919', 'CHK/CCE/PT/ABC/55/0920'));
+        wd_why := people.cce_refile_blocker((SELECT id FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0923'));
+        de_why := people.cce_refile_blocker((SELECT id FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0921'));
+        -- a CCE student a UTME row does not move off
+        PERFORM people.import_biography_rows(jsonb_build_array(jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0922', 'surname', 'CHECKV790', 'otherNames', 'W22', 'programme', v_ug, 'entryMode', 'UTME', 'level', '200')));
+        kept_cce := (SELECT entry_mode || '/' || study_mode FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0922');
+
+        -- 5b · V379's trigger asks for the reason of a change of route, and lets the maintenance setting stand in for the office: so does the guard
+        PERFORM set_config('moaum.reason', '', true);
+        reason_why := people.cce_refile_blocker((SELECT id FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0924'));
+        PERFORM set_config('moaum.reason', 'CHECK V790', true);
+        PERFORM set_config('moaum.actor_office', 'ict', true);
+        maint_why_off := people.cce_refile_blocker((SELECT id FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0924'));
+        PERFORM set_config('moaum.maintenance', 'on', true);
+        maint_why := people.cce_refile_blocker((SELECT id FROM people.student WHERE matric_no = 'CHK/CCE/PT/ABC/55/0924'));
+        PERFORM set_config('moaum.maintenance', '', true);
+        PERFORM set_config('moaum.actor_office', 'registrar', true);
+        -- every table the guard reads names the student and is indexed on it
+        SELECT count(*) INTO n_tables FROM unnest(ARRAY['registration.course_registration', 'registration.siwes_registration', 'registration.summer_selection', 'assessment.score',
+                                                         'assessment.cbt_attempt', 'finance.payment_reference', 'finance.wallet_entry', 'hostel.allocation', 'people.deferment', 'records.graduand']) tb
+         WHERE EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                        WHERE i.indrelid = to_regclass(tb) AND a.attname = 'student_id');
+        SELECT count(*) INTO n_named FROM unnest(ARRAY['registration.course_registration', 'registration.siwes_registration', 'registration.summer_selection', 'assessment.score',
+                                                        'assessment.cbt_attempt', 'finance.payment_reference', 'finance.wallet_entry', 'hostel.allocation', 'people.deferment', 'records.graduand']) tb
+         WHERE position(tb IN (SELECT p.prosrc FROM pg_proc p WHERE p.oid = 'people.cce_refile_blocker(uuid)'::regprocedure)) > 0;
+
+        -- 6 · the preview, after the held students are named
+        pv_changes := people.preview_register_upload('students', jsonb_build_array(
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0917', 'surname', 'CHECKV790', 'otherNames', 'W17', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200'),
+            jsonb_build_object('matric', 'CHK/CCE/PT/ABC/55/0919', 'surname', 'CHECKV790', 'otherNames', 'W19', 'programme', v_ug, 'entryMode', 'CCE', 'level', '200')));
+
+        -- 7 · the position follows a change of route, by whichever door
+        UPDATE people.student SET entry_mode = 'UTME', study_mode = 'FULL_TIME' WHERE matric_no = 'CHK/CCE/PT/ABC/55/0922';
+        edit_before := (SELECT p.duration_years FROM people.academic_position p JOIN people.student x ON x.id = p.student_id WHERE x.matric_no = 'CHK/CCE/PT/ABC/55/0922');
+        UPDATE people.student SET study_mode = 'PART_TIME' WHERE matric_no = 'CHK/CCE/PT/ABC/55/0922';
+        UPDATE people.student SET entry_mode = 'CCE' WHERE matric_no = 'CHK/CCE/PT/ABC/55/0922';
+        edit_after := (SELECT p.duration_years FROM people.academic_position p JOIN people.student x ON x.id = p.student_id WHERE x.matric_no = 'CHK/CCE/PT/ABC/55/0922');
+        SELECT pg_get_triggerdef(t.oid) INTO trg FROM pg_trigger t WHERE t.tgrelid = 'people.student'::regclass AND t.tgname = 'trg_position_student';
+        RAISE EXCEPTION 'the V790 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+        IF v_err = 'the V790 check undoes its writes' THEN v_err := NULL; END IF;
+    END;
+    PERFORM pg_temp.assert('V790: what makes a Student biography row a CCE student — the entry mode; where it is silent or UTME, the route or the study mode; never an explicit other mode or a postgraduate programme',
+        coalesce(v_err IS NULL AND truth = truth_want, false), format('err=%s | %s', v_err, truth));
+    PERFORM pg_temp.assert('V790: a new CCE student is filed CCE and part-time by the Student biography upload as by the Students upload; a row saying nothing of CCE is filed UTME and full-time; a part-time study mode never turns a postgraduate or Direct Entry row into a CCE one',
+        coalesce(v_err IS NULL AND bio_new = 'CCE/PART_TIME' AND bio_part = 'CCE/PART_TIME' AND stu_new = 'CCE/PART_TIME' AND n_utme = 'UTME/FULL_TIME'
+                 AND pg_new LIKE 'POSTGRADUATE/%' AND de_new = 'DIRECT_ENTRY/FULL_TIME', false),
+        format('err=%s | biography CCE %s | biography UTME + part-time %s | students %s | UTME %s | postgraduate + part-time %s | Direct Entry + part-time %s', v_err, bio_new, bio_part, stu_new, n_utme, pg_new, de_new));
+    PERFORM pg_temp.assert('V790: a row that states CCE re-files a student wrongly filed UTME and full-time, by either upload, and the stored position follows (the Centre''s length, not the programme''s)',
+        coalesce(v_err IS NULL AND modes_refile = 'CCE/PART_TIME CCE/PART_TIME CCE/PART_TIME' AND pos_after_bio = pos_ref AND pos_after_stu = pos_ref AND pos_before IS DISTINCT FROM pos_ref
+                 AND v_dur <> v_cce_dur, false),
+        format('err=%s | %s | position before %s, after %s / %s, a new CCE student %s | programme %s years, Centre %s', v_err, modes_refile, pos_before, pos_after_bio, pos_after_stu, pos_ref, v_dur, v_cce_dur));
+    PERFORM pg_temp.assert('V790: a student is moved onto the CCE route only by the Academic Office or the Registry — another office''s upload leaves the student, skips no row and says why; a new CCE student any office files',
+        coalesce(v_err IS NULL AND ict_modes = 'UTME/FULL_TIME' AND ict_skipped = 0 AND ict_why = 'only the Academic Office or the Registry moves a student onto the CCE route' AND dbops_mode = 'UTME'
+                 AND academic_mode = 'CCE' AND sup_mode = 'CCE' AND dregistrar_mode = 'CCE' AND ict_new = 'CCE/PART_TIME', false),
+        format('err=%s | ict %s skipped %s (%s) | dbops %s | academic %s | super %s | dregistrar %s | new by ict %s', v_err, ict_modes, ict_skipped, ict_why, dbops_mode, academic_mode, sup_mode, dregistrar_mode, ict_new));
+    PERFORM pg_temp.assert('V790: a student with a course registration, a payment or a wallet entry, or filed otherwise than UTME, or not active, is left as filed with the reason; one whose only mark is a session enrolment (the Registry enrols every active student) is re-filed; a CCE student is never moved off by another row',
+        coalesce(v_err IS NULL AND trace_modes = 'UTME CCE UTME UTME DIRECT_ENTRY UTME' AND trace_why = 'the student has a course registration | the student has a payment on record | the student has a wallet entry'
+                 AND de_why = 'the student is filed DIRECT_ENTRY, not UTME' AND wd_why = 'the student is withdrawn, not active' AND kept_cce = 'CCE/PART_TIME', false),
+        format('err=%s | %s | %s | %s | %s | kept %s', v_err, trace_modes, trace_why, de_why, wd_why, kept_cce));
+    PERFORM pg_temp.assert('V790: the upload preview reads a biography file''s CCE rows as the upload will — the new student, the two it re-files — and, for a student it will not re-file, says so with the reason (cceHeld; unchanged does not count it)',
+        coalesce(v_err IS NULL AND (pv->>'newStudents')::int = 1 AND (pv->>'newCce')::int = 1 AND (pv->>'modeChanged')::int = 2 AND (pv->>'cceHeld')::int = 0 AND (pv->>'existing')::int = 2
+                 AND held_why = 'CCE: only the Academic Office or the Registry moves a student onto the CCE route' AND pv_unchanged = 1
+                 AND (pv_changes->>'cceHeld')::int = 2 AND (pv_changes->>'modeChanged')::int = 0
+                 AND (SELECT string_agg(x->>'to', ' | ' ORDER BY x->>'matric') FROM jsonb_array_elements(pv_changes->'changes') x)
+                     = 'CCE: the student has a course registration | CCE: the student has a payment on record', false),
+        format('err=%s | preview new %s (CCE %s) changed %s held %s existing %s | ict: %s, unchanged %s | held %s changed %s: %s', v_err, pv->>'newStudents', pv->>'newCce', pv->>'modeChanged', pv->>'cceHeld', pv->>'existing', held_why, pv_unchanged,
+               pv_changes->>'cceHeld', pv_changes->>'modeChanged', pv_changes->'changes'));
+    PERFORM pg_temp.assert('V790: the trigger that keeps a student''s stored position fresh watches the entry mode and the study mode, so a change of route made by any door refreshes it',
+        coalesce(v_err IS NULL AND trg LIKE '%entry_mode%' AND trg LIKE '%study_mode%' AND edit_before = v_dur AND edit_after = v_cce_dur, false),
+        format('err=%s | trigger %s | position years before %s after %s (programme %s, Centre %s)', v_err, left(trg, 160), edit_before, edit_after, v_dur, v_cce_dur));
+    PERFORM pg_temp.assert('V790: the Student biography upload and its preview read a row''s CCE through people.upload_states_cce, both uploads give the student to people.upload_kept_mode, and the Students upload keeps its own reading of the route and study mode',
+        (SELECT (length(p.prosrc) - length(replace(p.prosrc, 'people.upload_states_cce(r)', ''))) / length('people.upload_states_cce(r)') = 1
+                AND (length(p.prosrc) - length(replace(p.prosrc, 'people.upload_kept_mode(people.student.id, people.student.entry_mode, EXCLUDED.entry_mode)', ''))) / length('people.upload_kept_mode(people.student.id, people.student.entry_mode, EXCLUDED.entry_mode)') >= 1
+           FROM pg_proc p WHERE p.oid = 'people.import_biography_rows(jsonb)'::regprocedure)
+        AND (SELECT (length(p.prosrc) - length(replace(p.prosrc, 'people.upload_kept_mode(people.student.id, people.student.entry_mode, EXCLUDED.entry_mode)', ''))) / length('people.upload_kept_mode(people.student.id, people.student.entry_mode, EXCLUDED.entry_mode)') >= 1
+                    AND p.prosrc LIKE '%r->>''route'', r->>''admissionRoute''%'
+               FROM pg_proc p WHERE p.oid = 'people.import_students_rows(jsonb)'::regprocedure)
+        AND (SELECT (length(p.prosrc) - length(replace(p.prosrc, 'people.upload_states_cce(n.x)', ''))) / length('people.upload_states_cce(n.x)') = 1
+                    AND p.prosrc LIKE '%people.upload_kept_mode(s.id, s.entry_mode, l.mode)%' FROM pg_proc p WHERE p.oid = 'people.preview_register_upload(text,jsonb)'::regprocedure),
+        'the three functions carry the V790 readings');
+    PERFORM pg_temp.assert('V790: the guard asks for the reason V379''s trigger asks for, and the maintenance setting stands in for the office as it does there — so the preview never promises a re-file the upload then skips',
+        coalesce(v_err IS NULL AND reason_why = 'a change of route is recorded with its reason'
+                 AND maint_why_off = 'only the Academic Office or the Registry moves a student onto the CCE route' AND maint_why IS NULL, false),
+        format('err=%s | no reason: %s | ict: %s | ict under maintenance: %s', v_err, reason_why, maint_why_off, coalesce(maint_why, 'may')));
+    PERFORM pg_temp.assert('V790: every table the re-file guard reads names the student, is indexed on it, and is read by the guard (10 of 10)',
+        coalesce(v_err IS NULL AND n_tables = 10 AND n_named = 10, false), format('err=%s | indexed on student_id %s of 10 | named in the guard %s of 10', v_err, n_tables, n_named));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

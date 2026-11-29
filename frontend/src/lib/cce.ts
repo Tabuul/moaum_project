@@ -26,7 +26,7 @@ export interface Overview {
   window: { state: string; opens_at: string | null; closes_at: string | null }; fees: FeeRule | null; programmesOffered: number;
   byProgramme: { programme_code: string; programme: string; faculty: string | null; listed: number; applied: number; admitted: number; students: number }[];
 }
-export interface Paged<T> { session: string; total: number; page: number; size: number; rows: T[] }
+export interface Paged<T> { session: string; total: number; page: number; size: number; rows: T[]; /** the CCE students on the register in every session that match the search (the students list) */ everySession?: number }
 export interface Batch {
   id: string; session: string; filename: string; rows_read: number; counts: Record<string, number>; state: "PREVIEW" | "COMMITTED" | "DISCARDED";
   uploaded_at: string; uploaded_office: string; uploaded_by_name: string | null; committed_at: string | null; committed_by_name: string | null;

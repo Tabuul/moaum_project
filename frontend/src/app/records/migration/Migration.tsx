@@ -763,7 +763,7 @@ export function Migration({ actingOffice }: { actingOffice: string | null }) {
           ) : null}
           <div className="sub2 mb-2">
             {tab === "pgstudents" ? "Columns read: matno (the MOAU/… postgraduate matric), appno, name, sex, dob, programme (the old-portal code, e.g. C14569 — created as a POST GRADUATE programme in the shared table from the faculty, department and the award in the matric when it is not there yet), level (kept as 700/800/900), phone, email/login_email, address, nationality, state, LGA, guardian, sponsor, next-of-kin, extracurricular. Entry mode is set to POSTGRADUATE and the school to S002 (→ BMAS curriculum), so each lands on their own postgraduate dashboard. A matric sign-in account is created — the student signs in first with their matric number and is asked to set a password."
-              : tab === "biodata" ? "Columns read: matriculation number, JAMB registration number, name, programme, sex, date of birth, level, entry mode/session, phone, email, address, nationality, state, LGA, guardian, sponsor, next-of-kin and school id (S001/S003 undergraduate → CCMAS from 2023/2024, S002 postgraduate → BMAS). The matric number is kept exactly as the old portal issued it; a date in any common form and a phone with a lost leading zero are normalised; a matric sign-in account is created (no password is taken from the file — the student sets one through the reset, sent to the phone or email here)."
+              : tab === "biodata" ? "Columns read: matriculation number, JAMB registration number, name, programme, sex, date of birth, level, entry mode/session (a Centre for Continuing Education student is entry mode CCE — or route CCE, or study mode part-time — and is filed CCE and part-time), phone, email, address, nationality, state, LGA, guardian, sponsor, next-of-kin and school id (S001/S003 undergraduate → CCMAS from 2023/2024, S002 postgraduate → BMAS). The matric number is kept exactly as the old portal issued it; a date in any common form and a phone with a lost leading zero are normalised; a matric sign-in account is created (no password is taken from the file — the student sets one through the reset, sent to the phone or email here)."
               : tab === "students" ? "Columns read: matriculation number, name (or surname + other names), programme (code or name), sex, date of birth, entry mode, level, and — for the Centre for Continuing Education's students — route (CCE) or study mode (part-time): such a student comes over as CCE and part-time. The session is read from the matric number when not given."
               : tab === "jamb" ? "Columns read: matriculation number and JAMB registration number. The student is matched by matriculation number and their JAMB number is set on the register. Do this before uploading passport photos named by JAMB number, so a legacy student (who carries no JAMB number yet) can be matched. The application number is NOT the JAMB number — upload the real JAMB registration number."
               : tab === "registration" ? `Columns read: matriculation number, course code, course title, credit units, category, level, session (YYYY/YYYY) and semester (First, Second or Summer; 1, 2 or 3). ${AS_TAKEN_HELP} The session and semester are read per row, so one file can carry many; a blank or malformed cell sets the row aside (the fields above stand only for a file without the column). The file is first checked against the record — each row shown as to be added, corrected, already on record, left as it is, or not loadable and why — and goes up only when you confirm it with a reason. A course on record at other units, under another title or in another category is corrected only by the Directorate of ICT's offices; another office's file adds what is missing and lists the rest. Student name and programme are not needed: the student is matched by matriculation number.`
@@ -796,7 +796,7 @@ export function Migration({ actingOffice }: { actingOffice: string | null }) {
       {preview ? (() => {
         const t = preview.totals;
         const num = (k: string) => Number(t[k] ?? 0);
-        const touched = new Set(preview.changes.map((c) => c.matric)).size;
+        const touched = new Set(preview.changes.filter((c) => c.field !== "entry mode held").map((c) => c.matric)).size;
         const serious = num("levelLowered") + num("programmeChanged") + num("modeChanged");
         const go = () => { const j = preview.job; setPreview(null); void runJob(j); };
         return (
@@ -809,7 +809,7 @@ export function Migration({ actingOffice }: { actingOffice: string | null }) {
               ) : (
                 <>
                   <Tiles items={[
-                    ["New students", num("newStudents").toLocaleString(), null, "not on the portal yet"],
+                    ["New students", num("newStudents").toLocaleString(), null, `not on the portal yet${num("newCce") ? ` · ${num("newCce").toLocaleString()} of them CCE` : ""}`],
                     ["On the portal, unchanged", num("unchanged").toLocaleString(), null, "left as they are"],
                     ["Level changed", num("levelChanged").toLocaleString(), num("levelLowered") ? "var(--red-ink)" : null, `${num("levelLowered").toLocaleString()} lowered, ${num("levelRaised").toLocaleString()} raised`],
                     ["Programme or entry mode changed", (num("programmeChanged") + num("modeChanged")).toLocaleString(), num("programmeChanged") + num("modeChanged") ? "var(--red-ink)" : null, `${num("programmeChanged").toLocaleString()} programme, ${num("modeChanged").toLocaleString()} entry mode`],
@@ -821,6 +821,11 @@ export function Migration({ actingOffice }: { actingOffice: string | null }) {
                   ) : (
                     <Note kind="ok" title="No student already on the portal is changed">The file adds the new students and leaves every other student as they are.</Note>
                   )}
+                  {num("cceHeld") ? (
+                    <Note kind="bad" title={`${num("cceHeld").toLocaleString()} student${num("cceHeld") === 1 ? "" : "s"} the file says ${num("cceHeld") === 1 ? "is" : "are"} CCE will stay as ${num("cceHeld") === 1 ? "they are" : "they are"} on the portal`}>
+                      The file names the Centre for Continuing Education, but {num("cceHeld") === 1 ? "this student is" : "these students are"} on the portal as full-time students and the upload does not move {num("cceHeld") === 1 ? "them" : "them"} onto the CCE route — the reason for each is in the list below (field “entry mode held”). Only the Academic Office or the Registry moves a student onto the CCE route, and never one who has a registration, a result, a payment or a hostel place. A student who is not on the portal yet is filed CCE by any office.
+                    </Note>
+                  ) : null}
                   {num("badNumber") + num("noProgramme") ? (
                     <Note kind="info" title="Some rows will not load">
                       {[num("badNumber") ? `${num("badNumber").toLocaleString()} row${num("badNumber") === 1 ? " has" : "s have"} no valid matriculation number` : null,

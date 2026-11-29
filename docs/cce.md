@@ -397,3 +397,60 @@ step with how often and when the applicant was last reminded of it, beside their
 **A payment confirmed in error** (a bank payment confirmed against the wrong applicant's reference) is reversed by the
 Bursary on Payment Investigation — see [applicant-fee-reversal.md](applicant-fee-reversal.md). A CCE applicant whose
 application fee is reversed finds the form shut again until the fee is paid.
+
+---
+
+## M. CCE students uploaded from the old portal (V790)
+
+The Centre's part-time students of earlier intakes come over on **Records → Migrate from Old Portal**. A student is filed
+`entry_mode = CCE`, `study_mode = PART_TIME`, ACTIVE, and every place that counts the Centre's students (the desk's *Students* and
+*Programmes*, the classes and register counts, the fee lines, the portal windows) reads that entry mode.
+
+**What went wrong before V790.** The **Student biography (full)** tab did not know CCE: it read an Entry Mode of CCE as nothing it knew and
+filed the student UTME and full-time, so the Centre counted none of them (the part-time Philosophy students of the 2022/2023 intake, 29
+November 2026). The **Students (core only)** tab has read CCE since V381, but it could not put a student right afterwards: an upload leaves an
+existing student's mode as it stands.
+
+**What makes a row CCE.**
+
+| Tab | A row is a CCE student when |
+|---|---|
+| Student biography (full) | its **Entry Mode** is CCE (or *Part time*, or reads *continuing education*); or, where the Entry Mode is silent or UTME, its **Route** (or *Admission Route*) names CCE or continuing education, or its **Study Mode** says part-time. A Direct Entry, Transfer, JUPEB, Sandwich or postgraduate row with a part-time Study Mode is that student, not a CCE one; a postgraduate programme's row is never CCE (`people.upload_states_cce`) |
+| Students (core only) | as V381 read it: the Entry Mode, the Route or the Study Mode says so, whatever the Entry Mode (unchanged) |
+
+**What an upload does with such a row.**
+
+| The file says CCE | A student not on the portal | A student on the portal filed UTME | A student already CCE |
+|---|---|---|---|
+| either tab | filed CCE and part-time, by any migrating office | re-filed CCE and part-time — only when the upload is the Academic Office's or the Registry's (`academic`, `registrar`, `dregistrar`, `super`) and `people.cce_refile_blocker` finds no reason not to | stays CCE |
+| the file says nothing of CCE | filed as the row says | as it stands | stays CCE (a row never moves a student off the route) |
+
+`people.cce_refile_blocker(student)` says in words why a student is **not** re-filed; null means the upload may. A student is moved onto
+the CCE route only by the Academic Office or the Registry — V379's guard stands, and the maintenance setting stands in for the office as it
+does there — with the reason V379 asks for, only when filed UTME and ACTIVE, not matriculated by the portal (`matriculation_run` empty), with no
+placement the portal recorded, and with none of the traces of a student who has studied or paid as a full-time student: a course
+registration, a SIWES registration or Summer selection, a result, a computer-based test, a payment or wallet entry, a hostel allocation,
+a deferment, a graduation record. A session enrolment is **not** one (the Registry's *Enrol current session* writes one for every active
+student, so it would shut out every student an upload made). Any other student is left as filed and told.
+
+**The preview says so.** Before a biography or students file goes up, the upload preview counts the CCE rows it reads like the upload will:
+the new CCE students it files (*New students … of them CCE*, `newCce`), a re-filed student as a change of *entry mode* (red, as any change of
+programme or mode is); a student the upload will **not** re-file is listed as *entry mode held* with the reason, in the downloadable list of
+changes, and the page says how many (`cceHeld`). An upload by another office (ICT, Records, a Database Operator) therefore skips no row and
+leaves a student already on the portal as filed; **the Registry or the Academic Office uploads the same file again to move them**.
+
+**The position follows the route.** A student's stored position (`people.academic_position`: expected completion, the programme's length)
+reads the route; the trigger that keeps it fresh now also watches `entry_mode` and `study_mode`, so a student moved onto CCE — by an
+upload, or by the Academic Office on the student's edit page (study mode first, then entry mode) — has the Centre's six years, not the
+programme's four, at once.
+
+**Where the Centre's students show.** The desk's *CCE students* tab lists one session's entrants (the Centre's current session) unless *every
+session* is ticked; it now says how many CCE students (matching the search) the register holds in other sessions, so an earlier intake is
+not mistaken for missing. The *Overview* is the admission funnel of the session picked: its STUDENTS tile counts those admitted for that
+session (pick the intake's own session to see an earlier intake there) and now adds how many CCE students the register holds in every session;
+its by-programme table is the JAMB list's, and an uploaded student is in no JAMB list.
+
+**Filing a Centre file.** Use the Student biography (full) tab with *Entry Mode* `CCE` (or *Entry Mode* `UTME` and a *Study Mode* column of
+`Part time`); the *Programme* is the programme's code or its exact name; the *Entry Session* is the session of admission (`2022/2023`). A
+student's matriculation number is required (a JAMB number in its place is set aside).
+

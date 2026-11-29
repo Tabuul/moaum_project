@@ -115,6 +115,12 @@ export function resolveColumns(kind: LegacyTab, header: (string | null | undefin
     add("extracurricular", at(/extra.?curricular/, /hobb/));
     add("appno", at(/^appno$/, /application\s*no/, /app\s*no/));
     add("schoolId", at(/school\s*id/, /schoolid/, /^school$/));
+    // V790: the Student biography upload tells a student of the Centre for Continuing Education as the Students upload does — by the entry mode
+    // (CCE), the route or the study mode (part-time) — and files one CCE and part-time
+    if (kind === "biodata") {
+      add("studyMode", at(/study\s*mode/, /mode of study/, /^study$/));
+      add("route", at(/^route$/, /admission\s*route/, /study\s*route/, /^programme\s*type$/));
+    }
   } else if (kind === "students") {
     add("surname", at(/surname/, /last\s*name/));
     add("otherNames", at(/other\s*name/, /first\s*name/, /given/));

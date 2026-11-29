@@ -632,7 +632,15 @@ class CceDeskController {
                         OR coalesce(x.jamb_reg_no, '') ILIKE '%' || :q || '%' OR (x.surname || ' ' || x.other_names) ILIKE '%' || :q || '%')
                  ORDER BY x.entry_session DESC, x.surname, x.other_names LIMIT :n OFFSET :o
                 """).param("s", s).param("q", q(q)).param("n", n).param("o", Math.max(0, page) * n).query().listOfRows();
-        return paged(s, rows, page, n);
+        Map<String, Object> out = paged(s, rows, page, n);
+        // V790: the list is of one session's entrants unless every session is asked for; the page says how many CCE students (matching the search) the register holds in all
+        out.put("everySession", jdbc.sql("""
+                SELECT count(*) FROM people.student x
+                 WHERE x.entry_mode = 'CCE'
+                   AND (:q = '' OR coalesce(x.matric_no, '') ILIKE '%' || :q || '%' OR coalesce(x.admission_no, '') ILIKE '%' || :q || '%'
+                        OR coalesce(x.jamb_reg_no, '') ILIKE '%' || :q || '%' OR (x.surname || ' ' || x.other_names) ILIKE '%' || :q || '%')
+                """).param("q", q(q)).query(Long.class).single());
+        return out;
     }
 
     /* ── the history ── */

@@ -418,8 +418,9 @@ export function CceStudents({ session, pick }: TabProps) {
               <Pil key="s" kind={s.status === "ACTIVE" ? "ok" : "grey"}>{s.status.toLowerCase()}</Pil>,
             ])} />
             <Pager total={data.total} page={page} size={data.size} onPage={setPage} />
+            {!all && (data.everySession ?? 0) > data.total ? <PBody><div className="sub2">{(data.everySession! - data.total).toLocaleString()} more CCE student{data.everySession! - data.total === 1 ? "" : "s"}{query ? " matching the search" : ""} {data.everySession! - data.total === 1 ? "is" : "are"} on the register from other sessions — tick “every session”.</div></PBody> : null}
           </>
-        ) : <PBody><div className="sub2">No CCE student on the register{all ? "" : ` for ${session}`} yet.</div></PBody>}
+        ) : <PBody><div className="sub2">No CCE student {all ? "on the register" : `admitted for ${session}`} yet.{!all && (data.everySession ?? 0) > 0 ? ` ${data.everySession!.toLocaleString()} CCE student${data.everySession === 1 ? "" : "s"}${query ? " matching the search" : ""} ${data.everySession === 1 ? "is" : "are"} on the register from other sessions — tick “every session”.` : ""}</div></PBody>}
       </Panel>
     </>
   );

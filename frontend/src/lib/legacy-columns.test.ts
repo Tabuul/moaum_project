@@ -194,3 +194,37 @@ test("batch ends: about the size, never inside a student, a student larger than 
   assert.equal(batchEnd([3, 6, 9], 9), Number.POSITIVE_INFINITY);
   assert.deepEqual([1, 2, 3].slice(2, batchEnd([], 2)), [3]);
 });
+
+// V790: a student of the Centre for Continuing Education is told on the Student biography tab as on the Students tab
+const BIO = ["Matriculation Number", "JAMB Registration Number", "Surname", "Other Names", "Sex", "Date of Birth", "Programme", "Level", "Entry Mode", "Entry Session",
+  "Phone", "Email", "Address", "Nationality", "State", "LGA", "Guardian Name", "Guardian Address", "Sponsor Name", "Sponsor Address", "Next of Kin Name",
+  "Next of Kin Address", "Extracurricular", "Application No", "School Id"];
+
+test("the Student biography template's Entry Mode and Entry Session columns are read, and a Study Mode or Route column too", () => {
+  const k = keys("biodata", BIO);
+  assert.equal(k.entryMode, "Entry Mode");
+  assert.equal(k.entrySession, "Entry Session");
+  assert.equal("studyMode" in k, false);
+  assert.equal("route" in k, false);
+  const k2 = keys("biodata", [...BIO, "Study Mode", "Admission Route"]);
+  assert.equal(k2.studyMode, "Study Mode");
+  assert.equal(k2.route, "Admission Route");
+});
+
+test("a CCE row of the biography template goes up with entryMode CCE, the entry session and the programme as written", () => {
+  const cols = resolveColumns("biodata", BIO);
+  const row = ["BSU/CCE/PT/PHL/22/001", "20220000001AA", "Doe", "Ada", "F", "2000-01-02", "C00094", "200", "CCE", "2022/2023", "08010000001", "", "", "Nigerian", "Benue", "Makurdi",
+    "", "", "", "", "", "", "", "", ""];
+  const o = applyRow(cols, row);
+  assert.equal(o.entryMode, "CCE");
+  assert.equal(o.entrySession, "2022/2023");
+  assert.equal(o.programme, "C00094");
+  assert.equal(o.level, "200");
+  assert.equal(o.matric, "BSU/CCE/PT/PHL/22/001");
+  assert.equal(rowHeld("biodata", o), null);
+});
+
+test("the students and postgraduate tabs are unchanged: the postgraduate tab reads no study mode or route", () => {
+  assert.equal("studyMode" in keys("pgstudents", ["matno", "Surname", "programme", "mode_entry", "Study Mode"]), false);
+  assert.equal(keys("students", ["Matriculation Number", "Surname", "Study Mode", "Route"]).studyMode, "Study Mode");
+});
