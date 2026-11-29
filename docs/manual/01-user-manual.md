@@ -1432,6 +1432,8 @@ Each entry gives the message you see, the real cause and what to do.
 | Signed in, but the menu is not the one you expect | You are acting as a different office. | Change **Signed in as** in the sidebar. A newly granted office appears only after you sign in again. |
 | "Your examiner appointment is not active." | Examiner not activated, suspended or inactive. | Ask the desk to resend the invitation or set you active. |
 | Reset email never arrives | No email/phone on your account, or no mail/SMS provider is configured. | Students: add a personal email under Profile once you can sign in; otherwise ask the Registry. |
+| "Part of this page could not be loaded" or "This page could not be shown" (a screen of its own, with Try again and Reload the page) | The portal was updated while the page was open (the page asks for a part of itself the new version no longer has), the connection dropped, or a screen failed while it was being shown. After an update the page reloads itself once. | Press **Reload the page**; if it comes back, tell the Directorate of ICT the time, the page and the code the screen quotes. |
+| On a student's record: "Part of this record could not be read just now" | The database was too slow to answer for one part of the record (the student's fees and standing, the classification, the full record's tabs, who you are acting as). The record itself and every part that was read are shown; a part that was not read says so in its own place and is never shown as "no result" or "no charge". | Reload the page; if it keeps happening, tell the Directorate of ICT the time and the student. |
 
 ### 9.2 Cannot register courses
 

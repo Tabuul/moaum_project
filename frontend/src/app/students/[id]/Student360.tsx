@@ -22,7 +22,8 @@ import { spilloverWord } from "@/lib/student-query";
 /** V469: the offices that decide a student's classification (people.require_classifier) */
 const CLASSIFIERS = ["academic", "registrar", "dregistrar", "super"];
 import { fullName, statusLabel, statusPill } from "@/lib/student";
-import { semesterText, type Me as Portal } from "@/lib/student-portal";
+import { semesterText } from "@/lib/student-portal";
+import type { StudentFigures } from "@/lib/student-figures";
 import { money } from "@/lib/format";
 import type { Problem } from "@/lib/api";
 import { Btn, LinkBtn, Note, Panel, PBody, Pil, Tick, WarnIcon } from "@/components/proto/ui";
@@ -75,15 +76,18 @@ const words = (v: string | null | undefined) => (v ?? "").split("_").map((w) => 
 
 export function Student360({
   record,
-  portal,
+  figures,
+  figuresProblem,
   session,
   actingOffice,
   classification,
   full,
 }: {
   record: StudentRecord;
-  /** V360: the student's own figures (fees for the offices that read them, CGPA, standing); null when not read */
-  portal: Portal | null;
+  /** V360: the student's own figures (fees for the offices that read them, CGPA, standing), read on their own, not as the student's whole dashboard; null when not read */
+  figures: StudentFigures | null;
+  /** why the figures are not there, when they are not: the page's read of them was refused or did not answer */
+  figuresProblem?: Problem | null;
   session: string;
   actingOffice: string | null;
   /** V469: the record's classification — programme type, admission route, study mode, centre and history — when read */
@@ -92,8 +96,12 @@ export function Student360({
    *  the tab the address names; null when the overview could not be read (the record's panels are shown as before) */
   full?: { overview: Overview; swaps: PaymentCorrection[] | null; messages: boolean; initialTab?: string | null } | null;
 }) {
-  const fees = portal?.fees ?? null;
-  const cgpa = portal?.cgpa ?? null;
+  const fees = figures?.fees ?? null;
+  const cgpa = figures?.cgpa ?? null;
+  // figures that were not read are said so, never shown as a student with no result or no charge
+  const figuresWords = figuresProblem?.code === "STUDENT_RECORD_CLOSED"
+    ? "This record was closed as a voluntary withdrawal, so the student's own figures are not shown."
+    : "The student's figures could not be read just now.";
   const router = useRouter();
   const s = record.student;
   const spill = spilloverWord(s.spilloverState);
@@ -202,13 +210,13 @@ export function Student360({
                 </>
               ) : (
                 <div className="sub2">
-                  {portal ? "School fees are read by the Bursary, the Registry and the academic heads; this office does not see them." : "The student's figures could not be read just now."}
+                  {figures ? "School fees are read by the Bursary, the Registry and the academic heads; this office does not see them." : figuresWords}
                 </div>
               )}
             </PBody>
           </Panel>
 
-          <Panel title="Academic standing" right={cgpa != null ? <Pil kind={portal?.standing === "PROBATION" ? "bad" : "ok"}>{words(portal?.standing).toUpperCase() || "PUBLISHED"}</Pil> : <Pil kind="grey">NO RESULT PUBLISHED</Pil>}>
+          <Panel title="Academic standing" right={!figures ? <Pil kind="grey">NOT READ</Pil> : cgpa != null ? <Pil kind={figures?.standing === "PROBATION" ? "bad" : "ok"}>{words(figures?.standing).toUpperCase() || "PUBLISHED"}</Pil> : <Pil kind="grey">NO RESULT PUBLISHED</Pil>}>
             <PBody>
               <div className="row row--top" style={{ gap: "var(--s-6)" }}>
                 <div className="kv">
@@ -225,7 +233,7 @@ export function Student360({
                 </div>
               </div>
               <div className="sub2">
-                A CGPA follows Senate&rsquo;s approval of a result. Units are those on approved registrations.
+                {figures ? <>A CGPA follows Senate&rsquo;s approval of a result. </> : <>{figuresWords} </>}Units are those on approved registrations.
               </div>
             </PBody>
           </Panel>

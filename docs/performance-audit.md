@@ -845,8 +845,9 @@ graduation and the pre-resumption steps — which only the dashboard shows.
   which the compiler does not tie to the view, so it must read only the record's own fields. The notifications page, which listed the e-mails and SMS from the record's notices,
   reads them at `GET /api/v1/me/notifications/sent` (under both gates' open paths, as `/me/notifications` is). The same path keeps
   the biodata and fee gates' rule (they match the path, not the query): a held student still reads the record and its
-  `portalAccess`. The offices' views of a student's portal (`/students/{id}/portal`, ICT Support's profile and payments) keep the
-  full record.
+  `portalAccess`. The offices' views of a student's portal (`/students/{id}/portal` for the record pop-up, ICT Support's profile and payments) keep the
+  full record; the staff student page (`/students/[id]`) no longer reads it: it reads the three figures it shows (the school fees, the CGPA, the standing)
+  at `/students/{id}/figures` — 28 November 2026, when that page was one of those failing while the database was slow.
 - **Each call alone** (`endpoint-cost.sh`, 400 students, twice): the full record 51 statements, 28–43 ms and about 2,200 pages of
   the database's a call; the core 20 statements, 1.2–1.4 ms and about 106 pages; the sent list 0.35 ms.
 - **The replay** (§Y's 3,000 page loads, the page mix as the frontend now calls): of the students' 2,335 reads of the record, 1,660

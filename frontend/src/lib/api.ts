@@ -3,6 +3,7 @@ import { cookies, headers as incoming } from "next/headers";
 import { OFFICE_COOKIE } from "./offices";
 import { sessionToken } from "./session";
 import { reasonHeader } from "./reason";
+import { exchange } from "./api-problems";
 
 /**
  * The server side of the BFF (ARC §8): pages and route handlers call the API
@@ -41,6 +42,10 @@ export interface ApiOptions {
   correlationId?: string;
   /** V441: a public door read as the public reads it — no session token, no acting office, even when the browser holds a (possibly ended) session */
   anonymous?: boolean;
+  /** Give up on the call after this many milliseconds, answering a problem (API_TIMEOUT) instead of waiting for ever. A page that
+   *  waits on several reads before it sends anything sets it, so one slow read costs that read and not the page. None by default:
+   *  an upload or an export may take as long as it takes. */
+  timeoutMs?: number;
 }
 
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<ApiResult<T>> {
@@ -69,28 +74,33 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<Ap
     /* outside a request: nothing to pass on */
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}${path}`, {
-      method: options.method ?? "GET",
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      cache: "no-store",
-    });
-  } catch (error) {
+  /* the exchange with the API: the time limit, and an answer that does not arrive whole, are problems the page can show (see
+     api-problems), never an exception that takes the whole page down with it */
+  const method = options.method ?? "GET";
+  const ex = await exchange(
+    fetch,
+    `${API_URL}${path}`,
+    { method, headers, body: options.body === undefined ? undefined : JSON.stringify(options.body), cache: "no-store" },
+    path,
+    method,
+    options.timeoutMs,
+  );
+  if (ex.kind === "problem") {
+    return { ok: false, problem: ex.problem };
+  }
+  if (ex.kind === "unreachable") {
     return {
       ok: false,
       problem: {
         status: 503,
         title: "The portal API is not reachable",
-        detail: `${API_URL}: ${error instanceof Error ? error.message : String(error)}`,
+        detail: `${API_URL}: ${ex.error instanceof Error ? ex.error.message : String(ex.error)}`,
         code: "API_UNREACHABLE",
         remedy: { message: "Start the API (api/: ./mvnw spring-boot:run) or set PORTAL_API_URL.", office: "Directorate of ICT" },
       },
     };
   }
-
-  const text = await response.text();
+  const { response, text } = ex;
   const json = text ? safeJson(text) : null;
   if (response.ok) {
     // a 2xx whose body is there but is not JSON (a response cut short, a proxy page) is a problem, never null data

@@ -1839,7 +1839,7 @@ The student's own desk under `/me`: sign-in, sign-out and change of password on 
 | POST | `/api/v1/student-auth/sign-in` | signIn | public | `StudentAuthController.java:41` |
 | POST | `/api/v1/student-auth/sign-out` | signOut | student | `StudentAuthController.java:46` |
 
-### Student records (`student`, 20 endpoints)
+### Student records (`student`, 21 endpoints)
 
 Student records: the register, a student's record and biodata, the intake run that brings a session's admitted candidates onto the register (called by the Admissions page), biodata change requests (a queue nothing can currently feed — see *09 Feature Status Report*), and account actions. Registrar, Deputy Registrar (Academic Affairs), Academic Office, Exams and Records, Director of ICT.
 
@@ -1864,6 +1864,7 @@ Student records: the register, a student's record and biodata, the intake run th
 | PUT | `/api/v1/student/students/{id}/level` | level | academic, dregistrar, registrar | `student/StudentController.java:165` |
 | GET | `/api/v1/student/students/{id}/passport` | The student's passport photograph, from whichever store holds it (document, JAMB, attachment). |  | `student/StudentController.java:140` |
 | GET | `/api/v1/student/students/{id}/portal` | The student's own portal view of themselves — fees, GPA and CGPA, standing, carryovers, this session's registration, graduation — read by an office for the record pop-up. The same figures the student sees. |  | `student/StudentController.java:133` |
+| GET | `/api/v1/student/students/{id}/figures` | The three figures an office's student page shows beside the record — the session's school fees (due, paid, balance, whether arrears are carried; only for the offices that read school fees), the CGPA and the standing — the same figures as `/portal` gives, read without the student's whole dashboard (the staff student page used to read that whole, 330–440 statements, for these three). The record pop-up still reads `/portal`. | Offices that read the student record, within the office's bound; fees only for the offices that read them | `StudentController.java:218` |
 | POST | `/api/v1/student/students/{id}/status` | status | academic, dregistrar, registrar | `student/StudentController.java:158` |
 
 ### Support services (`support`, 9 endpoints)

@@ -224,7 +224,9 @@ class StudentIT {
         String other = it.officer("hod", "department",
                 jdbc.sql("SELECT code FROM ref.department WHERE code <> :d AND faculty_code IS NOT NULL ORDER BY code LIMIT 1").param("d", department).query(String.class).single());
         assertThat(as(own, "/api/v1/student/students/" + STUDENT).getStatusCode().value()).isEqualTo(200);
-        for (String path : List.of("", "/portal", "/passport")) {
+        // the student page's three figures (the school fees, the CGPA, the standing) are within the same bound as the portal view they replaced there
+        assertThat(as(own, "/api/v1/student/students/" + STUDENT + "/figures").getStatusCode().value()).isEqualTo(200);
+        for (String path : List.of("", "/portal", "/figures", "/passport")) {
             assertThat(as(other, "/api/v1/student/students/" + STUDENT + path).getStatusCode().value()).as(path).isEqualTo(403);
         }
         // the University's offices read it as before

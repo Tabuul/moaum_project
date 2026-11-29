@@ -212,6 +212,16 @@ class StudentController {
         return out;
     }
 
+    /** The three figures the office's student page shows beside the record — the session's school fees (only for the offices that
+     *  read them), the CGPA and the standing — the same figures as /portal gives, without the dashboard they are read from: that
+     *  whole read is what a slow database made the student page wait for. The record pop-up still reads /portal. */
+    @GetMapping("/students/{id}/figures")
+    @PreAuthorize(READERS)
+    java.util.Map<String, Object> figures(@PathVariable UUID id) {
+        reachStudent(id);
+        return portal.figures(id, readsFees());
+    }
+
     /** The student's passport photograph, from whichever store holds it (document, JAMB, attachment). */
     @GetMapping("/students/{id}/passport")
     @PreAuthorize(READERS)

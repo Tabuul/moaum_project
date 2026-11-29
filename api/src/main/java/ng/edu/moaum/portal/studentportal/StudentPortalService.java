@@ -336,6 +336,44 @@ public class StudentPortalService {
         return v;
     }
 
+    /**
+     * The three figures an office's student page shows beside the record — the session's school fees (due, paid, balance, whether
+     * arrears are carried), the CGPA and the standing — read as the student's dashboard reads them, but without the dashboard: the page
+     * once asked for the whole of {@link #me(UUID)} (some 330–440 statements: the fees block with its charges, references and
+     * overpayments, the windows, the registration, the notices, the graduation …) and used these few fields of it, and a slow answer
+     * held up the page, which waits for every part of the record before it sends anything. {@code fees} is read only for the offices
+     * that read school fees ({@code withFees}); the figures are the ones the dashboard shows because they come from the same reads
+     * (finance.position, the published results, the class of the CGPA). A record closed by voluntary withdrawal is refused exactly as
+     * the dashboard refuses it.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> figures(UUID id, boolean withFees) {
+        StudentPortalRepository.Student s = student(id);
+        if ("VOLUNTARY_WITHDRAWAL".equals(s.status())) {
+            throw new DomainRuleViolation("STUDENT_RECORD_CLOSED",
+                    "This record was closed as a voluntary withdrawal: four consecutive semesters passed without a course registration, and the University's regulation removes the record.",
+                    new DomainRuleViolation.Remedy("Write to the Registrar if you believe the record should be reopened.", "Registry"));
+        }
+        String session = sessionOf(s);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("session", session);
+        if (withFees) {
+            Map<String, Object> pos = repo.position(id, session);
+            Map<String, Object> fees = new LinkedHashMap<>();
+            fees.put("session", session);
+            fees.put("due", pos.get("due"));
+            fees.put("paid", pos.get("paid"));
+            fees.put("balance", pos.get("balance"));
+            fees.put("hasArrears", pos.get("has_arrears"));
+            out.put("fees", fees);
+        }
+        List<Map<String, Object>> gpa = repo.gpa(id);
+        BigDecimal cgpa = gpa.isEmpty() ? null : (BigDecimal) gpa.get(gpa.size() - 1).get("cgpa");
+        out.put("cgpa", cgpa);
+        out.put("standing", repo.classOf(cgpa));
+        return out;
+    }
+
     /** the notices filed about the student (the latest 30, every channel, none carrying a secret), as the full record's notices */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> notices(UUID id) {
