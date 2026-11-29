@@ -10,12 +10,16 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+import jakarta.validation.Valid;
+
 import ng.edu.moaum.portal.shared.AuditContextHolder;
+import ng.edu.moaum.portal.shared.DeadlockRetry;
 import ng.edu.moaum.portal.shared.DomainRuleViolation;
 import ng.edu.moaum.portal.shared.FigureCache;
 import ng.edu.moaum.portal.shared.FileObjects;
 import ng.edu.moaum.portal.shared.NotFound;
 import ng.edu.moaum.portal.shared.OfficeScope;
+import ng.edu.moaum.portal.transfers.TransferGround;
 
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
@@ -84,8 +88,10 @@ class ProgrammeSwapController {
     }
 
     record Check(UUID studentId, String toProgramme, Integer toLevel, String session) { }
-    record Prepare(UUID studentId, String toProgramme, Integer toLevel, String session, String kind, String reason) { }
-    record Bulk(List<UUID> studentIds, String toProgramme, Integer toLevel, String session, String kind, String reason) { }
+    /** V789: an academic transfer may carry its ground (for academic underperformance, with the Senate or committee reference), so the
+     *  former department's carry-overs are cleared as the swap is made (registration.transfer_clearance_at_transfer) */
+    record Prepare(UUID studentId, String toProgramme, Integer toLevel, String session, String kind, String reason, @Valid TransferGround ground) { }
+    record Bulk(List<UUID> studentIds, String toProgramme, Integer toLevel, String session, String kind, String reason, @Valid TransferGround ground) { }
     record Decision(Boolean approve, String note) { }
     record Reason(String reason) { }
     record Review(String status, String note) { }
@@ -291,25 +297,48 @@ class ProgrammeSwapController {
                 .param("ses", body.session(), Types.VARCHAR).query(String.class).single());
     }
 
+    /** the swap made. V789's review (C14): a transaction of its own, run again whole on a passing clash (DeadlockRetry) — the clearance's
+     *  savepoint lets a deadlock through rather than answer it as a refusal */
     @PostMapping
     @PreAuthorize(PREPARERS)
-    @Transactional
-    Map<String, Object> prepare(@RequestBody Prepare body) {
+    Map<String, Object> prepare(@Valid @RequestBody Prepare body) {
         if (body.studentId() == null) throw new DomainRuleViolation("PSW_STUDENT", "Name the student.", new DomainRuleViolation.Remedy("Choose a student.", "You"));
-        reach.check(body.studentId());
-        UUID id = jdbc.sql("SELECT people.prepare_programme_swap(:s, :p, :l, :ses, :k, :r, NULL)")
-                .param("s", body.studentId()).param("p", body.toProgramme(), Types.VARCHAR).param("l", body.toLevel(), Types.INTEGER)
-                .param("ses", body.session(), Types.VARCHAR).param("k", body.kind(), Types.VARCHAR).param("r", body.reason(), Types.VARCHAR)
-                .query(UUID.class).single();
-        forget();
-        return detail(id);
+        return DeadlockRetry.run(() -> tx.execute(st -> {
+            reach.check(body.studentId());
+            groundBefore(body.ground(), body.kind());   // V789: the office and the ground's fields, before anything is written
+            UUID id = jdbc.sql("SELECT people.prepare_programme_swap(:s, :p, :l, :ses, :k, :r, NULL)")
+                    .param("s", body.studentId()).param("p", body.toProgramme(), Types.VARCHAR).param("l", body.toLevel(), Types.INTEGER)
+                    .param("ses", body.session(), Types.VARCHAR).param("k", body.kind(), Types.VARCHAR).param("r", body.reason(), Types.VARCHAR)
+                    .query(UUID.class).single();
+            // V789: the clearance recorded with the swap; its refusal never undoes the swap (the answer says why)
+            Map<String, Object> clearance = TransferGround.given(body.ground())
+                    ? TransferGround.at(jdbc, st, "SWAP", id, body.ground(), body.ground().previousLevel(), body.ground().newLevel())
+                    : null;
+            forget();
+            Map<String, Object> out = detail(id);
+            if (clearance != null) out.put("clearance", clearance);
+            return out;
+        }));
+    }
+
+    /** V789: before a transfer carrying a ground is written: the office (the database's TCL_OFFICE, 403), the reference and the note
+     *  (TCL_REFERENCE, TCL_REASON), then this door's own rule, a ground recorded on an academic transfer only (TCL_GROUND_KIND) */
+    private void groundBefore(TransferGround ground, String kind) {
+        if (!TransferGround.given(ground)) return;
+        TransferGround.before(jdbc, ground);
+        if (kind == null || !"ACADEMIC_TRANSFER".equals(kind.trim())) {
+            throw new DomainRuleViolation("TCL_GROUND_KIND", "A ground is recorded on an academic transfer only.",
+                    new DomainRuleViolation.Remedy("Choose Academic transfer as the kind, or leave the ground out.", "You"));
+        }
     }
 
     /* ── V669: a transfer approved on the old portal, restored — the swap of kind APPROVED_TRANSFER_RESTORED, the transfer recorded,
        an application left in the queue to the same programme withdrawn; no new application, fee or approval, the number untouched ── */
     record RestoreCheck(UUID studentId, String toProgramme, Integer toLevel, String session, String fromProgramme, String transferSession, String approvedOn) { }
+    /** V789: a restored transfer may carry its ground, with the levels the approval document states (previousLevel, newLevel): the
+     *  record's own levels are those on the day it is restored, never read as the step-down */
     record Restore(UUID studentId, String toProgramme, Integer toLevel, String session, String fromProgramme, String transferSession,
-                   Integer transferSemester, String approvedOn, String reference, String reason) { }
+                   Integer transferSemester, String approvedOn, String reference, String reason, @Valid TransferGround ground) { }
     record ConflictDecision(String decision, String note) { }
 
     /** a date as the form sends it (YYYY-MM-DD), or none */
@@ -354,20 +383,29 @@ class ProgrammeSwapController {
                 .query(String.class).single());
     }
 
+    /** the approved transfer restored; V789's review (C14): run again whole on a passing clash, as the swap is */
     @PostMapping("/restore-transfer")
     @PreAuthorize(PREPARERS)
-    @Transactional
-    Map<String, Object> restore(@RequestBody Restore body) {
+    Map<String, Object> restore(@Valid @RequestBody Restore body) {
         if (body.studentId() == null) throw new DomainRuleViolation("PTR_STUDENT", "Name the student.", new DomainRuleViolation.Remedy("Choose a student.", "You"));
-        reach.check(body.studentId());
-        Map<String, Object> out = jsonOf(jdbc.sql("SELECT people.restore_approved_transfer(:s, :p, :l, :ses, :r, :from, :ts, :sem, :on, :ref, NULL)::text")
-                .param("s", body.studentId()).param("p", body.toProgramme(), Types.VARCHAR).param("l", body.toLevel(), Types.INTEGER)
-                .param("ses", body.session(), Types.VARCHAR).param("r", body.reason(), Types.VARCHAR).param("from", body.fromProgramme(), Types.VARCHAR)
-                .param("ts", body.transferSession(), Types.VARCHAR).param("sem", body.transferSemester(), Types.INTEGER)
-                .param("on", dateOf(body.approvedOn()), Types.DATE).param("ref", body.reference(), Types.VARCHAR)
-                .query(String.class).single());
-        forget();
-        return out;
+        return DeadlockRetry.run(() -> tx.execute(st -> {
+            reach.check(body.studentId());
+            if (TransferGround.given(body.ground())) TransferGround.before(jdbc, body.ground());   // V789
+            Map<String, Object> out = jsonOf(jdbc.sql("SELECT people.restore_approved_transfer(:s, :p, :l, :ses, :r, :from, :ts, :sem, :on, :ref, NULL)::text")
+                    .param("s", body.studentId()).param("p", body.toProgramme(), Types.VARCHAR).param("l", body.toLevel(), Types.INTEGER)
+                    .param("ses", body.session(), Types.VARCHAR).param("r", body.reason(), Types.VARCHAR).param("from", body.fromProgramme(), Types.VARCHAR)
+                    .param("ts", body.transferSession(), Types.VARCHAR).param("sem", body.transferSemester(), Types.INTEGER)
+                    .param("on", dateOf(body.approvedOn()), Types.DATE).param("ref", body.reference(), Types.VARCHAR)
+                    .query(String.class).single());
+            // V789: the clearance recorded with the restored transfer (people.prior_transfer); its refusal never undoes the restore
+            if (TransferGround.given(body.ground()) && out.get("priorTransferId") != null) {
+                out = new LinkedHashMap<>(out);
+                out.put("clearance", TransferGround.at(jdbc, st, "RESTORE",
+                        UUID.fromString(String.valueOf(out.get("priorTransferId"))), body.ground(), body.ground().previousLevel(), body.ground().newLevel()));
+            }
+            forget();
+            return out;
+        }));
     }
 
     /** what the old-portal uploads named against a placement this portal recorded: kept, and put to the Academic Office */
@@ -397,17 +435,19 @@ class ProgrammeSwapController {
     /** many students onto one programme and level, each checked and made on its own, at once (a refusal skips that student alone) */
     @PostMapping("/bulk")
     @PreAuthorize(PREPARERS)
-    @Transactional
-    Map<String, Object> bulk(@RequestBody Bulk body) {
+    Map<String, Object> bulk(@Valid @RequestBody Bulk body) {
         if (body.studentIds() == null || body.studentIds().isEmpty()) {
             throw new DomainRuleViolation("PSW_STUDENT", "Choose the students to swap.", new DomainRuleViolation.Remedy("Tick at least one.", "You"));
         }
         if (body.studentIds().size() > 500) {
             throw new DomainRuleViolation("PSW_BULK_SIZE", "A bulk swap takes up to 500 students at once.", new DomainRuleViolation.Remedy("Split the list.", "You"));
         }
-        UUID batch = UUID.randomUUID();
+        boolean grounded = TransferGround.given(body.ground());
         List<UUID> ids = body.studentIds().stream().distinct().toList();
-        return tx.execute(st -> {
+        // V789's review (C14): one transaction, run again whole on a passing clash (DeadlockRetry) — a row's deadlock is never a row skipped
+        return DeadlockRetry.run(() -> tx.execute(st -> {
+            groundBefore(body.ground(), body.kind());   // V789: once, before the first swap
+            UUID batch = UUID.randomUUID();
             List<Map<String, Object>> done = new ArrayList<>();
             List<Map<String, Object>> skipped = new ArrayList<>();
             for (UUID student : ids) {
@@ -418,12 +458,19 @@ class ProgrammeSwapController {
                             .param("s", student).param("p", body.toProgramme(), Types.VARCHAR).param("l", body.toLevel(), Types.INTEGER)
                             .param("ses", body.session(), Types.VARCHAR).param("k", body.kind(), Types.VARCHAR).param("r", body.reason(), Types.VARCHAR)
                             .param("b", batch).query(UUID.class).single();
+                    // V789: the student's clearance, recorded at its own savepoint: a refusal is said on the row, the swap stands
+                    Map<String, Object> clearance = grounded
+                            ? TransferGround.at(jdbc, st, "SWAP", id, body.ground(), body.ground().previousLevel(), body.ground().newLevel()) : null;
                     st.releaseSavepoint(sp);
-                    Map<String, Object> row = jdbc.sql("SELECT id, swap_ref, student_id, from_programme, from_level, to_programme, to_level, review, status, failure FROM people.programme_swap WHERE id = :id")
-                            .param("id", id).query().singleRow();
-                    done.add(unwrapped(row));
+                    Map<String, Object> row = unwrapped(jdbc.sql("SELECT id, swap_ref, student_id, from_programme, from_level, to_programme, to_level, review, status, failure FROM people.programme_swap WHERE id = :id")
+                            .param("id", id).query().singleRow());
+                    if (clearance != null) row.put("clearance", brief(clearance));
+                    done.add(row);
                 } catch (DataAccessException | DomainRuleViolation | AccessDeniedException e) {
                     st.rollbackToSavepoint(sp);
+                    if (e instanceof DataAccessException d && DeadlockRetry.passing(d)) {
+                        throw d;   // review C14: a passing clash is not the student's refusal; the whole bulk is run again
+                    }
                     skipped.add(skip(student, e));
                 }
             }
@@ -433,7 +480,20 @@ class ProgrammeSwapController {
             out.put("prepared", done);
             out.put("skipped", skipped);
             return out;
-        });
+        }));
+    }
+
+    /** V789: a bulk row's clearance in brief: its reference, state and courses cleared, or the refusal */
+    private static Map<String, Object> brief(Map<String, Object> clearance) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (clearance.get("refused") != null) {
+            out.put("refused", clearance.get("refused"));
+            return out;
+        }
+        out.put("ref", clearance.get("ref"));
+        out.put("state", clearance.get("state"));
+        out.put("cleared", clearance.get("cleared"));
+        return out;
     }
 
     private Map<String, Object> skip(UUID student, Exception e) {

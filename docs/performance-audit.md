@@ -977,3 +977,59 @@ The four paged desk reads (`summer_roster`, `summer_queue`, `summer_queue_ids`, 
 | `summer_reconcile`, one tranche of 400 students | 2,287 ms |
 | Audit rows | The first identification 18,588 (one for each student), a repeat none; the 30,000 invented selections and charges 60,000 (one for each row). A reconcile tranche's audit rows were not counted. The V779 apply's rows (one for each existing non-cancelled charge, the selection rows the migration writes) were not counted on this copy, not re-measured |
 | The V779 migration applied | V779 on its own, applied by `psql` to the same copy, 0.84 s and 0.99 s (an earlier revision of the file; the later revisions changed function bodies only). The `db/migrate.sh` run that applied the final file to this copy, with its checks and `verify.sql`, took 3 min 26 s |
+
+## Former-department carry-overs cleared after a transfer (V789, 29 November 2026)
+
+**The carry-over rule keeps one root, and the filter is one index probe per owed attempt.** `registration.carryover_attempts` is
+what every reader of the rule reads (the carry-overs list, the menu, the draft, the picker, the spillover and Summer readers,
+graduation's completion rows). From V789 it reads V771's rule, kept word for word as `registration.carryover_attempts_all`, less
+what a transfer clearance in force covers, through a `NOT EXISTS` on `registration.cleared_carryovers`. All of them are SQL,
+STABLE and carry no `SET`, so the planner inlines the three layers into the caller and the filter is a Nested Loop Anti Join
+evaluated only on the owed attempts, never on every result row: an index scan of `ix_tcc_live` (the cleared lines not undone,
+by student and course) for each failed attempt, then the clearance's and the student's rows only when a line is there. A
+student with no clearance pays that probe and nothing more. The readers that carry their own copy of the rule
+(`carryovers_at`, `carryover_students`, `summer_carry_students`) and the report read the set version,
+`registration.cleared_carryover_set`, which holds one row for each cleared course in force.
+
+**Measured** (PostgreSQL 18 on the Windows development machine; counts and seconds only; other sessions loaded the cluster the
+whole time — a from-empty migration, two copies of the live-shaped database being made, another builder's integration tests — so
+every wall-clock figure is an upper bound and the differences between them are noise):
+
+| Read | Result |
+|---|---|
+| The design's stand-in on `lv643pre` (ledger V637; the design's script: V771's body inlined by hand with an anti-join on `people.cohort_decision`, empty there, in place of the clearance lines, so it measures the probe's shape, not V789's join), 6,000 students with an approved or locked registration, `EXPLAIN ANALYZE` | the added index scan 5,497 loops (one for each owed attempt) at 0.009 ms each, about 49 ms of a 57.4 s statement (the statement's time is inflated by `EXPLAIN ANALYZE`'s own timing) |
+| V789's own filter on the live-shaped copy (`lv643pre`'s data) migrated to main and then V789, the same 6,000 students, `EXPLAIN ANALYZE` of `carryover_attempts` | `Index Scan using ix_tcc_live` 5,214 loops at 0.005 ms, about 26 ms of 57.2 s; the clearance table is never reached (no line) |
+| The same 6,000 students without `EXPLAIN`: the rule itself (`carryover_attempts_all`) and the filtered rule, alternated | 47.8 s and 36.2 s for the rule; 39.8 s and 41.4 s filtered. The spread between two runs of the same statement (11.6 s) is larger than any difference between the two |
+| Every answer before and after V789 on the live-shaped copy | the digests of `carryovers` and `carryover_attempts` identical for all 28,270 students with an approved or locked registration (6,847 of them with carry-overs); `carryover_history` identical on its columns before V789 for 3,000 of them; `carryover_students` identical for all 63 departments; `people.lifecycle_completion_rows` identical for 2,000 students |
+| What the migration lists on the live-shaped copy | 0 completed transfers (no academic-transfer swap, no effected application, no restored transfer on that data): nothing is listed and nothing is cleared |
+| V789 applied | on its own, by `psql`, to a second live-shaped copy migrated to main (revision 2 of the file; the last revision changed one function body): 1.14 s including `psql`'s start, 0 transfers listed. Through `db/migrate.sh` the run is its ledger checks of 770 files and `verify.sql`: a run on the same loaded server that applied nothing took 325 s |
+
+**JIT.** CI's PostgreSQL 17 compiles any statement planned above `jit_above_cost` (100,000) at each call, and CI's tables are never
+analysed. So every set-based function V789 adds or restates carries `SET jit = off` — `carryover_students`, `summer_carry_students`
+and `summer_evidence` (which keep or gain it), and `transfer_clearance_identify`, `_apply`, `_discover`, `_sweep`, `_list`,
+`_counts`, `_detail`, `_export`, `_level_decisions`, `_preview`, `_of_student` and `_classify_batch` — while the five root readers
+(`carryover_attempts`, `carryover_attempts_all`, `cleared_carryovers`, `cleared_carryover_set`, `carryover_cleared_now`) carry no
+`SET`, because a `SET` stops a SQL function being inlined. The migration refuses to commit, and one property in `db/check.sql`
+fails, if any of the fifteen lacks it or any of the five has one. Plans were logged with `auto_explain` (`log_min_duration = 0`,
+`log_nested_statements = on`, no `ANALYZE`) on copies whose statistics were removed (`pg_statistic` rows deleted, `reltuples` set
+to −1, the readers called straight after: the never-analysed state CI starts in), calling each reader once:
+
+| Copy | Highest plan cost of each reader | Above 100,000 |
+|---|---|---|
+| main with V789 (a copy of the builders' shared base, main migrated from empty), every table never analysed | `carryovers` 398, `carryover_attempts` 398, `carryover_cleared_now` 422, `carryover_history` 796, `lifecycle_completion_rows` 764, `carryover_students` 588, `summer_carry_students` 330, `summer_evidence` 513, `carryovers_at` 752, `carry_over_candidates` 52, `transfer_clearance_list` 52,959 (inside its `jit = off`), `_counts` 5,862, `_export` 4,176 | none |
+| main with V789 migrated from empty, after the whole `db/check.sql` and the demo accounts twice (106 MB, 250 students; 871 tables never analysed) | `carryovers` 404, `carryover_attempts` 404, `carryover_cleared_now` 429, `carryover_history` 809, `lifecycle_completion_rows` 779, `carryover_students` 1,218, `summer_carry_students` 334, `summer_evidence` 527, `carryovers_at` 767, `carry_over_candidates` 1,628, `transfer_clearance_list` 54,535 (inside its `jit = off`), `_counts` 5,862, `_export` 4,176; the V789 section of `db/check.sql` run under `auto_explain` on the same copy: 13,336 plans, the highest 54,535 | none |
+| The live-shaped copy with V789, 879 tables never analysed: not CI's state, the worst case for the estimates | `carryovers` 11,151, `carryover_attempts` 11,151, `carryover_cleared_now` 11,176, `carryover_history` 22,353, `lifecycle_completion_rows` 22,277 (one student), `summer_carry_students` 8,828, `summer_evidence` 12,787, `carryovers_at` 12,589, `_counts` 8,622, `_export` 4,739 | three: `carryover_students` for one department 125,319 (inside its `jit = off`); `transfer_clearance_list` 2,611,613 (inside its `jit = off`; the estimate of the student rows joined to an empty table); `carry_over_candidates` 120,559, which carries no `jit = off` — main's own text of it plans at 110,957 on the same copy, so it was above the line before V789 and V789 adds about 9,600 to it |
+
+The inlined root stays far below the line even on the live-shaped copy without statistics (11,151 for one student's
+carry-overs). `EXPLAIN SELECT * FROM registration.carryovers('<a constant uuid>')` on main with V789 shows no Function Scan: the
+probe is `Index Scan using ix_tcc_live on transfer_clearance_course`.
+
+**V788's lesson.** No single-student read of a set-returning function is joined without `LIMIT 1`: the five root readers are inlined
+SQL, and the three places that take one row of a set-returning function (a level decision of `transfer_clearance_level_decisions`,
+one course's verdict from `transfer_clearance_identify`, one clearance's flags from `transfer_clearance_rows`) read it with `LIMIT 1`;
+none is read in a `LEFT JOIN LATERAL` for one student.
+
+**The check section's cost.** The V789 section of `db/check.sql` (18 properties in three blocks) took 4.6 s (block A), 4.0 s
+(block B) and 17 ms (block C) on a copy of main with V789, and logged 12,559 plans under `auto_explain` on a never-analysed copy,
+the highest 52,959, none above 100,000. The whole `db/check.sql` on a database migrated from empty to main with V789 held all 884
+properties in 500 s (902 s for the revision before, with more of the machine taken by other sessions).

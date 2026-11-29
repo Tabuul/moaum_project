@@ -326,6 +326,8 @@ class StudentFullRecordController {
                     'semesters', (SELECT coalesce(json_agg(x ORDER BY x.session, x.semester), '[]'::json) FROM assessment.student_gpa(:s) x),
                     'owed', (SELECT coalesce(json_agg(x ORDER BY x.course_code), '[]'::json) FROM registration.carryovers(:s) x),
                     'carryHistory', (SELECT coalesce(json_agg(x), '[]'::json) FROM registration.carryover_history(:s) x),
+                    -- V789: every transfer carry-over clearance of the student, in force or not, with every line
+                    'transferClearance', registration.transfer_clearance_of_student(:s, true),
                     'standing', (SELECT row_to_json(x) FROM assessment.student_standing(:s) x LIMIT 1)
                 )::text
                 """, id);

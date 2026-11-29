@@ -85,6 +85,12 @@ A carry-over that runs in the semester is put on the registration and cannot be 
 as before. A carry-over that does not run in the semester is now listed too, under **Carry-over / outstanding courses**,
 with the semester it runs in (`registration.outstanding_courses`).
 
+Since V789 a carry-over of a student's former department that a transfer for academic underperformance cleared is not a carry-over:
+it is not placed, comes off a draft by itself, and may be dropped from a registration the student may still change
+([transfer-carry-over-clearance.md](transfer-carry-over-clearance.md)). The student may still add it on **Add Other Course** as an
+ordinary course where the rule allows it (`registration.flex_rule().other_scope`); under the default scope, PROGRAMME, a course of the
+former department is refused with `REG_NOT_AVAILABLE`.
+
 ### A GST or EPS carry-over waits for the GST fee (V512)
 
 Being a carry-over does not pass the GST fee. While the student owes the GST fee and has not paid it, a carry-over that is

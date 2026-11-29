@@ -25,23 +25,29 @@ import { swapPost } from "./swap-call";
 import { SwapDetail } from "./SwapDetail";
 import { TargetPicker, type Target } from "./TargetPicker";
 import { PlacementConflicts } from "./PlacementConflicts";
+import { GroundFields } from "@/components/transfer/GroundFields";
+import { NO_GROUND, bulkLevelWords, clearanceOutcomeWords, groundBodyFor, groundValueProblems, lateSwap, type ClearanceAnswer, type GroundValue } from "@/lib/transfer-clearance";
 
 export interface Summary {
   requiring: number; confirmed: number; possible: number; requiresReview: number; swapRequired: number; noAction: number;
   pending: number; completed: number; rejected: number; failed: number; recent: number; asOf: string; refreshing: boolean; prepares: boolean; decides: boolean;
   /** V669: upload conflicts awaiting the Academic Office */
   conflicts?: number;
+  /** V789: the session a swap made today is recorded late before (registration.transfer_clearance_late_before), where the API sends it */
+  lateBefore?: string | null;
 }
 
 const n = (v: unknown) => Number(v ?? 0).toLocaleString("en-GB");
 const classPill = (c: Classification): "bad" | "warn" | "info" | "grey" => (c === "CONFIRMED" ? "bad" : c === "REQUIRES_REVIEW" ? "warn" : c === "POSSIBLE" ? "info" : "grey");
 const statusPill = (s: SwapStatus): "ok" | "bad" | "warn" | "grey" => (s === "COMPLETED" ? "ok" : s === "PENDING_APPROVAL" ? "warn" : s === "REJECTED" || s === "FAILED" ? "bad" : "grey");
 
-export function ProgrammeSwap({ tab, summary, faculties, filters, mismatches, swaps, problem, actingOffice, generatedBy, conflicts = null }: {
+export function ProgrammeSwap({ tab, summary, faculties, filters, mismatches, swaps, problem, actingOffice, generatedBy, conflicts = null, currentSession = null }: {
   tab: "desk" | "swaps" | "conflicts"; summary: Summary; faculties: Faculty[]; filters: Record<string, string>;
   mismatches: { rows: Mismatch[]; total: number; page: number; size: number; asOf: string } | null; swaps: Swap[] | null; problem: Problem | null;
   actingOffice: string | null; generatedBy: string | null;
   conflicts?: PlacementConflict[] | null;
+  /** V789: the University's current session (the bulk swap into an earlier one is recorded late); null when the calendar was not read */
+  currentSession?: string | null;
 }) {
   const go = useQueryNav();
   const nav = (changes: Record<string, string>) => go(swapsHref(tab, { ...filters, page: "", ...changes }));
@@ -162,7 +168,8 @@ export function ProgrammeSwap({ tab, summary, faculties, filters, mismatches, sw
       ) : null}
 
       {review ? <ReviewModal m={review} onClose={() => setReview(null)} onDone={() => { setReview(null); go(swapsHref("desk", { ...filters })); }} /> : null}
-      {bulk ? <BulkModal students={mismatches?.rows.filter((m) => chosen.has(m.student_id)) ?? []} faculties={faculties} onClose={() => setBulk(false)}
+      {bulk ? <BulkModal students={mismatches?.rows.filter((m) => chosen.has(m.student_id)) ?? []} faculties={faculties} actingOffice={actingOffice} currentSession={currentSession}
+        onClose={() => setBulk(false)}
         onDone={() => { setBulk(false); setChosen(new Set()); go(swapsHref("swaps", { ...scope, status: "COMPLETED" })); }} /> : null}
       {open ? <SwapDetail id={open} actingOffice={actingOffice} onClose={() => setOpen(null)} onChanged={() => go(swapsHref("swaps", { ...filters }))} /> : null}
       {batch ? <BatchModal batch={batch} swaps={(swaps ?? []).filter((s) => s.batch_id === batch && s.status === "PENDING_APPROVAL")} onClose={() => setBatch(null)}
@@ -292,15 +299,26 @@ function ReviewModal({ m, onClose, onDone }: { m: Mismatch; onClose: () => void;
 
 /* ── many at once ── */
 
-function BulkModal({ students, faculties, onClose, onDone }: { students: Mismatch[]; faculties: Faculty[]; onClose: () => void; onDone: () => void }) {
+function BulkModal({ students, faculties, actingOffice, currentSession, onClose, onDone }: { students: Mismatch[]; faculties: Faculty[]; actingOffice: string | null;
+  currentSession: string | null; onClose: () => void; onDone: () => void }) {
   const [target, setTarget] = useState<Target>({ faculty: "", dept: "", programme: "", level: "" });
   const [session, setSession] = useState("");
   const [kind, setKind] = useState<SwapKind>("LEGACY_MIGRATION_CORRECTION");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ batchId: string; prepared: Record<string, unknown>[]; skipped: { student: string; matric_no: string; why: string }[] } | null>(null);
-  const ready = target.programme && target.level && reason.trim().length >= 10;
+  // V789: an academic transfer may carry its ground, recorded for each student swapped (the level line says for whom it is a step-down).
+  // An effective session before the current one records every swap of the batch late, as the single swap's: the levels on the record
+  // are then not a step-down by themselves, and the approval's level before the transfer is stated — one for the batch, as its new level is
+  const [ground, setGround] = useState<GroundValue>(NO_GROUND);
+  const academic = kind === "ACADEMIC_TRANSFER";
+  const placedLevel = target.level ? Number(target.level) : null;
+  const late = lateSwap(session, currentSession);
+  const groundSent = academic ? groundBodyFor(ground, { mode: "SWAP", late, placedLevel }) : null;
+  const groundBlocks = academic ? groundValueProblems(ground, { mode: "SWAP", late, placedLevel }) : [];
+  const ready = target.programme && target.level && reason.trim().length >= 10 && groundBlocks.length === 0;
   const swapped = result ? result.prepared.filter((r) => r.status === "COMPLETED").length : 0;
+  const withClearance = result ? result.prepared.filter((r) => r.clearance) : [];
   return (
     <Modal wide title={`Swap ${students.length} selected student${students.length === 1 ? "" : "s"}`} sub="One programme and level for all; each is checked on its own and moved at once" onClose={onClose}
       foot={result ? <Btn kind="primary" onClick={onDone}>Go to the swaps</Btn> : <>
@@ -309,7 +327,7 @@ function BulkModal({ students, faculties, onClose, onDone }: { students: Mismatc
           setBusy(true);
           try {
             const r = await swapPost<{ batchId: string; prepared: Record<string, unknown>[]; skipped: { student: string; matric_no: string; why: string }[] }>("/bulk",
-              { studentIds: students.map((s) => s.student_id), toProgramme: target.programme, toLevel: Number(target.level), session: session || null, kind, reason },
+              { studentIds: students.map((s) => s.student_id), toProgramme: target.programme, toLevel: Number(target.level), session: session || null, kind, reason, ground: groundSent },
               `Bulk programme swap to ${target.programme}`);
             if (!r.ok) { notifyProblem(r.problem); return; }
             setResult(r.data);
@@ -321,6 +339,10 @@ function BulkModal({ students, faculties, onClose, onDone }: { students: Mismatc
         <>
           <Note kind={result.skipped.length ? "info" : "ok"} title={`${swapped} swapped, ${result.skipped.length} skipped`}>Each student swapped is on the new programme now; the swaps are on the Swaps tab under batch {result.batchId.slice(0, 8)}.</Note>
           {result.skipped.length ? <DTable pageSize={0} cols={["Student", "Number", "Why skipped"]} rows={result.skipped.map((s) => [s.student, <span key="m" className="tnum">{s.matric_no}</span>, s.why])} /> : null}
+          {withClearance.length ? <DTable pageSize={0} noPrint cols={["Swap", "Former-department carry-overs"]} rows={withClearance.map((r) => {
+            const o = clearanceOutcomeWords(r.clearance as ClearanceAnswer);
+            return [<span key="r" className="tnum">{String(r.swap_ref ?? "")}</span>, o ? <Pil key="o" kind={o.kind === "bad" ? "bad" : o.kind === "ok" ? "ok" : "info"}>{o.words}</Pil> : "—"];
+          })} /> : null}
         </>
       ) : (
         <>
@@ -336,6 +358,15 @@ function BulkModal({ students, faculties, onClose, onDone }: { students: Mismatc
               </select>
             </Field>
           </div>
+          {academic ? <GroundFields mode="SWAP" office={actingOffice} value={ground} onChange={setGround} idPrefix="bk-gr" sessions={[]} late={late}
+            placedLevel={placedLevel} levelWords={bulkLevelWords(students.map((x) => x.current_level), placedLevel)} /> : null}
+          {academic && late && ground.ticked ? (
+            <Note kind="info" title={`Recorded late: ${session.trim()} is before the current session (${currentSession})`}>
+              The levels on each record are those of the day it is recorded, not a step-down by themselves. The level before the transfer stated above is
+              recorded for every student of the batch; left as not stated, each transfer is listed &ldquo;No step-down on record&rdquo;, and the approval&rsquo;s
+              levels are stated on its own page on Transfer carry-over clearance. A student the approval moved from another level is swapped on their own.
+            </Note>
+          ) : null}
           <Field id="bk-reason" label="Reason" hint="Kept on every swap of the batch; ten characters at least" full>
             <textarea id="bk-reason" className="ctl" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Programme mapped to the old code during the legacy migration" />
           </Field>

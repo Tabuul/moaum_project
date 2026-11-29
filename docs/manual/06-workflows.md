@@ -67,6 +67,11 @@ This volume describes every end-to-end business workflow the portal runs today, 
    - 6.5 Bank credits, refunds, reconciliation, general ledger
    - 6.6 What is not implemented
 7. [Deferment, transfer, biodata change and status changes](#7-deferment-transfer-biodata-change-and-status-changes)
+   - 7.1 Deferment
+   - 7.2 Inter-departmental transfer
+   - 7.3 Biodata change
+   - 7.4 Status changes on the register
+   - 7.5 Transfer for academic underperformance: carry-overs cleared (V789)
 8. [Graduation and documents workflow](#8-graduation-and-documents-workflow)
 9. [Hostel workflow](#9-hostel-workflow)
 10. [ICT help desk, Help & Requests, clinic visit](#10-ict-help-desk-help--requests-clinic-visit)
@@ -666,7 +671,7 @@ The academic calendar (`policy.academic_session` CURRENT / PLANNED / CLOSED, `po
 | Submit | Student ("Submit for approval") | `student_submit`: "the first/second semester school fees for {session} are not fully paid" (HINT "Course registration for a semester opens when that semester's school fees are cleared in full…"); units within `policy.level_limit` ("the registration carries % units; at % level the range is % to %", HINT "…or obtain an overload approval from the Head of Department" — no overload mechanism exists); on PROBATION with a `probation_max_units` ceiling the ceiling applies (all ceilings are NULL — **CONFIGURED BUT UNUSED**); trigger `people.deferment_gate_course_registration`: "REGISTRATION UNAVAILABLE: your deferment for % is approved; you cannot register for the deferred period" | `submitted_at` | DRAFT / RETURNED → SUBMITTED | none | — | — |
 | Approve | HOD of the department (or super) on Departmental Approvals `/results/approvals` | `RegistrationService.approve`: status ADMITTED / ACTIVE / PROBATION ("(I-STU-2)"); SIWES semester carries exactly the SIWES units; else the level range (`REG_UNITS_OUT_OF_RANGE`); `REG_OTHER_DEPT` "This registration is in another department." | `approved_at`, `approved_by`; entries REGISTERED → APPROVED; triggers release held scripts | SUBMITTED → APPROVED | none (**NOT IMPLEMENTED**) | Course form PDF `/student/form` with QR → `/verify/registration?m&s&sem&c` | — |
 | Return | HOD / super | `REG_RETURN_SAYS_WHY` "A registration is returned with the reason on the record." | `returned_comment` | SUBMITTED → RETURNED | none; the student reads "Returned to you" with the reason on the registration screen | — | The student edits and resubmits |
-| Add / drop after submission | Student, panel "Add or drop courses" | `registration.add_drop_open` (semester OPEN and today ≤ late deadline: "add and drop is not open for {session} semester {n}"); `finance.clears(…,'REGISTRATION')`; add: "adding this course puts you at % units, over the maximum of % at % level"; drop: "a carryover cannot be dropped; it must be repeated"; "a mark is already recorded in this course; it cannot be dropped"; add of a SIWES course: "the SIWES registration fee for {session} is not paid; {course} is registered once it is" (V777) | entry added (APPROVED at once on an APPROVED registration) or → DROPPED | — | none | — | — |
+| Add / drop after submission | Student, panel "Add or drop courses" | `registration.add_drop_open` (semester OPEN and today ≤ late deadline: "add and drop is not open for {session} semester {n}"); `finance.clears(…,'REGISTRATION')`; add: "adding this course puts you at % units, over the maximum of % at % level"; drop: "a carryover cannot be dropped; it must be repeated" (not said of a carry-over the student declared, V611, of one in a semester SIWES sheds, V752, or of one a transfer cleared, V789); "a mark is already recorded in this course; it cannot be dropped"; add of a SIWES course: "the SIWES registration fee for {session} is not paid; {course} is registered once it is" (V777) | entry added (APPROVED at once on an APPROVED registration) or → DROPPED | — | none | — | — |
 | LOCKED | — | `LOCKED` is in `ck_reg_status` but **no code sets it**; every "APPROVED/LOCKED" test is effectively APPROVED | — | — | — | — | — |
 
 Class lists, attendance registers and examination rolls are read on Registered Students `/registration/class-list` (plain CSV, not the branded export); the roll's Clearance column reads `clearance.is_clear(student,'EXAMINATION')`. An office-created registration (`POST /registration/course-registrations`, `APPROVERS`) exists without a screen and inserts entries as given without menu validation.
@@ -845,7 +850,7 @@ period set (Academic Office) + fees published (Bursar) → identify the eligible
 - **A paid, unverified course holds the student off the graduation queue** until it is decided or its result publishes (§8.1).
 - **A missing result is never a pass.** A student with no results on the portal is still eligible and still selects; the Office verifies.
 
-Left out of V779 and said plainly: an applied credit does not reduce the next Summer's fee (the existing mechanics, `docs/summer-semester.md`), a SIWES course is not offered in the Summer (owner question Q1), and Rule A (the carry-over clearance) comes after. Tested by `SummerSemesterIT`, `SummerVerificationIT` and the V779 block of `db/check.sql`.
+Left out of V779 and said plainly: an applied credit does not reduce the next Summer's fee (the existing mechanics, `docs/summer-semester.md`), a SIWES course is not offered in the Summer (owner question Q1), and Rule A, the carry-over clearance of a transfer for academic underperformance, came after it as V789 (§7.5). Tested by `SummerSemesterIT`, `SummerVerificationIT` and the V779 block of `db/check.sql`.
 
 ---
 
@@ -1009,6 +1014,8 @@ legacy committee path (API only): APPLIED → RECOMMENDED | NOT_RECOMMENDED → 
 
 Memo `/transfers/memo?type=recommended|withdrawn` reports on the legacy committee states (`review_transfer`, `senate_transfer`, `withdraw_transfer`, `effect_transfer` — endpoints only, no screen).
 
+**V789.** At the Academic Office's approval (REG_OK → EFFECTED), on the application's page `/transfers/{id}` (the list's **Approve** sends no ground), the approval may record the transfer as one for academic underperformance (the Senate or committee reference, a note) and state **Step the level down to**: the level is written to the application's `recommended_level` before `approve_transfer` runs, so the register's level changes as it always has, and the former department's carry-overs are cleared in the same act (§7.5). Every effected application is listed on Transfer carry-over clearance whether or not the ground was given.
+
 ### 7.3 Biodata change
 
 `people.biodata_change` runs PENDING → EVIDENCE_ASKED → APPROVED | REFUSED on Biodata Changes `/students/biodata-changes` (Academic Office, Registrar, Deputy Registrar decide with "Approve with evidence", "Refuse" — decision text required, `STU_DECISION_REQUIRED` — and "Ask for evidence"; deciding twice is refused, `STU_CHANGE_DECIDED`; approval writes the value onto `people.biodata`). **The state is unusable: nothing can create a request.** `ref.biodata_field` holds only `open` and `locked` tiers (no `approval` tier), `StudentService.writeBiodata` writes open fields at once and refuses locked ones (`STU_FIELD_LOCKED`), and `StudentRepository.askForChange` is never called, so the queue is always empty (**CONFIGURED BUT UNUSED**). The screen text "the student is notified" is not implemented. Students edit their own open fields on Biodata `/student/biodata`; the Registry edits any open field on Student 360.
@@ -1030,6 +1037,35 @@ Memo `/transfers/memo?type=recommended|withdrawn` reports on the legacy committe
 Level correction (Student 360 → **Correct level**, 100–600, reason required) is a plain UPDATE; it writes no `status_change` row. No status change sends a notice.
 
 > **Planned / Not Yet Implemented:** a `/verify/deferment` route for the approval letter's QR; a settings screen for deferment limits and reasons; transfer notices; the transfer letter's fee and wording read from the record; a producer for biodata change requests.
+
+### 7.5 Transfer for academic underperformance: carry-overs cleared (V789)
+
+The owner's rule of 23 November 2026: a student moved to another department or programme for academic underperformance, with the level stepped down, no longer registers the former department's carry-overs. Two facts must be recorded, never inferred: the **ground** (by an officer, with the Senate or committee reference) and the **step-down**. Results, grades, GPA, CGPA, registrations (other than a draft's carry-over entries), transfers and level decisions are never changed. Full account: `docs/transfer-carry-over-clearance.md`.
+
+```text
+A transfer completes: IDT effected · academic-transfer swap completed · approved transfer restored
+ ──trigger──▶ registration.transfer_clearance  UNCLASSIFIED (or NOT_ELIGIBLE: postgraduate, now on a College programme, the same programme, graduated)
+ ──ground recorded (on the transfer form in the same act, on the desk, a page of ticked rows at once, or a bulk file's Transfer Ground)──▶
+      OTHER ──▶ NOT_ELIGIBLE
+      UNDERPERFORMANCE, no step-down on record ──▶ NO_STEP_DOWN
+      UNDERPERFORMANCE + step-down (transfer record · linked level decision · approval's levels) ──▶ CLEARED  (the former department's courses cleared, one decision a course)
+CLEARED ──student moves again──▶ CLEARED, not in force ──carry forward (officer)──▶ in force on the programme now
+CLEARED ──later correction back to the previous level──▶ REVIEW (LEVEL_RESTORED)
+CLEARED ──revoke (officer, reason)──▶ REVOKED ──ground recorded again──▶ evaluated afresh
+```
+
+| Stage | Who starts / acts | Precondition / validation | Data created / changed | Status change | Notification | On refusal |
+|---|---|---|---|---|---|---|
+| Listed | the transfer itself (trigger on `people.transfer_application`, `people.programme_swap`, `people.prior_transfer`); the hourly re-check catches any missed; V789's migration listed those before it | A completed transfer of the three sources (a correction swap, a level-only swap, a merge, an inter-university transfer are not) | `registration.transfer_clearance` (`TCL/YYYY/NNNNNN`), a DISCOVERED event | → UNCLASSIFIED or NOT_ELIGIBLE (with the exclusion) | none | — |
+| Ground at the transfer | academic, registrar, dregistrar, super on the swap form (kind *Academic transfer*), the bulk swap, the restore form, the IDT final approval, or the bulk transfer's Transfer Ground column | The office (`TCL_OFFICE`, 403), the reference (`TCL_REFERENCE`), the note (`TCL_REASON`), the kind (`TCL_GROUND_KIND`), the stage (`TCL_GROUND_STAGE`) and the IDT level (`TCL_LEVEL_BASIS`, `TCL_IDT_STAGE`) are checked before the transfer is written | the ground, the step-down's basis and levels, the effective period, the course lines, the event with the owner's record; a draft's cleared carry-over entries taken off | → CLEARED, NO_STEP_DOWN or NOT_ELIGIBLE | `TRANSFER_CARRYOVERS_CLEARED`, once, when a course is cleared | Refused before the transfer: the whole request. Refused after it (an exclusion, a step-down that does not hold): the transfer stands, the answer says why, the transfer waits on the desk |
+| Ground on the desk | the same offices, `/transfer-clearance/{id}` (Preview, then Record) or the ticked rows of a page (50; a step-down already stated is kept) | As above, plus the state the page read (`TCL_STATE_MOVED`); the step-down from the record, a level decision the officer links (`TCL_LEVEL_DECISION`), or the approval's levels for a restored or late-recorded transfer (owner question Q1) | as above | as above | as above | The refusal in words; nothing written |
+| Course decisions | a deciding officer (`…/courses/{code}/clear`, `…/restore`) | A cleared clearance in force (`TCL_NOT_CLEARED`); not GST/EPS (`TCL_GENERAL`); a reason of ten characters or more | the line's verdict; an officer's line for a course owed now that the rule did not find | — | none | `TCL_LINE_STATE`, `TCL_COURSE` |
+| A correction asked | the Director of ICT (`…/requests`) | A reason of ten characters or more; one waiting of a kind (`TCL_REQUEST_OPEN`) | `registration.transfer_clearance_request` (`TCR-YYYY-NNNNN`, PENDING) | — | none | `TCL_REQUEST_OFFICE` (403) |
+| Request decided | a deciding officer other than the one who asked (`…/requests/{id}/decide`) | `TCL_REQUEST_OWN`; a decline needs a note | the act asked for (approve) or nothing (decline) | PENDING → APPLIED or DECLINED (WITHDRAWN by the asker) | none | `TCL_REQUEST_DECIDED` |
+| Re-check | the desk (deciders, ict) or hourly at 35 past (`TransferClearanceWatch`) | Applies only what officers recorded | new clearances listed; cleared ones evaluated again; courses failed later in the former department added and cleared | a reversed step-down → REVIEW | the notice for a clearance's first course only | a busy student is taken at the next run; an error is reported with its reference |
+| Moved again / revoked / graduated | a later transfer or correction; a deciding officer | Carry forward refused back on the former programme or onto an excluded one (`TCL_CARRY_FORWARD`); nothing changes once GRADUATED (`TCL_GRADUATED`) | out of force (the courses owed again) until carried forward; revoked lines inert | CLEARED (not in force), REVOKED | none | the refusal in words |
+
+Where the clearance is read: the carry-over list and everything built on it (the registration form and draft, the picker, automatic approval, the dashboard, the spillover panel, SIWES reach), the broadsheet's "CO:" remark as of the period, the Head of Department's figure, the carry-over return, the declarable courses, graduation's **outstanding** courses (a registration of a cleared course with no result still makes graduation wait for that result), and the Summer (the course leaves the pool; a live selection is flagged for the Academic Office with the evidence `CLEARED_BY_TRANSFER`, and no money moves). The old portal's movers with no transfer recorded on this portal are not transfers to the rule until restored (owner question Q2); a former programme's deferred courses stay as they are (Q3).
 
 ---
 
@@ -1334,10 +1370,10 @@ The items below are the stages that a reader of the screens might take for worki
 | Postgraduate | Appeal or reopen of a declined application; desk notices; offer-letter QR verifier; supervisor / panel / roster edits; Research Desk award button without a minute | NOT IMPLEMENTED / PARTIALLY IMPLEMENTED / defect |
 | Matriculation | Preview and history-search screens; faculty scope on the list; "Fees" column; stale run text | PARTIALLY IMPLEMENTED / PLACEHOLDER |
 | Registration | Notices on approve / return; HOD overload; probation unit ceiling; LOCKED status; office-created registration UI | NOT IMPLEMENTED / CONFIGURED BUT UNUSED |
-| Summer Semester | A reversal of a decision on a paid course; a Summer credit applied automatically to the next Summer's fee; a hold on a payment that has only an open decision credit; the carry-over clearance (Rule A); SIWES re-sits (owner questions Q1 to Q3) | NOT IMPLEMENTED (decisions awaited) |
+| Summer Semester | A reversal of a decision on a paid course; a Summer credit applied automatically to the next Summer's fee; a hold on a payment that has only an open decision credit; SIWES re-sits (owner questions Q1 to Q3) | NOT IMPLEMENTED (decisions awaited) |
 | Results | Publication notice; correction path after a CORRECTED query; late-sheet reminders; office-per-stage enforcement in SQL; held-script ownership; CBT delivery; College notices and configuration screens | NOT IMPLEMENTED / PLACEHOLDER |
 | Finance | Scheduled GL sync; bank-credit REVERSED; executed refund / withdrawal payouts; Quickteller WebPAY and Pay on Quickteller live verification; Finance Controller and PG Secretary access to fee setup; Student 360 finance card | NOT IMPLEMENTED / PARTIALLY IMPLEMENTED / PLACEHOLDER |
-| Deferment / transfer / biodata | `/verify/deferment` route; deferment settings screen; transfer notices; transfer letter fee and wording; biodata-change producer | NOT IMPLEMENTED / CONFIGURED BUT UNUSED |
+| Deferment / transfer / biodata | `/verify/deferment` route; deferment settings screen; transfer notices; transfer letter fee and wording; biodata-change producer; the old portal's transfer list for the carry-over clearance (V789, owner question Q2: its movers are restored one by one or by the bulk restore first) and a former programme's deferred courses (Q3: left as they are) | NOT IMPLEMENTED / CONFIGURED BUT UNUSED / decisions awaited |
 | Graduation / documents | Curriculum rules in the audit; REFERRED state; clearance notices; automatic clearance from standing; cryptographic signing; identity-card collection and verification; courier integration | PARTIALLY IMPLEMENTED / PLACEHOLDER / NOT IMPLEMENTED |
 | Hostel | Priority-category verification; artisan register; CANCELLED transfer state; public verify endpoint without token or throttle | NOT IMPLEMENTED (security note) |
 | Help desk / requests / clinic | Satisfaction rating; office menu for `/support`; student reply; reminders; pharmacy, prescriptions, certificates | NOT IMPLEMENTED / PARTIALLY IMPLEMENTED |

@@ -767,6 +767,21 @@ class ResultsRepository {
                 .query(String.class).list();
     }
 
+    /** V789's review (C11): of the courses given (the sheet's own failures), those a transfer for academic underperformance cleared as of
+     *  the period — carryovers_at's rule (V789 S2) for a sitting in the period itself: a whole-course line of a clearance in force
+     *  (registration.cleared_carryovers), the period at or after the transfer's effective period and in or after the session the course
+     *  was cleared in. Such a failure is not owed: the remark names no CO: for it */
+    java.util.Set<String> clearedAsOf(UUID student, String session, int semester, java.util.Collection<String> codes) {
+        if (codes.isEmpty()) return java.util.Set.of();
+        return new java.util.HashSet<>(jdbc.sql("""
+                SELECT DISTINCT k.course_code FROM registration.cleared_carryovers(:s) k
+                 WHERE k.course_code = ANY (CAST(:c AS text[])) AND k.whole_course
+                   AND (CAST(:se AS text), CAST(:sem AS integer)) >= (k.cut_session, k.cut_semester)
+                   AND CAST(:se AS text) >= k.cleared_session
+                """).param("s", student).param("c", codes.toArray(String[]::new), Types.ARRAY).param("se", session).param("sem", semester)
+                .query(String.class).list());
+    }
+
     /** V689: of the courses given, those that are electives to this student (registration.is_elective_for) — an elective failed is
      *  an F, never a carry-over */
     java.util.Set<String> electivesFor(UUID student, java.util.Collection<String> codes) {

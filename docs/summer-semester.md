@@ -114,8 +114,10 @@ Before V793 these eight were the only reasons `registration.summer_selectable` g
 | `RESULT_AWAITED` | Result awaited | Registered this session, no published result. The course is selectable (V787); the selection waits for the Academic Office like any a result does not confirm, and is taken back or flagged if the result then publishes as a pass |
 | `RESULT_FAILED` | Confirmed by results (failed) | A published F or absence the carry-over reader counts (never an elective) |
 | `NO_RESULT` | No result on record | The portal holds nothing for the course. This is not a pass and not proof of nothing owed |
+| `CLEARED_BY_TRANSFER` (V789) | Cleared by a transfer: not owed | A failed course of the student's former department, cleared by a transfer for academic underperformance with the level stepped down (§A course cleared by a transfer). It is not owed, and it is not "no result" either |
 
-The precedence is PASSED, then AWAITED, then FAILED, then NO_RESULT. Only PASSED keeps a course from being selected.
+The precedence is PASSED, then AWAITED, then FAILED, then NO_RESULT. Only PASSED keeps a course from being selected. Since V789 it is
+PASSED, AWAITED, CLEARED_BY_TRANSFER, FAILED, NO_RESULT.
 
 **How a student selects (Summer Semester `/student/summer`).** The picker has a search box (code, title, the as-taken code and title), filters for Level, Semester and Show (All courses, My outstanding, Selected), and groups the rows under "NNN Level" headings. A student ticks courses of both semesters at once. Each ticked course may carry an answer to "Where did you owe it?", the session (from the last six, or "Not sure") and the semester (First, Second, or "Not sure"), which is kept as the course's original semester and session and printed on the confirmation. The sticky bar says "N selected · U units · ₦ formula" and **Select N courses**.
 
@@ -180,7 +182,7 @@ A `PENDING_VERIFICATION` selection has no `verified_via`. The Academic Office's 
 | Flag | Raised when | Leaves by |
 |---|---|---|
 | `PASSED_ON_RECORD` | A published pass appears for a PAID selection. Its state is unchanged and nothing is withdrawn | Not outstanding or Reject, an override at the gate, or the pass no longer standing (the flag then clears itself) |
-| `EVIDENCE_CHANGED` | A selection confirmed by results (`RESULTS`) loses its evidence (a result rolled back, a carry-over cleared): it goes back to Pending, flagged. A selection the Office's authorisation brought in (basis `AUTHORISED`) whose authorisation no longer stands (withdrawn, or no longer naming the course) and which the Office has not decided since: flagged, and one confirmed by that authorisation goes back to Pending (§Reconcile, rule f). A confirmation by an officer is never reverted | Confirm, or Not outstanding or Reject (every decision clears a flag) |
+| `EVIDENCE_CHANGED` | A selection confirmed by results (`RESULTS`) loses its evidence (a result rolled back): it goes back to Pending, flagged. A live selection of a course a transfer cleared (V789) is flagged once by the clearance and keeps its state (§A course cleared by a transfer). A selection the Office's authorisation brought in (basis `AUTHORISED`) whose authorisation no longer stands (withdrawn, or no longer naming the course) and which the Office has not decided since: flagged, and one confirmed by that authorisation goes back to Pending (§Reconcile, rule f). A confirmation by an officer is never reverted | Confirm, or Not outstanding or Reject (every decision clears a flag) |
 | `ENTRY_REMOVED` | The Director of ICT took a paid course off the registration without a mark (§Money after a decision) | Not outstanding or Reject; or, once the Director has undone the removal, the next reconcile (the student's Summer page or the desk's **Reconcile with results**), which finds the entry live again. The undo alone does not clear the flag, and until a reconcile runs the gate still counts the selection |
 
 **Asking the student.** The Office may ask a clarification (`registration.summer_clarify`: 10 to 500 characters, `SUMMER_NOTE`; not on a decided selection, `SUMMER_DECIDED`). The student is told, and sees the question on the selection. The student may answer with a plain note of at most 500 characters (`SUMMER_NOTE_LONG`; only on their own selection, `SUMMER_NOT_YOURS`). The answer does not change the state: it is a note on the selection, and where a question is open it is also written to the history. A question is cleared by any decision. A clarification is a flag, not a fifth state.
@@ -294,7 +296,34 @@ Results are uploaded and published while selections stand. **Reconcile** reads e
 - Each rule leaves a fixed point: a second run changes nothing and writes no history row.
 - The student's form returns `{"changed": n}`; the desk's tranche returns `read`, `left`, `confirmed`, `takenBack`, `flagged`, `reverted`, `cleared` (flags cleared: a pass no longer on record, or a removed entry live again), `unchanged` and `batch` (the `SVB-…` reference of the tranche's history rows), and the API adds `since`. The Summer page reads itself again only when something changed.
 - The evidence is cached in its own table (`registration.summer_selection_evidence`, not audited) so that the queue filters on it without reading results for each row, and a page read writes no audit row. Decisions and the gate act on a live read, never on the cache.
-- **Rule A (the carry-over clearance) is not part of V779.** It will reach the Summer through `registration.carryover_attempts`, which the evidence reads for every failed course: no second copy of the failure logic exists for it to find.
+- **Rule A (the carry-over clearance) is not part of V779.** It was to reach the Summer through `registration.carryover_attempts`, which the evidence reads for every failed course. It reached the Summer in V789, but not through that root alone: the evidence reads the root and needed its own word for a cleared course (the next point), and "Cleared of every owed course" (`registration.summer_carry_students`) keeps its own copy of the failure test (over `registration.summer_results_of`), which V789 restates to leave a cleared course out (§A course cleared by a transfer).
+- **A course a transfer cleared (V789)** reads `CLEARED_BY_TRANSFER`, not `NO_RESULT`. The evidence's failure test reads the same root, which a transfer clearance filters, so without its own word a cleared course would have read "no result" and rule (c) would have sent a selection confirmed by results back to Pending and retyped its entry. With it, the reconcile takes none of the rules (a) to (c) for that course: the selection's state, its entry type and any flag stay as they are, and the Office decides it (§A course cleared by a transfer).
+
+## A course cleared by a transfer (V789)
+
+*24 Nov 2026.* A student who moved department or programme for academic underperformance, with the level stepped down, no longer owes
+the former department's carry-overs once the ground and the step-down are recorded
+([transfer-carry-over-clearance.md](transfer-carry-over-clearance.md)). The owner's decision of 23 November 2026 (O4): the Summer's
+money is V779's.
+
+- **The pool.** A cleared course leaves the Summer pool as a carry-over: the pool reads the carry-over list
+  (`registration.carryovers`), which leaves it out, and the new programme's structure. A course the new programme also binds stays in
+  the pool as a structure course, like any other.
+- **The evidence word.** `registration.summer_evidence` gives a cleared, failed course `CLEARED_BY_TRANSFER` (*Cleared by a transfer:
+  not owed*), shown on the queue with a warning tone because the Office decides it; the queue's evidence filter offers it, and the selections CSV's *Result evidence* column prints the same words, as it prints the other four's.
+  `registration.summer_selection_evidence.evidence` admits the word. The reconcile takes none of its rules (a) to (c) for such a
+  course, so nothing is reopened, retyped or re-flagged by it (§Reconcile).
+- **A live selection is flagged once.** When a transfer clearance clears a course that the student holds as a live Summer selection
+  (its course charge DUE or PAID; Pending verification or Confirmed outstanding), the clearance stores the evidence as
+  `CLEARED_BY_TRANSFER` and flags the selection for the Academic Office (`EVIDENCE_CHANGED`, by `SYSTEM`, with the note "Cleared by
+  transfer TCL/…: a former-department carry-over, not owed in the new programme"). It does so once a selection for each clearance:
+  a selection the clearance flagged before is never flagged again, so a flag the Office has since decided is not raised again, while
+  a selection made while the clearance was out of force (revoked, the student on another programme, the step-down reversed) is
+  flagged when it comes back into force (every course it then clears is read). The selection keeps its state and its entry type.
+- **The Office decides it** on the queue: **Not outstanding** (with V779's credit for a paid course, settled by the Bursar) or
+  **Confirm** (the student takes the course by choice). **V789 moves no money.**
+- **"Cleared of every owed course"** (`registration.summer_carry_students`) leaves out a course a transfer cleared, by the same test as
+  the carry-over list.
 
 ## Who does what
 
@@ -364,7 +393,7 @@ Reports are SQL, set-based and paged, scoped on the server (a Head of Department
 | Fees paid | Paid charges |
 | Outstanding Summer payments | DUE charges |
 | Credits open | OPEN Summer credits |
-| Selections with no result | Selections whose evidence is "No result on record" |
+| Selections with no result | Selections whose evidence is "No result on record" (a course a transfer cleared reads "Cleared by a transfer: not owed" and is not counted here) |
 
 The unfiltered figures of the Overall report equal the sum of the faculty rows. The level in a filter or a group is the Summer level.
 
@@ -545,7 +574,7 @@ These questions are for the Academic Office to decide:
 - **The limit of 30 courses in one call** (above).
 - **The old selection of a SIWES course** that an older Summer charged stays: it reads as registered, and its selection row is written by the migration.
 - **Charges made before V779.** The migration gives every non-cancelled course charge a selection row, confirmed, so type and state agree. Pre-V779 Summer entries of spillover students (typed `CARRYOVER`, declared) are left as they are.
-- **Rule A, the carry-over clearance,** comes after the Summer and is not part of V779.
+- **Rule A, the carry-over clearance,** comes after the Summer and is not part of V779. It is V789 (§A course cleared by a transfer).
 
 ## The reviews of V735 to V756, as built
 

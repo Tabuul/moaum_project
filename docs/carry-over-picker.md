@@ -60,6 +60,13 @@ The other code family's twin is left out, and so is an elective never taken.
 | `CLEARED` | passed on a published result | no |
 | `ALREADY_REGISTERED` | on this session's registration | no |
 | `NOT_OWED` | registered before, not owed | no |
+| `CLEARED_BY_TRANSFER` (V789) | a carry-over of the student's former department, cleared by a transfer for academic underperformance with the level stepped down; shown as *CLEARED BY TRANSFER* with "Cleared by your transfer (TCL/…): not required in your new programme" | no |
+
+`CLEARED_BY_TRANSFER` (V789, [transfer-carry-over-clearance.md](transfer-carry-over-clearance.md)) is given to a course the clearance
+covers and the student does not owe again since. Only `CLEARED` (passed) and `ALREADY_REGISTERED` come before it; it comes before
+`OUTSTANDING` and every status after. Such a course is always listed, never tickable, and never read as owed or declarable. Ticked anyway through the API, it is refused on that course with `CARRY_CLEARED_BY_TRANSFER` and the
+same words. A course the new programme requires and a transfer cleared only for its failures before the transfer reads `OUTSTANDING`
+again once it is failed after it.
 
 A selectable status can still be refused by the engine. The common case is a course that runs in the other semester ("it runs in the second semester"): it is listed with that reason and can't be ticked.
 

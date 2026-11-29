@@ -1121,6 +1121,13 @@ class StudentPortalRepository {
         return jdbc.sql("SELECT * FROM registration.carryover_history(:s)").param("s", student).query().listOfRows();
     }
 
+    /** V789: the student's own view of their transfer carry-over clearances (in force only, their standing cleared courses) */
+    Map<String, Object> transferClearance(UUID student) {
+        String text = jdbc.sql("SELECT registration.transfer_clearance_of_student(:s, false)::text").param("s", student).query(String.class).optional().orElse(null);
+        Map<String, Object> m = text == null ? null : PANEL_JSON.readValue(text, new tools.jackson.core.type.TypeReference<Map<String, Object>>() { });
+        return m == null ? new java.util.LinkedHashMap<>(Map.of("clearances", List.of())) : m;
+    }
+
     /** V597: the kind of load the semester's registration carries — NORMAL (a current course of the programme, which the minimum binds),
      *  CARRY_OVER (carry-overs and deferred courses alone) or GST_EPS (GST/EPS courses alone); null without a registration */
     String loadKind(UUID student, String session, int semester) {

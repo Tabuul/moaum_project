@@ -6,7 +6,9 @@
  *  made as one batch of programme swaps (IDT/YYYY/NNNNNN) by the officer who uploads the file, and the students move at once (V633).
  *  A batch left pending from before is decided on this screen by any officer who may make a swap. V669: "approved on the old portal"
  *  restores transfers the old portal approved instead (TRR/YYYY/NNNNNN): each row checked as a restoration, no transfer application,
- *  fee or approval made, the matriculation number unchanged. */
+ *  fee or approval made, the matriculation number unchanged. V789: a row's Transfer Ground (UNDERPERFORMANCE, with the row's or the batch's
+ *  Approval Reference) records the ground as the row is transferred, and a restore's Level Before Transfer the approval's level, so the
+ *  former department's carry-overs are cleared in the same act; the result says each row's clearance. */
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -17,8 +19,9 @@ import { DTable } from "@/components/proto/DTable";
 import { Field, Modal } from "@/components/proto/blocks";
 import { brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import { csvRows, xlsxRows } from "@/lib/xlsx";
-import { COLUMNS, RESTORE_COLUMNS, STATUS, errorReportRows, readTransferSheet, restoreTemplateRows, rowWords, templateRows, type CheckedRow, type TemplateStudent,
+import { COLUMNS, RESTORE_COLUMNS, STATUS, errorReportRows, groundWarnings, readTransferSheet, restoreTemplateRows, rowWords, templateRows, type CheckedRow, type TemplateStudent,
   type Validation } from "@/lib/transfer-bulk";
+import { CLASSIFIERS, batchRowWords, type BatchClearance } from "@/lib/transfer-clearance";
 
 const BASE = "/api/bff/api/v1/transfers/bulk";
 const PREPARERS = ["academic", "ict", "registrar", "dregistrar", "super"];
@@ -32,6 +35,8 @@ export interface Batch {
 }
 interface BatchRow { row_no: number; status: string; messages: { code: string; text?: string }[]; student: string | null; matric_no: string | null; swap_ref: string | null; swap_status: string | null; from_programme: string | null; from_level: number | null; to_programme: string | null; to_level: number | null; failure: string | null }
 type BatchDetail = Batch & { rows: BatchRow[] };
+/** V789: the answer of an upload: the batch, with each row's carry-over clearance (or why none was recorded) */
+type MadeBatch = BatchDetail & { clearance?: BatchClearance & { refused?: { code: string; words: string } } };
 
 const BATCH: Record<string, [string, "ok" | "info" | "warn" | "bad" | "grey"]> = {
   PENDING_APPROVAL: ["Waiting for a decision", "warn"], PARTLY_DECIDED: ["Partly decided", "info"], COMPLETED: ["Completed", "ok"],
@@ -63,7 +68,7 @@ export function TransferBulk({ structure, batches, office, restoreInitially = fa
   const [reason, setReason] = useState("");
   const [approvalRef, setApprovalRef] = useState("");
   const [validOnly, setValidOnly] = useState(false);
-  const [made, setMade] = useState<BatchDetail | null>(null);
+  const [made, setMade] = useState<MadeBatch | null>(null);
   // a batch
   const [open, setOpen] = useState<BatchDetail | null>(null);
   const [note, setNote] = useState("");
@@ -111,7 +116,7 @@ export function TransferBulk({ structure, batches, office, restoreInitially = fa
     });
     const j = await r.json().catch(() => null);
     if (!r.ok) { notifyProblem(j ?? { status: r.status, title: r.statusText }); return; }
-    setMade(j as BatchDetail);
+    setMade(j as MadeBatch);
     notify(`${(j as BatchDetail).ref}: ${(j as BatchDetail).completed} student${(j as BatchDetail).completed === 1 ? "" : "s"} ${restoreMode ? "restored · new transfer applications: 0" : "transferred"}`);
     router.refresh();
   }
@@ -137,6 +142,11 @@ export function TransferBulk({ structure, batches, office, restoreInitially = fa
   }
 
   const preview = check ? check.rows : [];
+  // V789: the Transfer Ground column read before the file is sent: the rows whose ground will not be recorded, and an office that does not record one
+  const grounded = rows ? rows.filter((r) => /UNDERPERFORMANCE/i.test(r.transfer_ground ?? "")).length : 0;
+  const warnings = rows ? groundWarnings(rows, approvalRef) : [];
+  const recordsGround = CLASSIFIERS.includes(office ?? "");
+  const outcomeRows = made?.clearance?.rows ?? [];
   return (
     <>
       <Note kind="info" title="Students who moved department, recorded from a spreadsheet">
@@ -240,7 +250,22 @@ export function TransferBulk({ structure, batches, office, restoreInitially = fa
                     action={<Btn kind="ghost" size="sm" onClick={() => { setTab("batches"); void openBatch(made.id); }}>Open the batch</Btn>}>
                     {made.skipped ? `${made.skipped} row${made.skipped === 1 ? "" : "s"} left out with the reason. ` : ""}{restoreMode ? "Each student is on the approved programme now and the old portal's transfer is in their history; new transfer applications: 0." : "Each student transferred is on the new programme now; the batch keeps every row with its result."}
                   </Note>
-                ) : (
+                ) : null}
+                {made?.clearance?.skipped ? (
+                  <Note kind="info" title="The Transfer Ground column was not read">Your office does not record the ground of a transfer. The transfers are made and listed on
+                    Transfer carry-over clearance, where the Academic Office or the Registry records it.</Note>
+                ) : null}
+                {made?.clearance?.refused ? (
+                  <Note kind="bad" title="The transfers are made. The ground was not recorded">{made.clearance.refused.words} ({made.clearance.refused.code}). Record it on Transfer carry-over clearance.</Note>
+                ) : null}
+                {made && outcomeRows.length ? (
+                  <DTable pageSize={0} noPrint title="Former-department carry-overs" cols={["Row|num", "Former-department carry-overs", "|mid"]} rows={outcomeRows.map((r) => {
+                    const o = batchRowWords(r);
+                    return [<span key="n" className="tnum sub2">{r.row}</span>, <Pil key="o" kind={o.kind === "bad" ? "bad" : o.kind === "ok" ? "ok" : "info"}>{o.words}</Pil>,
+                      r.clearanceId ? <Link key="l" className="lnk" href={`/transfer-clearance/${r.clearanceId}`}>Open</Link> : <span key="l" className="sub2">—</span>];
+                  })} />
+                ) : null}
+                {made ? null : (
                   <>
                     <div className="grid grid--2">
                       <Field id="tb-reason" label="Reason" required hint="Ten characters or more: the Senate's approval, the memo">
@@ -250,6 +275,16 @@ export function TransferBulk({ structure, batches, office, restoreInitially = fa
                         <input id="tb-ref" className="ctl" value={approvalRef} onChange={(e) => setApprovalRef(e.target.value)} maxLength={200} />
                       </Field>
                     </div>
+                    {grounded && !recordsGround ? (
+                      <Note kind="info" title={`${grounded} row${grounded === 1 ? "" : "s"} fill Transfer Ground`}>Your office does not record the ground of a transfer: the column is not
+                        read, and the Academic Office or the Registry records it on Transfer carry-over clearance.</Note>
+                    ) : null}
+                    {recordsGround && warnings.length ? (
+                      <Note kind="info" title={`Transfer Ground: ${warnings.length} row${warnings.length === 1 ? "" : "s"} to look at`}>
+                        <ul className="list" style={{ marginTop: 4 }}>{warnings.slice(0, 50).map((w, i) => <li key={`${w.row}-${i}`}>Row {w.row}: {w.words}</li>)}</ul>
+                        The rows are still transferred; Transfer carry-over clearance lists them.
+                      </Note>
+                    ) : null}
                     {check.invalid ? (
                       <label className="row row--tight mt-1" style={{ alignItems: "center", gap: 8 }}>
                         <input type="checkbox" className="chk" checked={validOnly} onChange={(e) => setValidOnly(e.target.checked)} />

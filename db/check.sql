@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 939
+\set EXPECTED 972
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -49194,6 +49194,1055 @@ BEGIN
                AND m_off = 'ZZW 220:AVAILABLE,ZZW 221:DENIED,ZZW 330:NOT_OFFERED,ZZW 340:ENDED,ZZW 360:NOT_OFFERED', false), coalesce(m_pool, '-') || ' | ' || coalesce(m_rule, '-') || ' | ' || coalesce(m_off, '-'));
   PERFORM pg_temp.assert('V793: a withdrawn rule is kept with who and why it was withdrawn, and the rules and the requirement the Academic Office sets are in the audit trail',
       coalesce(m_aud = 'true/true audit 4/1/1', false), coalesce(m_aud, '-'));
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- V789: former-department carry-overs cleared after an underperformance transfer with a level step-down. A made-up faculty (FZ789) with
+-- departments A, B, C and a College department M; programmes PA (C78901, A), PB (C78902, B), PC (C78903, B), PD (C78904, C), PM (C78905,
+-- M, a College programme) and PP (C78906, A, postgraduate); courses ZTC 7xx; past sessions 1784/1785 and 1785/1786 (made up); the
+-- current session read from the database. Three blocks: A and B undo their writes, C reads pg_proc.
+-- ═══════════════════════════════════════════════════════════════════════════
+-- the world: the faculty, departments, programmes, courses and their bindings, the two past sessions
+CREATE OR REPLACE FUNCTION pg_temp.v789_world() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO ref.faculty (code, name) VALUES ('FZ789', 'Faculty of Transfer Check 789');
+    INSERT INTO ref.department (code, name, faculty_code) VALUES
+        ('ZDA89', 'Transfer Check Department A', 'FZ789'), ('ZDB89', 'Transfer Check Department B', 'FZ789'),
+        ('ZDC89', 'Transfer Check Department C', 'FZ789'), ('ZDM89', 'Transfer Check College Department', 'FZ789');
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level, duration_years) VALUES
+        ('C78901', 'B.Sc. Transfer Check A', 'ZDA89', 'FZ789', 'UNDER GRADUATE', 0, 400, 4),
+        ('C78902', 'B.Sc. Transfer Check B', 'ZDB89', 'FZ789', 'UNDER GRADUATE', 0, 400, 4),
+        ('C78903', 'B.Sc. Transfer Check B Two', 'ZDB89', 'FZ789', 'UNDER GRADUATE', 0, 400, 4),
+        ('C78904', 'B.Sc. Transfer Check D', 'ZDC89', 'FZ789', 'UNDER GRADUATE', 0, 400, 4),
+        ('C78905', 'MBBS Transfer Check', 'ZDM89', 'FZ789', 'UNDER GRADUATE', 0, 600, 6),
+        ('C78906', 'M.Sc. Transfer Check', 'ZDA89', 'FZ789', 'POST GRADUATE', 0, NULL, 2);
+    INSERT INTO college.programme_rule (programme_code, degree, min_years_utme, min_years_de, min_total_cu, regs_effective_from)
+    VALUES ('C78905', 'MBBS', 6, 5, 200, date '2000-01-01');
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES
+        (gen_random_uuid(), '1784/1785', date '1784-10-01', date '1785-08-31', 'CLOSED'),
+        (gen_random_uuid(), '1785/1786', date '1785-10-01', date '1786-08-31', 'CLOSED') ON CONFLICT (name) DO NOTHING;
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, general_office) VALUES
+        ('ZTC 701', 'Zz transfer check former core', 3, 1, 200, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 702', 'Zz transfer check never taken', 3, 1, 300, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 704', 'Zz transfer check late result', 3, 2, 200, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 705', 'Zz transfer check department only', 3, 1, 200, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 706', 'Zz thermofluids seven', 3, 1, 200, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 707', 'Zz transfer check elective there', 3, 1, 200, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 708', 'Zz transfer check merged', 3, 1, 200, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 709', 'Zz transfer check merged', 3, 1, 200, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 711', 'Zz transfer check both programmes', 3, 1, 200, 'ZDB89', 'Core', 'LIVE', NULL),
+        ('ZTC 712', 'Zz transfer check new department', 3, 1, 200, 'ZDB89', 'Core', 'LIVE', NULL),
+        ('ZTC 716', 'Zz thermofluids seven', 3, 1, 200, 'ZDB89', 'Core', 'LIVE', NULL),
+        ('ZTC 721', 'Zz transfer check neither', 3, 1, 200, 'ZDC89', 'Core', 'LIVE', NULL),
+        ('ZTC 731', 'Zz transfer check general studies', 2, 1, 200, 'ZDA89', 'GST', 'LIVE', 'GST'),
+        ('ZTC 741', 'Zz transfer check college course', 3, 1, 200, 'ZDM89', 'Core', 'LIVE', NULL),
+        ('ZTC 751', 'Zz transfer check clash', 3, 1, 200, 'ZDA89', 'Core', 'LIVE', NULL),
+        ('ZTC 752', 'Zz transfer check clash', 3, 1, 200, 'ZDA89', 'Core', 'LIVE', NULL);
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES
+        ('ZTC 701', 'C78901', 200, 'Core'), ('ZTC 702', 'C78901', 300, 'Core'), ('ZTC 704', 'C78901', 200, 'Core'),
+        ('ZTC 706', 'C78901', 200, 'Core'), ('ZTC 707', 'C78901', 200, 'Core'), ('ZTC 707', 'C78902', 200, 'Elective'),
+        ('ZTC 711', 'C78901', 200, 'Core'), ('ZTC 711', 'C78902', 200, 'Core'), ('ZTC 712', 'C78901', 200, 'Core'),
+        ('ZTC 716', 'C78902', 200, 'Core'), ('ZTC 741', 'C78905', 200, 'Core');
+END $$;
+
+-- a student of a programme at a level
+CREATE OR REPLACE FUNCTION pg_temp.v789_student(p_tag text, p_prog text, p_level integer, p_mode text DEFAULT 'UTME') RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status,
+                                matriculated_at, study_mode)
+    VALUES (v, 'MOAUM/ADM/89/7890' || p_tag, 'MOAU/ZTC/89/7890' || p_tag, 'ZZTRANSFER', 'Check ' || p_tag, p_prog, p_mode, '1784/1785', 100, p_level, 'ACTIVE',
+            now(), CASE WHEN p_mode = 'CCE' THEN 'PART_TIME' ELSE 'FULL_TIME' END);
+    PERFORM people.refresh_academic_position(v);
+    RETURN v;
+END $$;
+
+-- a result of a student in a class: the offering, the registration (submitted when given), the entry, the sheet and the score, published; returns the offering
+CREATE OR REPLACE FUNCTION pg_temp.v789_result(p_student uuid, p_course text, p_session text, p_semester integer, p_ca integer, p_exam integer,
+        p_entry_type text DEFAULT 'CURRENT', p_submitted timestamptz DEFAULT now() - interval '400 days', p_level integer DEFAULT NULL) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v_off uuid; v_reg uuid; v_sheet uuid; v_stream text := coalesce(people.student_stream(p_student), 'REGULAR');
+BEGIN
+    SELECT o.id INTO v_off FROM catalogue.offering o WHERE o.course_code = p_course AND o.session = p_session AND o.semester = p_semester AND o.stream = v_stream;
+    IF v_off IS NULL THEN
+        v_off := gen_random_uuid();
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (v_off, p_course, p_session, p_semester, v_stream);
+    END IF;
+    SELECT r.id INTO v_reg FROM registration.course_registration r WHERE r.student_id = p_student AND r.session = p_session AND r.semester = p_semester;
+    IF v_reg IS NULL THEN
+        v_reg := gen_random_uuid();
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at, approved_at)
+        VALUES (v_reg, p_student, p_session, p_semester, coalesce(p_level, (SELECT s.current_level FROM people.student s WHERE s.id = p_student)), 'APPROVED',
+                p_submitted, p_submitted);
+    END IF;
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (v_reg, v_off, 3, p_entry_type, 'APPROVED');
+    SELECT sh.id INTO v_sheet FROM assessment.score_sheet sh WHERE sh.offering_id = v_off AND sh.exam_session_id IS NULL;
+    IF v_sheet IS NULL THEN
+        v_sheet := gen_random_uuid();
+        INSERT INTO assessment.score_sheet (id, offering_id) VALUES (v_sheet, v_off);
+    END IF;
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (v_sheet, p_student, p_ca, p_exam);
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    UPDATE assessment.score_sheet SET stage = 'PUBLISHED', published_at = now(), senate_minute = 'CHECK V789' WHERE id = v_sheet AND stage <> 'PUBLISHED';
+    PERFORM set_config('moaum.maintenance', '', true);
+    RETURN v_off;
+END $$;
+
+-- an offering of a course in a period (made when there is none)
+CREATE OR REPLACE FUNCTION pg_temp.v789_offering(p_course text, p_session text, p_semester integer) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid;
+BEGIN
+    SELECT o.id INTO v FROM catalogue.offering o WHERE o.course_code = p_course AND o.session = p_session AND o.semester = p_semester AND o.stream = 'REGULAR';
+    IF v IS NULL THEN
+        v := gen_random_uuid();
+        INSERT INTO catalogue.offering (id, course_code, session, semester) VALUES (v, p_course, p_session, p_semester);
+    END IF;
+    RETURN v;
+END $$;
+
+-- the clearance of a transfer
+CREATE OR REPLACE FUNCTION pg_temp.v789_tcl(p_kind text, p_source uuid) RETURNS uuid LANGUAGE sql AS $$
+    SELECT c.id FROM registration.transfer_clearance c WHERE c.source_kind = p_kind AND c.source_id = p_source
+$$;
+
+-- a statement run in its own subtransaction: OK, or its SQLSTATE and code
+CREATE OR REPLACE FUNCTION pg_temp.v789_try(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE st text; msg text;
+BEGIN
+    EXECUTE p_sql;
+    RETURN 'OK';
+EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+    RETURN st || ' ' || split_part(msg, ':', 1);
+END $$;
+
+-- a swap of a student written as the transfer writers write it (the student first, then the swap's status), with no office in play;
+-- p_silent: inserted COMPLETED under maintenance, as a swap made before V789 (no trigger fires)
+CREATE OR REPLACE FUNCTION pg_temp.v789_raw_swap(p_student uuid, p_to text, p_level integer, p_kind text, p_session text, p_silent boolean DEFAULT false)
+RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid := gen_random_uuid(); s people.student; who uuid := nullif(current_setting('moaum.actor_id', true), '')::uuid;
+BEGIN
+    SELECT * INTO s FROM people.student x WHERE x.id = p_student;
+    IF p_silent THEN PERFORM set_config('moaum.maintenance', 'on', true); END IF;
+    INSERT INTO people.programme_swap (id, swap_ref, student_id, kind, change, from_programme, from_dept, from_faculty, from_level, to_programme, to_dept, to_faculty,
+                                       to_level, effective_session, reason, status, prepared_by, prepared_office, decided_by, decided_office, decided_at, executed_at)
+    -- (the reference is the next free one of 789001-789999 this year, never a random one: swap_ref is unique, and 7 random draws in a
+    --  block met about one run in fifty)
+    SELECT v, 'PSW/' || to_char(now(), 'YYYY') || '/'
+              || lpad((greatest(789000, coalesce((SELECT max(substr(x.swap_ref, 10)::int) FROM people.programme_swap x
+                                                   WHERE x.swap_ref LIKE 'PSW/' || to_char(now(), 'YYYY') || '/789___'), 789000)) + 1)::text, 6, '0'),
+           p_student, p_kind,
+           CASE WHEN s.programme_code = p_to THEN 'LEVEL' WHEN s.current_level = p_level THEN 'PROGRAMME' ELSE 'PROGRAMME_AND_LEVEL' END,
+           s.programme_code, f.dept_code, f.faculty_code, s.current_level, p_to, t.dept_code, t.faculty_code, p_level, p_session, 'Transfer check 789 swap',
+           CASE WHEN p_silent THEN 'COMPLETED' ELSE 'PENDING_APPROVAL' END, who, 'academic',
+           CASE WHEN p_silent THEN who END, CASE WHEN p_silent THEN 'academic' END, CASE WHEN p_silent THEN now() END, CASE WHEN p_silent THEN now() END
+      FROM ref.programme f, ref.programme t WHERE f.code = s.programme_code AND t.code = p_to;
+    UPDATE people.student SET programme_code = p_to, current_level = p_level WHERE id = p_student;
+    IF p_silent THEN
+        PERFORM set_config('moaum.maintenance', '', true);
+    ELSE
+        UPDATE people.programme_swap SET status = 'COMPLETED', decided_by = who, decided_office = 'academic', decided_at = now(), executed_at = now() WHERE id = v;
+    END IF;
+    RETURN v;
+END $$;
+
+-- ── V789 (A): a student of department A at 300 Level with failures of A's, B's, C's and a General Studies course is transferred to
+--          programme B at 200 Level; a sitting of two of the courses after the transfer, placed before the clearance; the ground
+--          recorded by the Academic Office with the Senate reference; then the repeats, a late result, Summer, an officer's correction,
+--          the drop, every reader, a course merge, the offices and the graduated freeze. The block undoes its writes. ──
+DO $$
+DECLARE
+    cur text := policy.university_current_session(); p1s text := '1784/1785';
+    who uuid := gen_random_uuid(); rgr uuid := gen_random_uuid(); ictx uuid := gen_random_uuid();
+    pa text := 'C78901'; pb text := 'C78902';
+    u1 uuid; u5 uuid; u11 uuid; u12 uuid; sw uuid; cid uuid; c5 uuid; c11 uuid; c12 uuid;
+    v_fee uuid; v_draft uuid; o1 uuid; o2 uuid; o5 uuid; o_s uuid; v_sreg uuid; v_sel uuid; o12a uuid; o12b uuid; v_sub uuid;
+    j jsonb; v_ref text; v_err text; k text; n int;
+    -- captures
+    a1 text; a1_xa1 text; a1_xa5 text; a1_xa2 boolean; a1_co text; a1_menu int; a1_out int; a1_pick text; a1_draft text; a1_unc text;
+    a2_lines text; a2_xb1 int;
+    a4_b text; a4_a text; a4_db text; a4_da text; a4_hn_b int; a4_hn_a int; a4_hx text;
+    a6_b text; a6_a text; a6_again text; a6_sweep text; a6_dry text;
+    a7_b boolean; a7_line text; a7_a boolean; a7_top int; a7_tell text;
+    a10_ict text; a10_ask text; a10_dec text; a10_owed boolean; a10_ev int; a10_misc text; a10_rev text; a10_again text; a10_grad text;
+    a11_draft text; a11_choose boolean; a11_drop text;
+    a12_lc text; a12_aw_b text; a12_aw_a text; a12_cache boolean; a12_u5 text; a12_at text;
+    a16_ev text; a16_flag text; a16_rec text; a16_flag2 int; a16_pool text;
+    a17_move text; a17_clash text; a17_title text;
+    a18_xb1 text; a18_u11 text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V789', true);
+    PERFORM pg_temp.v789_world();
+    INSERT INTO policy.semester (id, session, number, state, registration_opens, registration_closes)
+    VALUES (gen_random_uuid(), cur, 2, 'OPEN', current_date - 1, current_date + 10)
+    ON CONFLICT (session, number) DO UPDATE SET state = 'OPEN', registration_opens = current_date - 1, registration_closes = current_date + 10;
+    -- U1: department A, 300 Level; failed in (P1, 1) at 200 Level
+    u1 := pg_temp.v789_student('01', pa, 300);
+    FOREACH k IN ARRAY ARRAY['ZTC 701', 'ZTC 705', 'ZTC 706', 'ZTC 707', 'ZTC 708', 'ZTC 711', 'ZTC 712', 'ZTC 721', 'ZTC 731'] LOOP
+        PERFORM pg_temp.v789_result(u1, k, p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    END LOOP;
+    -- the draft of (cur, 2), placed before the transfer: A's and B's carry-overs, and A's department course on an ICT Support ticket
+    o1 := pg_temp.v789_offering('ZTC 701', cur, 2); o2 := pg_temp.v789_offering('ZTC 711', cur, 2); o5 := pg_temp.v789_offering('ZTC 705', cur, 2);
+    v_draft := gen_random_uuid();
+    INSERT INTO registration.course_registration (id, student_id, session, semester, level, status) VALUES (v_draft, u1, cur, 2, 300, 'DRAFT');
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (v_draft, o1, 3, 'CARRYOVER', 'REGISTERED'), (v_draft, o2, 3, 'CARRYOVER', 'REGISTERED');
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status, support_override_at, support_override_by, support_override_reason)
+    VALUES (v_draft, o5, 3, 'CARRYOVER', 'REGISTERED', now(), who, 'ICT Support ticket: check V789');
+    -- Summer: a live selection of A's course in cur (confirmed by the results, a course charge due, its entry on the Summer draft)
+    v_sel := gen_random_uuid();
+    INSERT INTO registration.summer_selection (id, student_id, session, course_code, basis, state, verified_via, units, original_session, original_semester, original_source, created_by)
+    VALUES (v_sel, u1, cur, 'ZTC 701', 'CARRY_OVER', 'CONFIRMED_OUTSTANDING', 'RESULTS', 3, p1s, 1, 'RESULTS', who);
+    INSERT INTO registration.summer_selection_evidence (selection_id, evidence, evidence_at) VALUES (v_sel, 'RESULT_FAILED', now());
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    v_fee := gen_random_uuid();
+    INSERT INTO finance.summer_fee (id, session, programme_fee, course_fee, effective_from, state, stated_by, stated_office, published_by, published_office, published_at)
+    VALUES (v_fee, cur, 50000, 5000, current_date - 1, 'PUBLISHED', who, 'bursar', who, 'bursar', now());
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    INSERT INTO registration.summer_charge (student_id, session, kind, course_code, basis, amount, fee_id, state, created_by) VALUES (u1, cur, 'COURSE', 'ZTC 701', 'CARRY_OVER', 5000, v_fee, 'DUE', who);
+    o_s := pg_temp.v789_offering('ZTC 701', cur, 3);
+    v_sreg := gen_random_uuid();
+    INSERT INTO registration.course_registration (id, student_id, session, semester, level, status) VALUES (v_sreg, u1, cur, 3, 300, 'DRAFT');
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (v_sreg, o_s, 3, 'CARRYOVER', 'REGISTERED');
+    a16_pool := (SELECT string_agg(x.course_code || ':' || x.source, ',' ORDER BY x.course_code) FROM registration.summer_selectable(u1, cur) x WHERE x.course_code IN ('ZTC 701', 'ZTC 705'));
+    -- U5: only a former-department failure
+    u5 := pg_temp.v789_student('05', pa, 300);
+    PERFORM pg_temp.v789_result(u5, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+
+    -- the transfers, with no ground recorded
+    sw := people.prepare_programme_swap(u1, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL);
+    cid := pg_temp.v789_tcl('SWAP', sw);
+    a1_unc := (SELECT c.state || '/' || c.semester_basis FROM registration.transfer_clearance c WHERE c.id = cid);
+    c5 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u5, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    -- the portal's forced sitting in (cur, 1), registered after the transfer: A's and B's courses failed again
+    PERFORM pg_temp.v789_result(u1, 'ZTC 701', cur, 1, 10, 15, 'CARRYOVER', now(), 200);
+    PERFORM pg_temp.v789_result(u1, 'ZTC 711', cur, 1, 10, 15, 'CARRYOVER', now(), 200);
+    -- before (P4, P12)
+    a4_b := md5(coalesce((SELECT string_agg(x::text, '|' ORDER BY x::text) FROM assessment.student_results(u1) x), ''))
+         || md5(coalesce((SELECT string_agg(r::text, '|' ORDER BY r.session, r.semester) FROM registration.course_registration r WHERE r.student_id = u1 AND r.status IN ('APPROVED', 'LOCKED')), ''))
+         || md5(coalesce((SELECT string_agg(e::text, '|' ORDER BY e::text) FROM registration.entry e JOIN registration.course_registration r ON r.id = e.registration_id
+                           WHERE r.student_id = u1 AND r.status IN ('APPROVED', 'LOCKED')), ''))
+         || md5(coalesce((SELECT string_agg(w::text, '|' ORDER BY w.id) FROM people.programme_swap w WHERE w.student_id = u1), ''))
+         || md5(coalesce((SELECT string_agg(d::text, '|' ORDER BY d.id) FROM people.cohort_decision d WHERE d.student_id = u1), ''))
+         || md5(coalesce((SELECT string_agg(x::text, '|') FROM assessment.scope_cgpa(ARRAY[u1]) x), '') || coalesce((SELECT string_agg(x::text, '|') FROM assessment.kept_cgpa(ARRAY[u1]) x), ''));
+    a4_db := (SELECT string_agg(o.course_code, ',' ORDER BY o.course_code) FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = v_draft);
+    a4_hn_b := (SELECT count(*) FROM registration.carryover_history(u1));
+    a12_aw_b := (SELECT x.awaiting || '/' || coalesce(x.awaiting_courses, '') FROM people.lifecycle_completion_rows(ARRAY[u1]) x);
+    a12_u5 := (u5 IN (SELECT x.student_id FROM registration.carryover_students('ZDB89') x))::text || '/' || (u5 IN (SELECT x.student_id FROM registration.summer_carry_students(ARRAY[u5]) x))::text
+              || '/' || (SELECT count(*) FROM registration.carryovers(u5));
+
+    -- the ground, recorded by the Academic Office with the Senate reference (the step-down is the transfer record's)
+    j := registration.transfer_clearance_classify(cid, 'UNDERPERFORMANCE', 'SEN/789/1', 'Senate minute: weak results');
+    -- P1
+    a1 := (SELECT c.state || '/' || c.level_basis || ' ' || c.previous_level || '>' || c.new_level || '/' || c.level_explicit FROM registration.transfer_clearance c WHERE c.id = cid);
+    a1_xa1 := (SELECT k.verdict || '/' || coalesce(k.basis, '') || '/' || k.first_session || '.' || k.first_semester || '/' || (k.last_session = cur) || '.' || k.last_semester || '/' || k.attempts
+                 FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid AND k.course_code = 'ZTC 701');
+    a1_xa5 := (SELECT k.verdict || '/' || coalesce(k.basis, '') FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid AND k.course_code = 'ZTC 705');
+    a1_xa2 := EXISTS (SELECT 1 FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid AND k.course_code = 'ZTC 702');
+    a1_co := (SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.carryovers(u1) x);
+    a1_menu := (SELECT count(*) FROM registration.student_menu(u1, cur, 2) m WHERE m.carryover AND m.course_code = 'ZTC 701');
+    a1_out := (SELECT count(*) FROM registration.outstanding_courses(u1, cur, 2) x WHERE x.course_code = 'ZTC 701');
+    -- (A's course sat again in (cur, 1) is listed as already registered this session; the department's merged course is not on any registration of it)
+    a1_pick := (SELECT x.status || '/' || x.selectable || '/' || (x.reason LIKE 'Cleared by your transfer (TCL/%')::text FROM registration.carry_over_candidates(u1, cur, 2) x WHERE x.course_code = 'ZTC 708');
+    a1_draft := (SELECT string_agg(o.course_code, ',' ORDER BY o.course_code) FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = v_draft);
+    -- P2
+    a2_lines := (SELECT string_agg(k.course_code || '=' || k.verdict || ':' || coalesce(k.review_reason, '') || ':' || coalesce(k.equivalent_code, ''), ',' ORDER BY k.course_code)
+                   FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid AND k.course_code IN ('ZTC 706', 'ZTC 707', 'ZTC 711', 'ZTC 712', 'ZTC 721', 'ZTC 731'));
+    a2_xb1 := (SELECT x.attempts FROM registration.carryovers(u1) x WHERE x.course_code = 'ZTC 711');
+    -- P4
+    a4_a := md5(coalesce((SELECT string_agg(x::text, '|' ORDER BY x::text) FROM assessment.student_results(u1) x), ''))
+         || md5(coalesce((SELECT string_agg(r::text, '|' ORDER BY r.session, r.semester) FROM registration.course_registration r WHERE r.student_id = u1 AND r.status IN ('APPROVED', 'LOCKED')), ''))
+         || md5(coalesce((SELECT string_agg(e::text, '|' ORDER BY e::text) FROM registration.entry e JOIN registration.course_registration r ON r.id = e.registration_id
+                           WHERE r.student_id = u1 AND r.status IN ('APPROVED', 'LOCKED')), ''))
+         || md5(coalesce((SELECT string_agg(w::text, '|' ORDER BY w.id) FROM people.programme_swap w WHERE w.student_id = u1), ''))
+         || md5(coalesce((SELECT string_agg(d::text, '|' ORDER BY d.id) FROM people.cohort_decision d WHERE d.student_id = u1), ''))
+         || md5(coalesce((SELECT string_agg(x::text, '|') FROM assessment.scope_cgpa(ARRAY[u1]) x), '') || coalesce((SELECT string_agg(x::text, '|') FROM assessment.kept_cgpa(ARRAY[u1]) x), ''));
+    a4_da := a1_draft;
+    a4_hn_a := (SELECT count(*) FROM registration.carryover_history(u1));
+    a4_hx := (SELECT string_agg(DISTINCT x.owed::text || '/' || (x.cleared_by LIKE 'TCL/%')::text, ',') FROM registration.carryover_history(u1) x WHERE x.course_code = 'ZTC 701');
+    -- P12 (U1 after the act; U5 before and after its own)
+    a12_lc := (SELECT (position('ZTC 701' IN coalesce(x.outstanding_courses, '')) = 0)::text || '/' || (position('ZTC 711' IN coalesce(x.outstanding_courses, '')) > 0)::text
+                 FROM people.lifecycle_completion_rows(ARRAY[u1]) x);
+    a12_aw_a := (SELECT x.awaiting || '/' || coalesce(x.awaiting_courses, '') FROM people.lifecycle_completion_rows(ARRAY[u1]) x);
+    a12_cache := (SELECT (x.completion, x.outstanding, x.awaiting, x.outstanding_courses, x.awaiting_courses) IS NOT DISTINCT FROM (lc.completion, lc.outstanding, lc.awaiting, lc.outstanding_courses, lc.awaiting_courses)
+                    FROM people.lifecycle_completion_rows(ARRAY[u1]) x JOIN people.lifecycle_completion lc ON lc.student_id = x.student_id);
+    a12_at := (NOT EXISTS (SELECT 1 FROM registration.carryovers_at(u1, cur, 1, false) x WHERE x.course_code = 'ZTC 701'))::text || '/'
+           || EXISTS (SELECT 1 FROM registration.carryovers_at(u1, p1s, 2, false) x WHERE x.course_code = 'ZTC 701');
+    PERFORM registration.transfer_clearance_classify(c5, 'UNDERPERFORMANCE', 'SEN/789/5', 'Senate minute: weak results');
+    a12_u5 := a12_u5 || ' | ' || (u5 IN (SELECT x.student_id FROM registration.carryover_students('ZDB89') x))::text || '/' || (u5 IN (SELECT x.student_id FROM registration.summer_carry_students(ARRAY[u5]) x))::text
+              || '/' || (SELECT count(*) FROM registration.carryovers(u5));
+
+    -- P6: the same act again, the act and the re-check twice
+    a6_b := (SELECT count(*) FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid) || '/'
+         || (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = cid) || '/'
+         || (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = cid AND e.act = 'CLEARED') || '/'
+         || (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = cid AND e.act = 'CLASSIFIED') || '/'
+         || (SELECT count(*) FROM platform.notice n WHERE n.event_key = 'TRANSFER_CARRYOVERS_CLEARED:' || cid::text);
+    j := registration.transfer_clearance_classify(cid, 'UNDERPERFORMANCE', 'SEN/789/1', 'Senate minute: weak results');
+    a6_again := (j ->> 'alreadyDone') || '/' || (j ->> 'state');
+    PERFORM registration.transfer_clearance_apply(cid, 'REVIEW');
+    PERFORM registration.transfer_clearance_apply(cid, 'REVIEW');
+    PERFORM registration.transfer_clearance_sweep(false);
+    j := registration.transfer_clearance_sweep(false);
+    a6_sweep := (j -> 'linesAdded' ->> 'cleared') || '/' || (j -> 'linesAdded' ->> 'kept') || '/' || (j -> 'linesAdded' ->> 'review');
+    -- the dry run over the clearances in force (U1's and U5's) finds nothing to add and writes nothing
+    j := registration.transfer_clearance_sweep(true);
+    a6_dry := (j ->> 'dryRun') || '/' || ((j ->> 'checked')::int >= 2)::text || '/' || (j -> 'linesAdded' ->> 'cleared') || '/' || (j -> 'linesAdded' ->> 'kept') || '/' || (j -> 'linesAdded' ->> 'review');
+    a6_a := (SELECT count(*) FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid) || '/'
+         || (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = cid) || '/'
+         || (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = cid AND e.act = 'CLEARED') || '/'
+         || (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = cid AND e.act = 'CLASSIFIED') || '/'
+         || (SELECT count(*) FROM platform.notice n WHERE n.event_key = 'TRANSFER_CARRYOVERS_CLEARED:' || cid::text);
+
+    -- P7: a result of A's posted later
+    PERFORM pg_temp.v789_result(u1, 'ZTC 704', p1s, 2, 10, 15, 'CURRENT', now() - interval '300 days', 200);
+    a7_b := EXISTS (SELECT 1 FROM registration.carryovers(u1) x WHERE x.course_code = 'ZTC 704');
+    j := registration.transfer_clearance_sweep(false, u1);
+    a7_line := (SELECT k.verdict || '/' || k.found_by FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid AND k.course_code = 'ZTC 704');
+    a7_a := EXISTS (SELECT 1 FROM registration.carryovers(u1) x WHERE x.course_code = 'ZTC 704');
+    a7_top := (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = cid AND e.act = 'TOPPED_UP');
+    a7_tell := (SELECT count(*) FROM platform.notice n WHERE n.event_key = 'TRANSFER_CARRYOVERS_CLEARED:' || cid::text) || '/' || (j -> 'linesAdded' ->> 'cleared');
+
+    -- P16: the Summer selection after the act, the reconcile and a second act
+    a16_ev := (SELECT x.evidence FROM registration.summer_evidence(cur, ARRAY[u1]) x WHERE x.selection_id = v_sel);
+    a16_flag := (SELECT s.needs_review || '/' || s.review_flag FROM registration.summer_selection s WHERE s.id = v_sel) || '/'
+             || EXISTS (SELECT 1 FROM registration.summer_selection_review v WHERE v.selection_id = v_sel AND v.action = 'FLAGGED' AND v.note LIKE 'Cleared by transfer TCL/%');
+    PERFORM registration.summer_reconcile_core(cur, ARRAY[u1]);
+    a16_rec := (SELECT s.state || '/' || s.verified_via FROM registration.summer_selection s WHERE s.id = v_sel) || '/'
+            || (SELECT e.entry_type FROM registration.entry e WHERE e.registration_id = v_sreg AND e.offering_id = o_s) || '/'
+            || (SELECT count(*) FROM registration.summer_selection_review v WHERE v.selection_id = v_sel AND v.action = 'REOPENED');
+    PERFORM registration.transfer_clearance_apply(cid, 'REVIEW');
+    a16_flag2 := (SELECT count(*) FROM registration.summer_selection_review v WHERE v.selection_id = v_sel AND v.action = 'FLAGGED');
+    a16_pool := a16_pool || ' | ' || coalesce((SELECT string_agg(x.course_code || ':' || x.source, ',' ORDER BY x.course_code) FROM registration.summer_selectable(u1, cur) x
+                                                WHERE x.course_code IN ('ZTC 701', 'ZTC 705')), '');
+
+    -- P18: B's course (the new programme requires it) cleared by an officer; U11, whose only failure of A's course is after the transfer
+    PERFORM registration.transfer_clearance_correct(cid, 'ZTC 711', 'CLEAR', 'Senate minute: the B course was waived');
+    a18_xb1 := (SELECT x.attempts::text FROM registration.carryovers(u1) x WHERE x.course_code = 'ZTC 711');
+    u11 := pg_temp.v789_student('11', pa, 300);
+    c11 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u11, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    PERFORM registration.transfer_clearance_classify(c11, 'UNDERPERFORMANCE', 'SEN/789/11', 'Senate minute: weak results');
+    PERFORM pg_temp.v789_result(u11, 'ZTC 701', cur, 1, 10, 15, 'CURRENT', now(), 200);
+    a18_u11 := (SELECT count(*) FROM registration.transfer_clearance_course k WHERE k.clearance_id = c11) || '/'
+            || EXISTS (SELECT 1 FROM registration.carryovers(u11) x WHERE x.course_code = 'ZTC 701');
+    j := registration.transfer_clearance_correct(c11, 'ZTC 701', 'CLEAR', 'Senate minute: A course not owed in B');
+    a18_u11 := a18_u11 || '/' || (j ->> 'addedLine') || '/'
+            || (SELECT k.found_by || ':' || k.verdict FROM registration.transfer_clearance_course k WHERE k.clearance_id = c11 AND k.course_code = 'ZTC 701') || '/'
+            || EXISTS (SELECT 1 FROM registration.carryovers(u11) x WHERE x.course_code = 'ZTC 701');
+
+    -- P11: the draft after the act, a cleared entry put back (a race stand-in) and a save; the drop on U12's submitted registration
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (v_draft, o1, 3, 'CARRYOVER', 'REGISTERED');
+    PERFORM registration.student_choose(v_draft, ARRAY[o2]);
+    a11_choose := NOT EXISTS (SELECT 1 FROM registration.entry e WHERE e.registration_id = v_draft AND e.offering_id = o1);
+    a11_draft := (SELECT string_agg(o.course_code, ',' ORDER BY o.course_code) FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = v_draft);
+    u12 := pg_temp.v789_student('12', pa, 300);
+    PERFORM pg_temp.v789_result(u12, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    PERFORM pg_temp.v789_result(u12, 'ZTC 711', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c12 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u12, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    PERFORM registration.transfer_clearance_classify(c12, 'UNDERPERFORMANCE', 'SEN/789/12', 'Senate minute: weak results');
+    v_sub := gen_random_uuid();
+    INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at) VALUES (v_sub, u12, cur, 2, 200, 'SUBMITTED', now());
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (v_sub, o1, 3, 'CARRYOVER', 'REGISTERED'), (v_sub, o2, 3, 'CARRYOVER', 'REGISTERED');
+    PERFORM set_config('moaum.actor_office', 'student', true);
+    PERFORM set_config('moaum.actor_id', u12::text, true);
+    a11_drop := pg_temp.v789_try(format('SELECT registration.student_drop(%L, %L, 2, %L)', u12, cur, o1));
+    a11_drop := a11_drop || '/' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = v_sub AND e.offering_id = o1);
+    a11_drop := a11_drop || '/' || pg_temp.v789_try(format('SELECT registration.student_drop(%L, %L, 2, %L)', u12, cur, o2));
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.actor_id', who::text, true);
+
+    -- P17: a course merge moves a line; two lines of one clearance on the two codes clash; a line's title is kept
+    j := catalogue.merge_course('ZTC 709', 'ZTC 708', 'V789 check: one course', false);
+    a17_move := (SELECT string_agg(k.course_code, ',' ORDER BY k.course_code) FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid AND k.course_code IN ('ZTC 708', 'ZTC 709'));
+    INSERT INTO registration.transfer_clearance_course (clearance_id, student_id, course_code, title, first_session, first_semester, last_session, last_semester,
+                                                        found_verdict, review_reason, verdict, found_by)
+    VALUES (cid, u1, 'ZTC 751', 'Zz transfer check clash', p1s, 1, p1s, 1, 'REVIEW', 'NEITHER_PROGRAMME', 'REVIEW', 'OFFICER'),
+           (cid, u1, 'ZTC 752', 'Zz transfer check clash', p1s, 1, p1s, 1, 'REVIEW', 'NEITHER_PROGRAMME', 'REVIEW', 'OFFICER');
+    a17_clash := pg_temp.v789_try(format('SELECT catalogue.merge_course(%L, %L, %L, false)', 'ZTC 752', 'ZTC 751', 'V789 check: a clash'));
+    a17_title := pg_temp.v789_try(format('UPDATE registration.transfer_clearance_course SET title = %L WHERE clearance_id = %L AND course_code = %L', 'Another title', cid, 'ZTC 709'));
+
+    -- P10: the Director of ICT, requests, reasons, General Studies, revoke and record again, graduated
+    PERFORM set_config('moaum.actor_id', ictx::text, true);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    a10_ict := pg_temp.v789_try(format('SELECT registration.transfer_clearance_classify(%L, %L, %L, %L)', cid, 'OTHER', NULL, 'The Director of ICT records a ground'))
+            || '/' || pg_temp.v789_try(format('SELECT registration.transfer_clearance_correct(%L, %L, %L, %L)', cid, 'ZTC 721', 'CLEAR', 'The Director of ICT clears a course'))
+            || '/' || pg_temp.v789_try(format('SELECT registration.transfer_clearance_revoke(%L, %L)', cid, 'The Director of ICT revokes it'));
+    v_ref := registration.transfer_clearance_request(cid, 'RESTORE_COURSE', 'ZTC 701', 'The course is owed: a record error');
+    a10_ask := (v_ref LIKE 'TCR-%')::text;
+    a10_dec := pg_temp.v789_try(format('SELECT registration.transfer_clearance_decide_request(%L, true, NULL)', (SELECT q.id FROM registration.transfer_clearance_request q WHERE q.ref = v_ref)));
+    PERFORM set_config('moaum.actor_office', 'super', true);
+    a10_dec := a10_dec || '/' || pg_temp.v789_try(format('SELECT registration.transfer_clearance_decide_request(%L, true, NULL)', (SELECT q.id FROM registration.transfer_clearance_request q WHERE q.ref = v_ref)));
+    PERFORM set_config('moaum.actor_id', rgr::text, true);
+    PERFORM set_config('moaum.actor_office', 'registrar', true);
+    j := registration.transfer_clearance_decide_request((SELECT q.id FROM registration.transfer_clearance_request q WHERE q.ref = v_ref), true, 'Agreed by the Registry');
+    a10_dec := a10_dec || '/' || (j ->> 'state');
+    a10_owed := EXISTS (SELECT 1 FROM registration.carryovers(u1) x WHERE x.course_code = 'ZTC 701');
+    a10_ev := (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = cid AND e.act = 'COURSE_RESTORED' AND e.course_code = 'ZTC 701'
+                 AND e.reason LIKE 'The course is owed: a record error — decided: Agreed by the Registry%' AND e.actor = rgr);
+    a10_misc := pg_temp.v789_try(format('SELECT registration.transfer_clearance_correct(%L, %L, %L, %L)', cid, 'ZTC 721', 'CLEAR', 'short'))
+             || '/' || pg_temp.v789_try(format('SELECT registration.transfer_clearance_correct(%L, %L, %L, %L)', cid, 'ZTC 731', 'CLEAR', 'Clear the General Studies course'));
+    n := (SELECT count(*) FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid);
+    j := registration.transfer_clearance_revoke(cid, 'Senate minute rescinded: check');
+    a10_rev := (SELECT c.state FROM registration.transfer_clearance c WHERE c.id = cid) || '/' || (SELECT count(*) FROM registration.cleared_carryovers(u1));
+    j := registration.transfer_clearance_classify(cid, 'UNDERPERFORMANCE', 'SEN/789/1', 'Senate minute: weak results');
+    a10_again := (j ->> 'state') || '/' || ((SELECT count(*) FROM registration.cleared_carryovers(u1)) > 0)::text || '/'
+              || ((SELECT count(*) FROM registration.transfer_clearance_course k WHERE k.clearance_id = cid) = n)::text;
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    UPDATE people.student SET status = 'GRADUATED' WHERE id = u1;
+    PERFORM set_config('moaum.maintenance', '', true);
+    a10_grad := pg_temp.v789_try(format('SELECT registration.transfer_clearance_correct(%L, %L, %L, %L)', cid, 'ZTC 721', 'CLEAR', 'After graduation: a check'));
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM registration.transfer_clearance_sweep(false, u1);
+    a10_grad := a10_grad || '/' || (SELECT c.state FROM registration.transfer_clearance c WHERE c.id = cid);
+    RAISE EXCEPTION 'the V789 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V789 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V789: owner test 1 — a transfer for academic underperformance with the level stepped down (300 → 200, the transfer record''s) clears the former department''s carry-overs: the course its programme took (both its sittings, the one after the transfer included) and the department''s own course are cleared, a course never taken has no line; they leave the carry-overs, the menu, the outstanding list and the draft, and the picker shows a cleared course (one not registered this session) as cleared by the transfer, not selectable',
+      coalesce(v_err IS NULL AND a1_unc = 'UNCLASSIFIED/DEFAULT' AND a1 = 'CLEARED/TRANSFER_RECORD 300>200/false' AND a1_xa1 = 'CLEARED/FORMER_PROGRAMME/1784/1785.1/true.1/2'
+               AND a1_xa5 = 'CLEARED/FORMER_DEPARTMENT' AND NOT a1_xa2 AND position('ZTC 701' IN a1_co) = 0 AND position('ZTC 705' IN a1_co) = 0 AND a1_menu = 0 AND a1_out = 0
+               AND a1_pick = 'CLEARED_BY_TRANSFER/false/true' AND a1_draft = 'ZTC 705,ZTC 711', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a1_unc, '-') || ' | ' || coalesce(a1, '-') || ' | ' || coalesce(a1_xa1, '-') || ' | ' || coalesce(a1_xa5, '-') || ' | ' || coalesce(a1_xa2::text, '-')
+      || ' | ' || coalesce(a1_co, '-') || ' | ' || coalesce(a1_menu::text, '-') || '/' || coalesce(a1_out::text, '-') || ' | ' || coalesce(a1_pick, '-') || ' | ' || coalesce(a1_draft, '-'));
+  PERFORM pg_temp.assert('V789: owner test 2 — the new department''s carry-overs stay owed and old and new are not confused: a course the new programme requires is kept (its sitting after the transfer owed too), a General Studies course is kept, and a course of the new department the programme does not take, a course of neither, one the new programme takes only as an elective and one with an equivalent in the new programme are for review and owed',
+      coalesce(v_err IS NULL AND a2_lines = 'ZTC 706=REVIEW:EQUIVALENT_IN_NEW_PROGRAMME:ZTC 716,ZTC 707=REVIEW:OPTIONAL_IN_NEW_PROGRAMME:,ZTC 711=KEPT_NEW_PROGRAMME::,ZTC 712=REVIEW:NEW_DEPARTMENT_COURSE:,ZTC 721=REVIEW:NEITHER_PROGRAMME:,ZTC 731=KEPT_GENERAL::'
+               AND a1_co = 'ZTC 706,ZTC 707,ZTC 711,ZTC 712,ZTC 721,ZTC 731' AND a2_xb1 = 2, false),
+      coalesce(v_err, '') || ' | ' || coalesce(a2_lines, '-') || ' | ' || coalesce(a1_co, '-') || ' | ' || coalesce(a2_xb1::text, '-'));
+  PERFORM pg_temp.assert('V789: owner test 4 — results, grades, GPA and CGPA, the approved registrations and their entries, the transfer and the level decisions are as they were; only the cleared carry-over came off the draft, and the history keeps every attempt, the cleared course''s read as not owed and cleared by the transfer (TCL/…)',
+      coalesce(v_err IS NULL AND a4_b = a4_a AND a4_db = 'ZTC 701,ZTC 705,ZTC 711' AND a4_da = 'ZTC 705,ZTC 711' AND a4_hn_b = a4_hn_a AND a4_hx = 'false/true', false),
+      coalesce(v_err, '') || ' | ' || (a4_b = a4_a)::text || ' | ' || coalesce(a4_db, '-') || ' → ' || coalesce(a4_da, '-') || ' | ' || coalesce(a4_hn_b::text, '-') || '/' || coalesce(a4_hn_a::text, '-') || ' | ' || coalesce(a4_hx, '-'));
+  PERFORM pg_temp.assert('V789: one act — recording the same ground again answers alreadyDone and writes nothing; the act and the re-check run twice add no line, no event and no second notice (one CLEARED event, one CLASSIFIED, one notice), and a dry run over the clearances in force finds nothing to add',
+      coalesce(v_err IS NULL AND a6_b = a6_a AND split_part(a6_a, '/', 3) = '1' AND split_part(a6_a, '/', 4) = '1' AND split_part(a6_a, '/', 5)::int >= 1
+               AND a6_again = 'true/CLEARED' AND a6_sweep = '0/0/0' AND a6_dry = 'true/true/0/0/0', false),
+      coalesce(v_err, '') || ' | lines/events/cleared/classified/notices ' || coalesce(a6_b, '-') || ' → ' || coalesce(a6_a, '-') || ' | ' || coalesce(a6_again, '-') || ' | ' || coalesce(a6_sweep, '-') || ' | ' || coalesce(a6_dry, '-'));
+  PERFORM pg_temp.assert('V789: a former-department result posted later is owed until the re-check clears it (found by the sweep, a TOPPED_UP event, no second notice)',
+      coalesce(v_err IS NULL AND a7_b AND a7_line = 'CLEARED/SWEEP' AND NOT a7_a AND a7_top = 1 AND a7_tell = split_part(a6_a, '/', 5) || '/1', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a7_b::text, '-') || ' | ' || coalesce(a7_line, '-') || ' | ' || coalesce(a7_a::text, '-') || ' | ' || coalesce(a7_top::text, '-') || ' | ' || coalesce(a7_tell, '-'));
+  PERFORM pg_temp.assert('V789: the Director of ICT may not record a ground, correct or revoke (TCL_OFFICE, 403) and asks instead; the officer who asked does not decide (the Director as ict: TCL_OFFICE; as super: TCL_REQUEST_OWN); the Registrar decides and the course is owed again with the reason; a short reason and a General Studies course are refused; revoked, nothing is cleared, and recorded again it clears with its lines; once the student has graduated a correction is refused and the clearance stays as it was',
+      coalesce(v_err IS NULL AND a10_ict = '42501 TCL_OFFICE/42501 TCL_OFFICE/42501 TCL_OFFICE' AND a10_ask = 'true' AND a10_dec = '42501 TCL_OFFICE/23514 TCL_REQUEST_OWN/APPLIED'
+               AND a10_owed AND a10_ev = 1 AND a10_misc = '23514 TCL_REASON/23514 TCL_GENERAL' AND a10_rev = 'REVOKED/0' AND a10_again = 'CLEARED/true/true'
+               AND a10_grad = '23514 TCL_GRADUATED/CLEARED', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a10_ict, '-') || ' | ' || coalesce(a10_ask, '-') || ' | ' || coalesce(a10_dec, '-') || ' | ' || coalesce(a10_owed::text, '-') || '/' || coalesce(a10_ev::text, '-')
+      || ' | ' || coalesce(a10_misc, '-') || ' | ' || coalesce(a10_rev, '-') || ' | ' || coalesce(a10_again, '-') || ' | ' || coalesce(a10_grad, '-'));
+  PERFORM pg_temp.assert('V789: drafts and the drop — the act took the cleared carry-over off the draft and kept the one on an ICT Support ticket and the new programme''s; a cleared entry put back is taken off by the next save; the student may drop a cleared carry-over from a submitted registration in the add/drop window and still may not drop one owed',
+      coalesce(v_err IS NULL AND a1_draft = 'ZTC 705,ZTC 711' AND a11_choose AND a11_draft = 'ZTC 705,ZTC 711' AND a11_drop LIKE 'OK/DROPPED/23514 a carryover cannot be dropped%', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a1_draft, '-') || ' | ' || coalesce(a11_choose::text, '-') || ' | ' || coalesce(a11_draft, '-') || ' | ' || coalesce(a11_drop, '-'));
+  PERFORM pg_temp.assert('V789: every carry-over reader agrees, graduation included — the completion rows leave the cleared course out of outstanding and keep the new programme''s, awaiting is unchanged, the cache equals them; a student whose only carry-over is a former-department one is in the Head of Department''s figure and Summer''s list before and in neither after, exactly as the carry-overs go from one to none; the broadsheet of a period after the cut leaves the cleared course out, one before it keeps it',
+      coalesce(v_err IS NULL AND a12_lc = 'true/true' AND a12_aw_b = a12_aw_a AND a12_cache AND a12_u5 = 'true/true/1 | false/false/0' AND a12_at = 'true/true', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a12_lc, '-') || ' | ' || coalesce(a12_aw_b, '-') || ' → ' || coalesce(a12_aw_a, '-') || ' | ' || coalesce(a12_cache::text, '-') || ' | ' || coalesce(a12_u5, '-') || ' | ' || coalesce(a12_at, '-'));
+  PERFORM pg_temp.assert('V789: Summer — a live selection of a cleared course keeps its state: its evidence reads CLEARED_BY_TRANSFER, it is flagged for the Academic Office with the clearance''s reference, the reconcile leaves its state, its verification and its entry as they were and reopens nothing, a second act flags nothing more, and the cleared department course is no longer offered as a carry-over',
+      coalesce(v_err IS NULL AND a16_ev = 'CLEARED_BY_TRANSFER' AND a16_flag = 'true/EVIDENCE_CHANGED/true' AND a16_rec = 'CONFIRMED_OUTSTANDING/RESULTS/CARRYOVER/0' AND a16_flag2 = 1
+               AND a16_pool = 'ZTC 701:CARRY_OVER,ZTC 705:CARRY_OVER | ZTC 701:CARRY_OVER', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a16_ev, '-') || ' | ' || coalesce(a16_flag, '-') || ' | ' || coalesce(a16_rec, '-') || ' | ' || coalesce(a16_flag2::text, '-') || ' | ' || coalesce(a16_pool, '-'));
+  PERFORM pg_temp.assert('V789: a course merge moves a line (catalogue.merge_course''s own update passes the kept-line trigger); two lines of one clearance on the two codes answer MERGE_CONFLICT; any other change of a line is refused TCL_LINE_KEPT',
+      coalesce(v_err IS NULL AND a17_move = 'ZTC 709' AND a17_clash = '23514 MERGE_CONFLICT' AND a17_title = '23514 TCL_LINE_KEPT', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a17_move, '-') || ' | ' || coalesce(a17_clash, '-') || ' | ' || coalesce(a17_title, '-'));
+  PERFORM pg_temp.assert('V789: a sitting after the transfer, placed before the clearance, is cleared with the course; a course the new programme requires, cleared by an officer, stays owed for its failure after the transfer; a retained course with no line (failed only after the cut) is owed until an officer clears it, which adds an officer''s line',
+      coalesce(v_err IS NULL AND position('ZTC 701' IN a1_co) = 0 AND a18_xb1 = '1' AND a18_u11 = '0/true/true/OFFICER:CLEARED/false', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a1_co, '-') || ' | ' || coalesce(a18_xb1, '-') || ' | ' || coalesce(a18_u11, '-'));
+END $$;
+
+-- ── V789 (B): what is not cleared, the transfers already on the portal, a level decision linked and reversed, the clearance in force
+--          only on its programme and carried forward, who the rule leaves out, and the effective period. The block undoes its writes. ──
+DO $$
+DECLARE
+    cur text := policy.university_current_session(); p1s text := '1784/1785'; p2s text := '1785/1786'; nxt text;
+    who uuid := gen_random_uuid(); ictx uuid := gen_random_uuid();
+    pa text := 'C78901'; pb text := 'C78902'; pc text := 'C78903'; pm text := 'C78905'; pp text := 'C78906';
+    u2 uuid; u3 uuid; u4 uuid; u5 uuid; u5b uuid; u5c uuid; u6 uuid; u7 uuid; u8 uuid; u9 uuid; ug uuid; ucce uuid; ul uuid; ulv uuid; u10 uuid;
+    c2 uuid; c3 uuid; c4 uuid; c5 uuid; c5b uuid; c5c uuid; c6 uuid; c7 uuid; c8 uuid; c9 uuid; cg uuid; ccce uuid; c10 uuid;
+    t6 uuid; d6 uuid; d7 uuid; pt5c uuid; swl uuid; swv uuid; sw5b uuid;
+    j jsonb; v_err text; d0 int; n_b text; n_a text; co2_b text; co2_a text;
+    b3 text; b3_flags text; b5_dry text; b5_rows text; b5_flags text; b5_c text; b5_at text;
+    b8_u6 text; b8_c5 text; b8_rev text; b8_u7 text;
+    b9 text; b9_ict text; b9_cf text;
+    b13 text; b15 text; b15_off text; b15_back text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V789', true);
+    PERFORM pg_temp.v789_world();
+
+    -- P3: no step-down (U2), no ground (U3), another ground (U4)
+    u2 := pg_temp.v789_student('02', pa, 300); u3 := pg_temp.v789_student('03', pa, 300); u4 := pg_temp.v789_student('04', pa, 300);
+    PERFORM pg_temp.v789_result(u2, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    PERFORM pg_temp.v789_result(u3, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    PERFORM pg_temp.v789_result(u4, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c2 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u2, pb, 300, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    co2_b := (SELECT string_agg(x::text, '|' ORDER BY x.course_code) FROM registration.carryovers(u2) x);
+    PERFORM registration.transfer_clearance_classify(c2, 'UNDERPERFORMANCE', 'SEN/789/2', 'Senate minute: weak results');
+    co2_a := (SELECT string_agg(x::text, '|' ORDER BY x.course_code) FROM registration.carryovers(u2) x);
+    c3 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u3, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    c4 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u4, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: the student asked', NULL));
+    PERFORM registration.transfer_clearance_classify(c4, 'OTHER', NULL, 'The student asked to move');
+    b3 := (SELECT string_agg(c.state || ':' || (SELECT count(*) FROM registration.transfer_clearance_course k WHERE k.clearance_id = c.id), ',' ORDER BY array_position(ARRAY[c2, c3, c4], c.id))
+             FROM registration.transfer_clearance c WHERE c.id IN (c2, c3, c4))
+       || '/' || (SELECT count(*) FROM registration.cleared_carryover_set() k WHERE k.student_id IN (u2, u3, u4));
+    b3_flags := (SELECT array_to_string(r.flags, ',') FROM registration.transfer_clearance_rows(NULL, NULL, NULL, NULL, NULL) r WHERE r.id = c3);
+
+    -- P5: two transfers made before the feature — a swap in its own time, and an old-portal transfer restored with the record's levels
+    SELECT (registration.transfer_clearance_sweep(true) ->> 'discovered')::int INTO d0;
+    u5b := pg_temp.v789_student('51', pa, 300);
+    PERFORM pg_temp.v789_result(u5b, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    sw5b := pg_temp.v789_raw_swap(u5b, pb, 200, 'ACADEMIC_TRANSFER', cur, true);
+    u5c := pg_temp.v789_student('52', pb, 300);
+    PERFORM pg_temp.v789_result(u5c, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    pt5c := gen_random_uuid();
+    INSERT INTO people.prior_transfer (id, student_id, from_programme, to_programme, from_level, to_level, effective_session, effective_semester, approved_on, reference,
+                                       note, recorded_by, recorded_office)
+    VALUES (pt5c, u5c, pa, pb, 400, 300, p2s, 1, date '1785-09-20', 'OLD/789/5C', 'Approved on the old portal: check V789', who, 'academic');
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    DELETE FROM registration.transfer_clearance c WHERE c.source_kind = 'RESTORE' AND c.source_id = pt5c;
+    PERFORM set_config('moaum.maintenance', '', true);
+    n_b := (SELECT count(*) FROM registration.transfer_clearance) || '/' || (SELECT count(*) FROM registration.transfer_clearance_course) || '/'
+        || (SELECT count(*) FROM registration.transfer_clearance_event) || '/' || (SELECT count(*) FROM registration.transfer_clearance_request);
+    j := registration.transfer_clearance_sweep(true);
+    n_a := (SELECT count(*) FROM registration.transfer_clearance) || '/' || (SELECT count(*) FROM registration.transfer_clearance_course) || '/'
+        || (SELECT count(*) FROM registration.transfer_clearance_event) || '/' || (SELECT count(*) FROM registration.transfer_clearance_request);
+    b5_dry := ((j ->> 'discovered')::int - d0) || '/' || (n_a = n_b)::text;
+    PERFORM registration.transfer_clearance_sweep(false);
+    c5b := pg_temp.v789_tcl('SWAP', sw5b); c5c := pg_temp.v789_tcl('RESTORE', pt5c);
+    b5_rows := (SELECT string_agg(c.state || ':' || c.recorded_late, ',' ORDER BY array_position(ARRAY[c5b, c5c], c.id)) FROM registration.transfer_clearance c WHERE c.id IN (c5b, c5c));
+    b5_flags := (SELECT ('STEP_DOWN_ON_RECORD' = ANY (r.flags))::text FROM registration.transfer_clearance_rows(NULL, NULL, NULL, NULL, NULL) r WHERE r.id = c5b) || '/'
+             || (SELECT ('LEVELS_TO_CONFIRM' = ANY (r.flags))::text || '/' || ('STEP_DOWN_ON_RECORD' = ANY (r.flags))::text FROM registration.transfer_clearance_rows(NULL, NULL, NULL, NULL, NULL) r WHERE r.id = c5c);
+    j := registration.transfer_clearance_classify(c5c, 'UNDERPERFORMANCE', 'SEN/789/5C', 'Senate minute: weak results');
+    b5_c := (j ->> 'state') || ':' || (SELECT count(*) FROM registration.transfer_clearance_course k WHERE k.clearance_id = c5c);
+    j := registration.transfer_clearance_classify(c5c, 'UNDERPERFORMANCE', 'SEN/789/5C', 'Senate minute: weak results', 'APPROVAL_DOCUMENT', NULL, 400, 300);
+    b5_c := b5_c || '/' || (j ->> 'state') || ':' || coalesce((SELECT string_agg(k.course_code || '=' || k.verdict, ',') FROM registration.transfer_clearance_course k WHERE k.clearance_id = c5c), '');
+    b5_at := EXISTS (SELECT 1 FROM registration.carryovers_at(u5c, p2s, 2, false) x WHERE x.course_code = 'ZTC 701')::text || '/'
+          || EXISTS (SELECT 1 FROM registration.carryovers_at(u5c, cur, 1, false) x WHERE x.course_code = 'ZTC 701')::text;
+
+    -- P8: an inter-departmental transfer effected with no level stated; a level decision after it, linked by an officer, then reversed
+    u6 := pg_temp.v789_student('06', pa, 300);
+    PERFORM pg_temp.v789_result(u6, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    t6 := gen_random_uuid();
+    INSERT INTO people.transfer_application (id, student_id, session, from_programme_code, from_level, to_programme_code, reason, mode_of_entry, state)
+    VALUES (t6, u6, cur, pa, 300, pb, 'Check V789: an inter-departmental transfer', 'UTME', 'APPROVED');
+    UPDATE people.student SET programme_code = pb WHERE id = u6;
+    UPDATE people.transfer_application SET state = 'EFFECTED', effected_at = now(), effected_by = who WHERE id = t6;
+    c6 := pg_temp.v789_tcl('IDT', t6);
+    PERFORM registration.transfer_clearance_classify(c6, 'UNDERPERFORMANCE', 'SEN/789/6', 'Senate minute: weak results');
+    d6 := gen_random_uuid();
+    INSERT INTO people.cohort_decision (id, student_id, previous_status, final_status, previous_level, new_level, rule, reason, officer, actor_office, decided_at, session, semester)
+    VALUES (d6, u6, 'ACTIVE', 'ACTIVE', 300, 200, 'LEVEL_CORRECTION', 'Level stepped down: weak results', who, 'academic', now() + interval '1 second', cur, 1);
+    UPDATE people.student SET current_level = 200 WHERE id = u6;
+    b8_u6 := (SELECT c.state FROM registration.transfer_clearance c WHERE c.id = c6);
+    b8_c5 := (SELECT d.linkable || '/' || d.before_transfer FROM registration.transfer_clearance_level_decisions(c6) d WHERE d.decision_id = d6);
+    j := registration.transfer_clearance_classify(c6, 'UNDERPERFORMANCE', 'SEN/789/6', 'Senate minute: weak results', 'LEVEL_DECISION', d6);
+    b8_u6 := b8_u6 || '/' || (j ->> 'state') || '/' || (SELECT c.level_explicit || ':' || c.level_basis FROM registration.transfer_clearance c WHERE c.id = c6)
+          || '/' || EXISTS (SELECT 1 FROM registration.carryovers(u6) x WHERE x.course_code = 'ZTC 701');
+    INSERT INTO people.cohort_decision (id, student_id, previous_status, final_status, previous_level, new_level, rule, reason, officer, actor_office, decided_at, session, semester)
+    VALUES (gen_random_uuid(), u6, 'ACTIVE', 'ACTIVE', 200, 300, 'LEVEL_CORRECTION', 'Level restored: the step-down was wrong', who, 'academic', now() + interval '2 seconds', cur, 1);
+    UPDATE people.student SET current_level = 300 WHERE id = u6;
+    PERFORM registration.transfer_clearance_sweep(false, u6);
+    b8_rev := (SELECT c.state || ':' || c.review_reason FROM registration.transfer_clearance c WHERE c.id = c6) || '/'
+           || EXISTS (SELECT 1 FROM registration.carryovers(u6) x WHERE x.course_code = 'ZTC 701') || '/'
+           || (SELECT d.linkable || ':' || (d.why_not LIKE 'reversed by a correction of %')::text FROM registration.transfer_clearance_level_decisions(c6) d WHERE d.decision_id = d6);
+    -- U7: the level corrected first (in the session the transfer takes effect, to the level it places the student at), then the transfer
+    u7 := pg_temp.v789_student('07', pa, 300);
+    PERFORM pg_temp.v789_result(u7, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    d7 := gen_random_uuid();
+    INSERT INTO people.cohort_decision (id, student_id, previous_status, final_status, previous_level, new_level, rule, reason, officer, actor_office, decided_at, session, semester)
+    VALUES (d7, u7, 'ACTIVE', 'ACTIVE', 300, 200, 'LEVEL_CORRECTION', 'Level stepped down before the transfer', who, 'academic', now() - interval '1 hour', cur, 1);
+    UPDATE people.student SET current_level = 200 WHERE id = u7;
+    c7 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u7, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    b8_u7 := (SELECT d.linkable || '/' || d.before_transfer FROM registration.transfer_clearance_level_decisions(c7) d WHERE d.decision_id = d7);
+    j := registration.transfer_clearance_classify(c7, 'UNDERPERFORMANCE', 'SEN/789/7', 'Senate minute: weak results', 'LEVEL_DECISION', d7);
+    b8_u7 := b8_u7 || '/' || (j ->> 'state');
+
+    -- P9: cleared, then the programme corrected within department B: not in force; carried forward by an officer (never the Director of ICT)
+    u5 := pg_temp.v789_student('55', pa, 300);
+    PERFORM pg_temp.v789_result(u5, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c5 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u5, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    PERFORM registration.transfer_clearance_classify(c5, 'UNDERPERFORMANCE', 'SEN/789/55', 'Senate minute: weak results');
+    b9 := EXISTS (SELECT 1 FROM registration.carryovers(u5) x WHERE x.course_code = 'ZTC 701')::text;
+    PERFORM people.prepare_programme_swap(u5, pc, 200, cur, 'PROGRAMME_CORRECTION', 'Programme corrected within department B', NULL);
+    b9 := b9 || '/' || EXISTS (SELECT 1 FROM registration.carryovers(u5) x WHERE x.course_code = 'ZTC 701')::text || '/'
+       || (SELECT l.state || ':' || l.in_force FROM registration.transfer_clearance_list('ALL', NULL, NULL, NULL, NULL, NULL, 200, 0) l WHERE l.id = c5);
+    PERFORM set_config('moaum.actor_id', ictx::text, true);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    b9_ict := pg_temp.v789_try(format('SELECT registration.transfer_clearance_carry_forward(%L, %L)', c5, 'Programme corrected within DB'));
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    j := registration.transfer_clearance_carry_forward(c5, 'Programme corrected within DB');
+    b9_cf := (SELECT c.to_programme || '/' || c.transfer_to_programme FROM registration.transfer_clearance c WHERE c.id = c5) || '/'
+          || EXISTS (SELECT 1 FROM registration.carryovers(u5) x WHERE x.course_code = 'ZTC 701') || '/'
+          || (SELECT count(*) FROM registration.transfer_clearance_event e WHERE e.clearance_id = c5 AND e.act = 'CARRIED_FORWARD');
+
+    -- P13: a postgraduate student, a move into the College, a move out of it, a CCE student, a correction and a change of level alone
+    ug := pg_temp.v789_student('61', pp, 700, 'POSTGRADUATE');
+    cg := pg_temp.v789_tcl('SWAP', pg_temp.v789_raw_swap(ug, pa, 300, 'ACADEMIC_TRANSFER', cur));
+    u8 := pg_temp.v789_student('62', pa, 300);
+    c8 := pg_temp.v789_tcl('SWAP', pg_temp.v789_raw_swap(u8, pm, 300, 'ACADEMIC_TRANSFER', cur));
+    u9 := pg_temp.v789_student('63', pm, 300);
+    PERFORM pg_temp.v789_result(u9, 'ZTC 741', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c9 := pg_temp.v789_tcl('SWAP', pg_temp.v789_raw_swap(u9, pb, 200, 'ACADEMIC_TRANSFER', cur));
+    PERFORM registration.transfer_clearance_classify(c9, 'UNDERPERFORMANCE', 'SEN/789/63', 'Senate minute: weak results in medicine');
+    ucce := pg_temp.v789_student('64', pa, 300, 'CCE');
+    PERFORM pg_temp.v789_result(ucce, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    ccce := pg_temp.v789_tcl('SWAP', pg_temp.v789_raw_swap(ucce, pb, 200, 'ACADEMIC_TRANSFER', cur));
+    PERFORM registration.transfer_clearance_classify(ccce, 'UNDERPERFORMANCE', 'SEN/789/64', 'Senate minute: weak results');
+    ul := pg_temp.v789_student('65', pa, 300);
+    swl := pg_temp.v789_raw_swap(ul, pb, 300, 'LEGACY_MIGRATION_CORRECTION', cur);
+    ulv := pg_temp.v789_student('66', pa, 300);
+    swv := pg_temp.v789_raw_swap(ulv, pa, 200, 'ACADEMIC_TRANSFER', cur);
+    b13 := (SELECT c.state || ':' || c.exclusion FROM registration.transfer_clearance c WHERE c.id = cg) || '/'
+        || pg_temp.v789_try(format('SELECT registration.transfer_clearance_classify(%L, %L, %L, %L)', cg, 'UNDERPERFORMANCE', 'SEN/789/61', 'Senate minute: weak results')) || '/'
+        || (SELECT c.state || ':' || c.exclusion FROM registration.transfer_clearance c WHERE c.id = c8) || '/'
+        || (SELECT c.state FROM registration.transfer_clearance c WHERE c.id = c9) || ':'
+        || coalesce((SELECT k.verdict || '=' || k.basis FROM registration.transfer_clearance_course k WHERE k.clearance_id = c9 AND k.course_code = 'ZTC 741'), '-') || '/'
+        || (SELECT c.state FROM registration.transfer_clearance c WHERE c.id = ccce) || ':'
+        || coalesce((SELECT k.verdict FROM registration.transfer_clearance_course k WHERE k.clearance_id = ccce AND k.course_code = 'ZTC 701'), '-') || '/'
+        || (SELECT count(*) FROM registration.transfer_clearance c WHERE c.source_kind = 'SWAP' AND c.source_id IN (swl, swv));
+
+    -- P15: registered in both semesters of cur before the transfer: the cut is the next session's first semester; an officer states another
+    nxt := policy.session_after(cur, 1);
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state)
+    VALUES (gen_random_uuid(), nxt, make_date(policy.session_year(nxt), 10, 1), make_date(policy.session_year(nxt) + 1, 8, 31), 'PLANNED') ON CONFLICT (name) DO NOTHING;
+    u10 := pg_temp.v789_student('10', pa, 300);
+    PERFORM pg_temp.v789_result(u10, 'ZTC 702', cur, 1, 25, 40, 'CURRENT', now() - interval '1 day', 300);
+    PERFORM pg_temp.v789_result(u10, 'ZTC 701', cur, 2, 10, 15, 'CURRENT', now() - interval '1 day', 300);
+    PERFORM pg_temp.v789_result(u10, 'ZTC 705', cur, 1, 10, 15, 'CURRENT', now() - interval '1 day', 300);
+    c10 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u10, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    PERFORM registration.transfer_clearance_classify(c10, 'UNDERPERFORMANCE', 'SEN/789/10', 'Senate minute: weak results');
+    b15 := (SELECT (c.effective_session = nxt)::text || '.' || c.effective_semester || '/' || c.semester_basis FROM registration.transfer_clearance c WHERE c.id = c10) || '/'
+        || coalesce((SELECT k.verdict FROM registration.transfer_clearance_course k WHERE k.clearance_id = c10 AND k.course_code = 'ZTC 701'), '-') || '/'
+        || EXISTS (SELECT 1 FROM registration.carryovers(u10) x WHERE x.course_code = 'ZTC 701');
+    j := registration.transfer_clearance_classify(c10, 'UNDERPERFORMANCE', 'SEN/789/10', 'Senate minute: weak results', NULL, NULL, NULL, NULL, 2, NULL, 'REVIEW', cur);
+    b15_off := (SELECT (c.effective_session = cur)::text || '.' || c.effective_semester || '/' || c.semester_basis FROM registration.transfer_clearance c WHERE c.id = c10) || '/'
+            || (SELECT ('LINES_OUTSIDE_PERIOD' = ANY (r.flags))::text FROM registration.transfer_clearance_rows(NULL, NULL, NULL, NULL, NULL) r WHERE r.id = c10) || '/'
+            || EXISTS (SELECT 1 FROM registration.carryovers(u10) x WHERE x.course_code = 'ZTC 701');
+    -- (a period is stated up to the current session: the next one is refused, C7; so it is stated back within cur — the first semester
+    -- puts the department's course (failed in it) outside too, the second brings it back)
+    PERFORM registration.transfer_clearance_classify(c10, 'UNDERPERFORMANCE', 'SEN/789/10', 'Senate minute: weak results', NULL, NULL, NULL, NULL, 1, NULL, 'REVIEW', cur);
+    b15_back := EXISTS (SELECT 1 FROM registration.carryovers(u10) x WHERE x.course_code = 'ZTC 705')::text;
+    j := registration.transfer_clearance_classify(c10, 'UNDERPERFORMANCE', 'SEN/789/10', 'Senate minute: weak results', NULL, NULL, NULL, NULL, 2, NULL, 'REVIEW', cur);
+    b15_back := b15_back || '/' || (j ->> 'state') || '/' || EXISTS (SELECT 1 FROM registration.carryovers(u10) x WHERE x.course_code = 'ZTC 705') || '/'
+             || EXISTS (SELECT 1 FROM registration.carryovers(u10) x WHERE x.course_code = 'ZTC 701') || '/'
+             || (SELECT count(*) FROM registration.transfer_clearance_course k WHERE k.clearance_id = c10);
+    RAISE EXCEPTION 'the V789 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V789 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V789: owner test 3 — with no step-down, with no ground, or for another ground nothing is cleared: a transfer at the same level is NO_STEP_DOWN and the carry-overs are as they were, an unrecorded one is UNCLASSIFIED (its step-down on the record flagged), one not for underperformance is NOT_ELIGIBLE; none has a line',
+      coalesce(v_err IS NULL AND b3 = 'NO_STEP_DOWN:0,UNCLASSIFIED:0,NOT_ELIGIBLE:0/0' AND co2_a = co2_b AND co2_b IS NOT NULL
+               AND b3_flags LIKE '%GROUND_NOT_RECORDED%' AND b3_flags LIKE '%STEP_DOWN_ON_RECORD%', false),
+      coalesce(v_err, '') || ' | ' || coalesce(b3, '-') || ' | ' || coalesce((co2_a = co2_b)::text, '-') || ' | ' || coalesce(b3_flags, '-'));
+  PERFORM pg_temp.assert('V789: owner test 5 — the transfers already on the portal are reconciled, ambiguous ones flagged and never cleared: the dry run counts them and writes nothing; the re-check lists both UNCLASSIFIED; a swap in its own time shows its step-down on the record, a restored one asks for the approval''s levels (the record''s stale 400 → 300 is never taken: recorded with the ground alone it is NO_STEP_DOWN, with the approval''s levels it clears); the broadsheet of a session before the one it was cleared in keeps the remark',
+      coalesce(v_err IS NULL AND b5_dry = '2/true' AND b5_rows = 'UNCLASSIFIED:false,UNCLASSIFIED:true' AND b5_flags = 'true/true/false'
+               AND b5_c = 'NO_STEP_DOWN:0/CLEARED:ZTC 701=CLEARED' AND b5_at = 'true/false', false),
+      coalesce(v_err, '') || ' | ' || coalesce(b5_dry, '-') || ' | ' || coalesce(b5_rows, '-') || ' | ' || coalesce(b5_flags, '-') || ' | ' || coalesce(b5_c, '-') || ' | ' || coalesce(b5_at, '-'));
+  PERFORM pg_temp.assert('V789: a level decision is linked by an officer, never inferred — an effected transfer with no level stated stays NO_STEP_DOWN after a later step-down decision, which the officer may link (it then clears); a correction back to the previous level un-clears it (REVIEW, LEVEL_RESTORED: the course owed again, the decision no longer linkable); a decision made before the transfer in its session at its level is linkable too',
+      coalesce(v_err IS NULL AND b8_c5 = 'true/false' AND b8_u6 = 'NO_STEP_DOWN/CLEARED/true:LEVEL_DECISION/false' AND b8_rev = 'REVIEW:LEVEL_RESTORED/true/false:true'
+               AND b8_u7 = 'true/true/CLEARED', false),
+      coalesce(v_err, '') || ' | ' || coalesce(b8_c5, '-') || ' | ' || coalesce(b8_u6, '-') || ' | ' || coalesce(b8_rev, '-') || ' | ' || coalesce(b8_u7, '-'));
+  PERFORM pg_temp.assert('V789: a clearance is in force only while the student is on its programme — a correction to another programme of the department makes the course owed again and lists the clearance not in force; the Director of ICT may not carry it forward, an officer does (the transfer''s own programme kept), and the course is cleared again',
+      coalesce(v_err IS NULL AND b9 = 'false/true/CLEARED:false' AND b9_ict = '42501 TCL_OFFICE' AND b9_cf = 'C78903/C78902/false/1', false),
+      coalesce(v_err, '') || ' | ' || coalesce(b9, '-') || ' | ' || coalesce(b9_ict, '-') || ' | ' || coalesce(b9_cf, '-'));
+  PERFORM pg_temp.assert('V789: who the rule leaves out — a postgraduate student (classifying refused TCL_EXCLUDED) and a move into a College programme are NOT_ELIGIBLE; a move out of the College clears its own courses as the former programme''s; a CCE student is cleared; a correction swap and a change of level alone are not transfers to the rule',
+      coalesce(v_err IS NULL AND b13 = 'NOT_ELIGIBLE:POSTGRADUATE/23514 TCL_EXCLUDED/NOT_ELIGIBLE:COLLEGE/CLEARED:CLEARED=FORMER_PROGRAMME/CLEARED:CLEARED/0', false),
+      coalesce(v_err, '') || ' | ' || coalesce(b13, '-'));
+  PERFORM pg_temp.assert('V789: the effective period follows the registrations — a student registered for both semesters before the transfer takes effect in the next session''s first semester, so a failure of the second semester is the former programme''s and cleared; an officer may state another period (the line then stands outside it, flagged, and the course is owed) and state it back (cleared again, no second line)',
+      coalesce(v_err IS NULL AND b15 = 'true.1/REGISTRATION/CLEARED/false' AND b15_off = 'true.2/OFFICER/true/true' AND b15_back = 'true/CLEARED/false/true/2', false),
+      coalesce(v_err, '') || ' | ' || coalesce(b15, '-') || ' | ' || coalesce(b15_off, '-') || ' | ' || coalesce(b15_back, '-'));
+END $$;
+
+-- ── V789 (D): what the first review found, each held — a late record's period, the re-check's dry run over cleared clearances, a course
+--          the new programme comes to require, the completion cache when a clearance stops clearing, the notice from an officer's
+--          correction, the period an officer states, the office's drop, the broadsheet's own failures, the transient errors run again
+--          whole, bulk keeping a stated step-down, the detail's programme, the one reading of "late", Summer back in force and a
+--          stale exclusion. The block undoes its writes. ──
+DO $$
+DECLARE
+    cur text := policy.university_current_session(); p1s text := '1784/1785'; p2s text := '1785/1786'; nxt text;
+    who uuid := gen_random_uuid(); ictx uuid := gen_random_uuid();
+    pa text := 'C78901'; pb text := 'C78902';
+    ur uuid; ul uuid; us uuid; u4 uuid; u5 uuid; u6 uuid; u8 uuid; u8t uuid; u11 uuid; uk1 uuid; uk2 uuid; u15 uuid; u24 uuid; ug1 uuid; ug2 uuid;
+    cr uuid; cl uuid; cs uuid; c4 uuid; c5 uuid; c6 uuid; c8 uuid; c8t uuid; c11 uuid; ck1 uuid; ck2 uuid; c15 uuid; c24 uuid; cg1 uuid; cg2 uuid;
+    ptr uuid; pt15 uuid; swk2 uuid; sg1 uuid; sg2 uuid; o1 uuid; o2 uuid; v_sub uuid; v_dr uuid; v_fee uuid; v_sel uuid;
+    j jsonb; v_err text; n_b text; n_a text; n1 int; n2 int;
+    d1 text; d1b text; d2 text; d4 text; d5 text; d6 text; d7 text; d8 text; d11 text; d14 text; d15 text; d19 text; d20 text; d24 text; d26 text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V789', true);
+    PERFORM pg_temp.v789_world();
+    INSERT INTO policy.semester (id, session, number, state, registration_opens, registration_closes)
+    VALUES (gen_random_uuid(), cur, 2, 'OPEN', current_date - 1, current_date + 10)
+    ON CONFLICT (session, number) DO UPDATE SET state = 'OPEN', registration_opens = current_date - 1, registration_closes = current_date + 10;
+    nxt := policy.session_after(cur, 1);
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state)
+    VALUES (gen_random_uuid(), nxt, make_date(policy.session_year(nxt), 10, 1), make_date(policy.session_year(nxt) + 1, 8, 31), 'PLANNED') ON CONFLICT (name) DO NOTHING;
+
+    -- C1: an old-portal transfer restored with no semester, recorded today for a student long on the new programme (two courses failed
+    -- there after the move), and a swap recorded late: the session's first semester, assumed and flagged, never the registrations since
+    ur := pg_temp.v789_student('81', pb, 200);
+    PERFORM pg_temp.v789_result(ur, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '700 days', 200);
+    PERFORM pg_temp.v789_result(ur, 'ZTC 704', p2s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    PERFORM pg_temp.v789_result(ur, 'ZTC 705', p2s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    ptr := gen_random_uuid();
+    INSERT INTO people.prior_transfer (id, student_id, from_programme, to_programme, from_level, to_level, effective_session, effective_semester, approved_on, reference,
+                                       note, recorded_by, recorded_office)
+    VALUES (ptr, ur, pa, pb, 300, 200, p1s, NULL, date '1785-02-20', 'OLD/789/D1', 'Approved on the old portal: check V789 (D)', who, 'academic');
+    cr := pg_temp.v789_tcl('RESTORE', ptr);
+    d1 := (SELECT c.effective_session || '.' || c.effective_semester || '/' || c.semester_basis FROM registration.transfer_clearance c WHERE c.id = cr) || '/'
+       || (SELECT ('SEMESTER_ASSUMED' = ANY (r.flags))::text FROM registration.transfer_clearance_rows(NULL, NULL, NULL, NULL, NULL) r WHERE r.id = cr);
+    j := registration.transfer_clearance_classify(cr, 'UNDERPERFORMANCE', 'SEN/789/D1', 'Senate minute: weak results', 'APPROVAL_DOCUMENT', NULL, 300, 200);
+    d1 := d1 || '/' || (j ->> 'state') || ':' || coalesce((SELECT string_agg(k.course_code, ',' ORDER BY k.course_code) FROM registration.transfer_clearance_course k
+                                                          WHERE k.clearance_id = cr AND k.verdict = 'CLEARED'), '-');
+    -- the officer states the approval's period: only the course failed before the move is cleared; the two failed after it stay owed
+    j := registration.transfer_clearance_classify(cr, 'UNDERPERFORMANCE', 'SEN/789/D1', 'Senate minute: weak results', 'APPROVAL_DOCUMENT', NULL, 300, 200, 2, NULL, 'REVIEW', p1s);
+    d1 := d1 || '/' || (j ->> 'state') || ':' || coalesce((SELECT string_agg(k.course_code, ',' ORDER BY k.course_code) FROM registration.transfer_clearance_course k
+                                                          WHERE k.clearance_id = cr AND k.verdict = 'CLEARED'), '-')
+       || ':' || coalesce((SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.carryovers(ur) x), '-');
+    ul := pg_temp.v789_student('82', pa, 300);
+    PERFORM pg_temp.v789_result(ul, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '700 days', 200);
+    PERFORM pg_temp.v789_result(ul, 'ZTC 705', p2s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 300);
+    cl := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(ul, pb, 200, p1s, 'ACADEMIC_TRANSFER', 'Transfer check 789: recorded late', NULL));
+    d1b := (SELECT c.recorded_late || '/' || c.effective_session || '.' || c.effective_semester || '/' || c.semester_basis FROM registration.transfer_clearance c WHERE c.id = cl) || '/'
+        || (SELECT ('SEMESTER_ASSUMED' = ANY (r.flags) AND 'LEVELS_TO_CONFIRM' = ANY (r.flags))::text FROM registration.transfer_clearance_rows(NULL, NULL, NULL, NULL, NULL) r WHERE r.id = cl);
+
+    -- C2/C13/C16/C23/C29: the re-check's dry run with a cleared clearance in scope, desk-wide and for the student, answers and writes nothing
+    us := pg_temp.v789_student('83', pa, 300);
+    PERFORM pg_temp.v789_result(us, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    cs := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(us, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    PERFORM registration.transfer_clearance_classify(cs, 'UNDERPERFORMANCE', 'SEN/789/D3', 'Senate minute: weak results');
+    n_b := (SELECT count(*) FROM registration.transfer_clearance) || '/' || (SELECT count(*) FROM registration.transfer_clearance_course) || '/'
+        || (SELECT count(*) FROM registration.transfer_clearance_event) || '/' || (SELECT count(*) FROM platform.notice);
+    j := registration.transfer_clearance_sweep(true);
+    d2 := (SELECT c.state FROM registration.transfer_clearance c WHERE c.id = cs) || '/' || (j ->> 'dryRun') || '/' || ((j ->> 'checked')::int >= 2)::text;
+    j := registration.transfer_clearance_sweep(true, us);
+    n_a := (SELECT count(*) FROM registration.transfer_clearance) || '/' || (SELECT count(*) FROM registration.transfer_clearance_course) || '/'
+        || (SELECT count(*) FROM registration.transfer_clearance_event) || '/' || (SELECT count(*) FROM platform.notice);
+    d2 := d2 || '/' || (j ->> 'dryRun') || '/' || (j ->> 'checked') || '/' || (j -> 'linesAdded' ->> 'cleared') || '/' || (n_a = n_b)::text;
+    j := registration.transfer_clearance_sweep(false, us);
+    d2 := d2 || '/' || (j ->> 'dryRun') || '/' || (j ->> 'checked');
+
+    -- C4: a course the new programme did not take at the act, whose structure binds it since: its failure after the transfer is owed
+    u4 := pg_temp.v789_student('84', pa, 300);
+    PERFORM pg_temp.v789_result(u4, 'ZTC 705', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c4 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u4, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    PERFORM registration.transfer_clearance_classify(c4, 'UNDERPERFORMANCE', 'SEN/789/D4', 'Senate minute: weak results');
+    PERFORM pg_temp.v789_result(u4, 'ZTC 705', cur, 1, 10, 15, 'CURRENT', now(), 200);
+    d4 := (SELECT k.verdict FROM registration.transfer_clearance_course k WHERE k.clearance_id = c4 AND k.course_code = 'ZTC 705') || '/'
+       || EXISTS (SELECT 1 FROM registration.carryovers(u4) x WHERE x.course_code = 'ZTC 705');
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES ('ZTC 705', pb, 200, 'Core');
+    d4 := d4 || '/' || coalesce((SELECT string_agg(a.session || '.' || a.semester, ',' ORDER BY a.session, a.semester) FROM registration.carryover_attempts(u4) a
+                                  WHERE a.course_code = 'ZTC 705'), '-') || '/'
+       || registration.carryover_cleared_now(u4, 'ZTC 705') || '/'
+       || (SELECT (position('ZTC 705' IN coalesce(x.outstanding_courses, '')) > 0)::text FROM people.lifecycle_completion_rows(ARRAY[u4]) x) || '/'
+       || (SELECT k.verdict FROM registration.transfer_clearance_course k WHERE k.clearance_id = c4 AND k.course_code = 'ZTC 705');
+
+    -- C5/C12/C27/C30: the completion cache follows a clearance that stops clearing (another ground; the step-down reversed)
+    u5 := pg_temp.v789_student('85', pa, 300);
+    PERFORM pg_temp.v789_result(u5, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c5 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u5, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    j := registration.transfer_clearance_classify(c5, 'UNDERPERFORMANCE', 'SEN/789/D5', 'Senate minute: weak results');
+    d5 := (j ->> 'state') || ':' || (SELECT ((x.completion, x.outstanding, x.outstanding_courses) IS NOT DISTINCT FROM (lc.completion, lc.outstanding, lc.outstanding_courses))::text
+                                      FROM people.lifecycle_completion_rows(ARRAY[u5]) x JOIN people.lifecycle_completion lc ON lc.student_id = x.student_id);
+    j := registration.transfer_clearance_classify(c5, 'OTHER', NULL, 'Not underperformance after all: a voluntary move');
+    d5 := d5 || '/' || (j ->> 'state') || ':' || (SELECT ((x.completion, x.outstanding, x.outstanding_courses) IS NOT DISTINCT FROM (lc.completion, lc.outstanding, lc.outstanding_courses))::text
+                                                    || ':' || (position('ZTC 701' IN coalesce(lc.outstanding_courses, '')) > 0)::text
+                                                    FROM people.lifecycle_completion_rows(ARRAY[u5]) x JOIN people.lifecycle_completion lc ON lc.student_id = x.student_id);
+    PERFORM registration.transfer_clearance_classify(c5, 'UNDERPERFORMANCE', 'SEN/789/D5', 'Senate minute: weak results');
+    INSERT INTO people.cohort_decision (id, student_id, previous_status, final_status, previous_level, new_level, rule, reason, officer, actor_office, decided_at, session, semester)
+    VALUES (gen_random_uuid(), u5, 'ACTIVE', 'ACTIVE', 200, 300, 'LEVEL_CORRECTION', 'Level restored: the step-down was wrong', who, 'academic', now() + interval '2 seconds', cur, 1);
+    UPDATE people.student SET current_level = 300 WHERE id = u5;
+    PERFORM registration.transfer_clearance_sweep(false, u5);
+    d5 := d5 || '/' || (SELECT c.state || ':' || coalesce(c.review_reason, '') FROM registration.transfer_clearance c WHERE c.id = c5) || ':'
+       || (SELECT ((x.completion, x.outstanding, x.outstanding_courses) IS NOT DISTINCT FROM (lc.completion, lc.outstanding, lc.outstanding_courses))::text
+                  || ':' || (position('ZTC 701' IN coalesce(lc.outstanding_courses, '')) > 0)::text
+             FROM people.lifecycle_completion_rows(ARRAY[u5]) x JOIN people.lifecycle_completion lc ON lc.student_id = x.student_id);
+
+    -- C6/C28: the act clears nothing (a course of neither programme, for review); the officer clears it: the student is told once
+    u6 := pg_temp.v789_student('86', pa, 300);
+    PERFORM pg_temp.v789_result(u6, 'ZTC 721', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c6 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u6, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    j := registration.transfer_clearance_classify(c6, 'UNDERPERFORMANCE', 'SEN/789/D6', 'Senate minute: weak results');
+    d6 := (j ->> 'cleared') || '/' || (j ->> 'told') || '/' || (SELECT count(*) FROM platform.notice n WHERE n.event_key = 'TRANSFER_CARRYOVERS_CLEARED:' || c6::text);
+    j := registration.transfer_clearance_correct(c6, 'ZTC 721', 'CLEAR', 'Senate minute: a former-department course');
+    n1 := (SELECT count(*) FROM platform.notice n WHERE n.event_key = 'TRANSFER_CARRYOVERS_CLEARED:' || c6::text);
+    d6 := d6 || '/' || (j ->> 'told') || '/' || (n1 > 0)::text || '/'
+       || (SELECT e.facts ->> 'told' FROM registration.transfer_clearance_event e WHERE e.clearance_id = c6 AND e.act = 'COURSE_CLEARED');
+    PERFORM registration.transfer_clearance_sweep(false, u6);
+    PERFORM registration.transfer_clearance_correct(c6, 'ZTC 721', 'RESTORE', 'A record error: the course is owed');
+    j := registration.transfer_clearance_correct(c6, 'ZTC 721', 'CLEAR', 'Senate minute: cleared again after the check');
+    n2 := (SELECT count(*) FROM platform.notice n WHERE n.event_key = 'TRANSFER_CARRYOVERS_CLEARED:' || c6::text);
+    d6 := d6 || '/' || (j ->> 'told') || '/' || (n2 = n1)::text;
+
+    -- C7/C31: a period an officer states is not after the session current today
+    d7 := ((registration.transfer_clearance_preview(cs, 'UNDERPERFORMANCE', 'SEN/789/D3', 'Senate minute: weak results', NULL, NULL, NULL, NULL, 1, nxt) ->> 'refusal') LIKE 'TCL_SEMESTER:%')::text || '/'
+       || ((registration.transfer_clearance_preview(cs, 'UNDERPERFORMANCE', 'SEN/789/D3', 'Senate minute: weak results', NULL, NULL, NULL, NULL, 2, cur) ->> 'refusal') IS NULL)::text || '/'
+       || pg_temp.v789_try(format('SELECT registration.transfer_clearance_classify(%L, %L, %L, %L, NULL, NULL, NULL, NULL, 1, NULL, %L, %L)',
+                                  cs, 'UNDERPERFORMANCE', 'SEN/789/D3', 'Senate minute: weak results', 'REVIEW', nxt)) || '/';
+    d7 := d7 || (SELECT c.semester_basis FROM registration.transfer_clearance c WHERE c.id = cs);
+
+    -- C8/C10: ICT Support's drop takes a cleared carry-over (the submitted one, and the ticketed one a draft keeps); an owed one is refused
+    u8 := pg_temp.v789_student('87', pa, 300);
+    PERFORM pg_temp.v789_result(u8, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    PERFORM pg_temp.v789_result(u8, 'ZTC 711', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c8 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u8, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    o1 := pg_temp.v789_offering('ZTC 701', cur, 2); o2 := pg_temp.v789_offering('ZTC 711', cur, 2);
+    v_sub := gen_random_uuid();
+    INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at) VALUES (v_sub, u8, cur, 2, 200, 'SUBMITTED', now());
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (v_sub, o1, 3, 'CARRYOVER', 'REGISTERED'), (v_sub, o2, 3, 'CARRYOVER', 'REGISTERED');
+    u8t := pg_temp.v789_student('88', pa, 300);
+    PERFORM pg_temp.v789_result(u8t, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c8t := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u8t, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    v_dr := gen_random_uuid();
+    INSERT INTO registration.course_registration (id, student_id, session, semester, level, status) VALUES (v_dr, u8t, cur, 2, 200, 'DRAFT');
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status, support_override_at, support_override_by, support_override_reason)
+    VALUES (v_dr, o1, 3, 'CARRYOVER', 'REGISTERED', now(), ictx, 'ICT Support ticket: check V789 (D)');
+    PERFORM registration.transfer_clearance_classify(c8, 'UNDERPERFORMANCE', 'SEN/789/D8', 'Senate minute: weak results');
+    PERFORM registration.transfer_clearance_classify(c8t, 'UNDERPERFORMANCE', 'SEN/789/D9', 'Senate minute: weak results');
+    d8 := (SELECT x.passed || ':' || (x.message LIKE '%transfer cleared%')::text FROM registration.support_drop_checks(u8, cur, 2, o1) x WHERE x.rule = 'NOT_CARRYOVER') || '/'
+       || (SELECT x.passed::text FROM registration.support_drop_checks(u8, cur, 2, o2) x WHERE x.rule = 'NOT_CARRYOVER') || '/';
+    PERFORM set_config('moaum.actor_id', ictx::text, true);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    -- (each call its own statement: a statement does not see what a function it calls has written)
+    d8 := d8 || pg_temp.v789_try(format('SELECT registration.support_drop(%L, %L, 2, %L, true, %L, %L)', u8, cur, o1, ictx, 'Ticket: the transfer cleared it')) || ':';
+    d8 := d8 || (SELECT e.status FROM registration.entry e WHERE e.registration_id = v_sub AND e.offering_id = o1) || '/';
+    d8 := d8 || pg_temp.v789_try(format('SELECT registration.support_drop(%L, %L, 2, %L, true, %L, %L)', u8, cur, o2, ictx, 'Ticket: the owed one')) || '/';
+    d8 := d8 || EXISTS (SELECT 1 FROM registration.entry e WHERE e.registration_id = v_dr AND e.offering_id = o1 AND e.status = 'REGISTERED') || ':';
+    d8 := d8 || pg_temp.v789_try(format('SELECT registration.support_drop(%L, %L, 2, %L, true, %L, %L)', u8t, cur, o1, ictx, 'Ticket: cleared by the transfer')) || ':';
+    d8 := d8 || (SELECT e.status FROM registration.entry e WHERE e.registration_id = v_dr AND e.offering_id = o1);
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+
+    -- C11: the broadsheet's own failures — a whole course cleared is not owed on a sheet at or after the cut in or after the session it
+    -- was cleared in; nor before the cut, nor in an earlier session; a course the new programme requires (cleared by an officer) is
+    u11 := pg_temp.v789_student('89', pa, 300);
+    PERFORM pg_temp.v789_result(u11, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '700 days', 200);
+    PERFORM pg_temp.v789_result(u11, 'ZTC 711', p1s, 1, 10, 15, 'CURRENT', now() - interval '700 days', 200);
+    c11 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u11, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    PERFORM pg_temp.v789_result(u11, 'ZTC 701', cur, 1, 10, 15, 'CARRYOVER', now(), 200);
+    PERFORM pg_temp.v789_result(u11, 'ZTC 711', cur, 1, 10, 15, 'CARRYOVER', now(), 200);
+    PERFORM registration.transfer_clearance_classify(c11, 'UNDERPERFORMANCE', 'SEN/789/DB', 'Senate minute: weak results', NULL, NULL, NULL, NULL, 2, NULL, 'REVIEW', p1s);
+    PERFORM registration.transfer_clearance_correct(c11, 'ZTC 711', 'CLEAR', 'Senate minute: the B course was waived');
+    d11 := coalesce((SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.carryovers_cleared_at(u11, cur, 1) x), '-') || '/'
+        || coalesce((SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.carryovers_cleared_at(u11, p2s, 1) x), '-') || '/'
+        || coalesce((SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.carryovers_cleared_at(u11, p1s, 1) x), '-') || '/'
+        || ((SELECT x.clearance_ref FROM registration.carryovers_cleared_at(u11, cur, 1) x WHERE x.course_code = 'ZTC 701') = (SELECT c.ref FROM registration.transfer_clearance c WHERE c.id = c11))::text;
+
+    -- C15: the bulk record keeps a step-down an officer stated (the approval's levels of a restored transfer), and counts as cleared only
+    -- what it clears now
+    u15 := pg_temp.v789_student('90', pb, 300);
+    PERFORM pg_temp.v789_result(u15, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '700 days', 200);
+    pt15 := gen_random_uuid();
+    INSERT INTO people.prior_transfer (id, student_id, from_programme, to_programme, from_level, to_level, effective_session, effective_semester, approved_on, reference,
+                                       note, recorded_by, recorded_office)
+    VALUES (pt15, u15, pa, pb, 400, 300, p2s, 1, date '1785-09-20', 'OLD/789/DF', 'Approved on the old portal: check V789 (D)', who, 'academic');
+    c15 := pg_temp.v789_tcl('RESTORE', pt15);
+    PERFORM registration.transfer_clearance_classify(c15, 'UNDERPERFORMANCE', 'SEN/789/DF', 'Senate minute: weak results', 'APPROVAL_DOCUMENT', NULL, 400, 300);
+    j := registration.transfer_clearance_classify_many(ARRAY[c15], 'UNDERPERFORMANCE', 'SEN/789/DF-2', 'Senate minute listing the students moved');
+    d15 := (j -> 'done' -> 0 ->> 'state') || '/' || (SELECT c.level_basis || ':' || c.level_explicit || ':' || c.previous_level || '>' || c.new_level FROM registration.transfer_clearance c WHERE c.id = c15)
+        || '/' || EXISTS (SELECT 1 FROM registration.carryovers(u15) x WHERE x.course_code = 'ZTC 701');
+    j := registration.transfer_clearance_classify_many(ARRAY[c15], 'OTHER', NULL, 'Senate minute: a voluntary move after all');
+    d15 := d15 || '/' || (j -> 'done' -> 0 ->> 'state') || ':' || (j -> 'done' -> 0 ->> 'cleared');
+
+    -- C19: the detail names the student's programme now
+    d19 := (registration.transfer_clearance_detail(c8) -> 'clearance' ->> 'programme_code') || '/' || (registration.transfer_clearance_detail(c8) -> 'clearance' ->> 'programme_name');
+
+    -- C20: one reading of "late" — the swap form's and C2's
+    d20 := (registration.transfer_clearance_late_before() = least(coalesce(policy.session_current_on((now() AT TIME ZONE 'Africa/Lagos')::date), policy.university_current_session()),
+                                                                 coalesce(policy.university_current_session(), policy.session_current_on((now() AT TIME ZONE 'Africa/Lagos')::date))))::text || '/'
+        || ((SELECT c.recorded_late FROM registration.transfer_clearance c WHERE c.id = cl) = (p1s < registration.transfer_clearance_late_before()))::text || '/'
+        || ((SELECT c.recorded_late FROM registration.transfer_clearance c WHERE c.id = cs) = (cur < registration.transfer_clearance_late_before()))::text || '/'
+        || (SELECT c.recorded_late || ':' || (SELECT x.recorded_late FROM registration.transfer_clearance x WHERE x.id = cs) FROM registration.transfer_clearance c WHERE c.id = cl);
+
+    -- C24: a Summer selection made while the clearance was revoked (the course owed) is flagged when the clearance is recorded again,
+    -- once: a flag the Office has decided is not raised again
+    u24 := pg_temp.v789_student('91', pa, 300);
+    PERFORM pg_temp.v789_result(u24, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    c24 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u24, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    PERFORM registration.transfer_clearance_classify(c24, 'UNDERPERFORMANCE', 'SEN/789/DG', 'Senate minute: weak results');
+    PERFORM registration.transfer_clearance_revoke(c24, 'Wrong reference, recorded again');
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    v_fee := gen_random_uuid();
+    INSERT INTO finance.summer_fee (id, session, programme_fee, course_fee, effective_from, state, stated_by, stated_office, published_by, published_office, published_at)
+    VALUES (v_fee, cur, 50000, 5000, current_date - 1, 'PUBLISHED', who, 'bursar', who, 'bursar', now());
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    v_sel := gen_random_uuid();
+    INSERT INTO registration.summer_selection (id, student_id, session, course_code, basis, state, verified_via, units, original_session, original_semester, original_source, created_by)
+    VALUES (v_sel, u24, cur, 'ZTC 701', 'CARRY_OVER', 'CONFIRMED_OUTSTANDING', 'RESULTS', 3, p1s, 1, 'RESULTS', who);
+    INSERT INTO registration.summer_selection_evidence (selection_id, evidence, evidence_at) VALUES (v_sel, 'RESULT_FAILED', now());
+    INSERT INTO registration.summer_charge (student_id, session, kind, course_code, basis, amount, fee_id, state, created_by) VALUES (u24, cur, 'COURSE', 'ZTC 701', 'CARRY_OVER', 5000, v_fee, 'DUE', who);
+    j := registration.transfer_clearance_classify(c24, 'UNDERPERFORMANCE', 'SEN/789/DG-1A', 'Senate minute: weak results (corrected)');
+    d24 := (j ->> 'state') || ':' || (j ->> 'summerFlagged') || '/' || (SELECT s.needs_review || ':' || s.review_flag FROM registration.summer_selection s WHERE s.id = v_sel) || '/'
+        || (SELECT ev.evidence FROM registration.summer_selection_evidence ev WHERE ev.selection_id = v_sel);
+    PERFORM registration.summer_selection_flag(v_sel, NULL, NULL, 'CLEARED_BY_TRANSFER', 'Decided: the student takes it by choice', 'SYSTEM');
+    PERFORM registration.transfer_clearance_sweep(false, u24);
+    PERFORM registration.transfer_clearance_apply(c24, 'REVIEW');
+    d24 := d24 || '/' || (SELECT s.needs_review::text FROM registration.summer_selection s WHERE s.id = v_sel) || ':'
+        || (SELECT count(*) FROM registration.summer_selection_review v WHERE v.selection_id = v_sel AND v.action = 'FLAGGED');
+
+    -- C26: a transfer listed while its student had graduated (NOT_ELIGIBLE, GRADUATED), the graduation then put right: the rule reaches
+    -- the student again — the ground is recorded and clears, and the re-check puts the stored word right for another such row
+    ug1 := pg_temp.v789_student('92', pa, 300);
+    PERFORM pg_temp.v789_result(ug1, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    sg1 := pg_temp.v789_raw_swap(ug1, pb, 200, 'ACADEMIC_TRANSFER', cur, true);
+    ug2 := pg_temp.v789_student('93', pa, 300);
+    PERFORM pg_temp.v789_result(ug2, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    sg2 := pg_temp.v789_raw_swap(ug2, pb, 200, 'ACADEMIC_TRANSFER', cur, true);
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    UPDATE people.student SET status = 'GRADUATED' WHERE id IN (ug1, ug2);
+    PERFORM set_config('moaum.maintenance', '', true);
+    PERFORM registration.transfer_clearance_discover();
+    cg1 := pg_temp.v789_tcl('SWAP', sg1); cg2 := pg_temp.v789_tcl('SWAP', sg2);
+    d26 := (SELECT c.state || ':' || c.exclusion FROM registration.transfer_clearance c WHERE c.id = cg1);
+    -- the Registrar puts the graduations right (the route TCL_GRADUATED names): the students are back in study
+    PERFORM set_config('moaum.actor_office', 'registrar', true);
+    PERFORM records.correct_graduation(ug1, 'Graduated in error by the batch', 'Senate minute SEN/789/DH-G', who, 'registrar');
+    PERFORM records.correct_graduation(ug2, 'Graduated in error by the batch', 'Senate minute SEN/789/DI-G', who, 'registrar');
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    d26 := d26 || '/' || ((registration.transfer_clearance_preview(cg1, 'UNDERPERFORMANCE', 'SEN/789/DH', 'Senate minute: weak results', NULL, NULL, NULL, NULL, NULL, NULL) ->> 'refusal') IS NULL)::text;
+    j := registration.transfer_clearance_classify(cg1, 'UNDERPERFORMANCE', 'SEN/789/DH', 'Senate minute: weak results');
+    d26 := d26 || '/' || (j ->> 'state') || ':' || coalesce((SELECT c.exclusion FROM registration.transfer_clearance c WHERE c.id = cg1), '') || ':'
+        || EXISTS (SELECT 1 FROM registration.carryovers(ug1) x WHERE x.course_code = 'ZTC 701');
+    j := registration.transfer_clearance_sweep(true, ug2);
+    d26 := d26 || '/' || (j ->> 'checked') || ':' || (j ->> 'studentsChanged');
+    PERFORM registration.transfer_clearance_sweep(false, ug2);
+    d26 := d26 || '/' || (SELECT c.state || ':' || coalesce(c.exclusion, '') FROM registration.transfer_clearance c WHERE c.id = cg2);
+
+    -- C14: a lost deadlock (40P01), a serialization failure (40001) or a lock not had (55P03) inside a row fails the whole call, for
+    -- DeadlockRetry to run again — never answered as a refused row (a trigger made here raises them on chosen rows)
+    uk1 := pg_temp.v789_student('94', pa, 300);
+    PERFORM pg_temp.v789_result(uk1, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    ck1 := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(uk1, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL));
+    uk2 := pg_temp.v789_student('95', pa, 300);
+    PERFORM pg_temp.v789_result(uk2, 'ZTC 701', p1s, 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    swk2 := people.prepare_programme_swap(uk2, pb, 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 789: weak results in A', NULL);
+    ck2 := pg_temp.v789_tcl('SWAP', swk2);
+    CREATE FUNCTION registration.zz789_transient() RETURNS trigger LANGUAGE plpgsql AS $t$
+    BEGIN
+        IF (to_jsonb(NEW) ->> (CASE TG_TABLE_NAME WHEN 'transfer_clearance' THEN 'id' ELSE 'clearance_id' END)) = current_setting('moaum.zz789_on', true) THEN
+            RAISE EXCEPTION 'zz789 transient' USING ERRCODE = current_setting('moaum.zz789_code', true);
+        END IF;
+        RETURN NEW;
+    END $t$;
+    CREATE TRIGGER zz789_t BEFORE UPDATE ON registration.transfer_clearance FOR EACH ROW EXECUTE FUNCTION registration.zz789_transient();
+    CREATE TRIGGER zz789_tc BEFORE INSERT ON registration.transfer_clearance_course FOR EACH ROW EXECUTE FUNCTION registration.zz789_transient();
+    PERFORM set_config('moaum.zz789_on', ck2::text, true);
+    PERFORM set_config('moaum.zz789_code', '40P01', true);
+    d14 := pg_temp.v789_try(format('SELECT registration.transfer_clearance_classify_many(ARRAY[%L, %L]::uuid[], %L, %L, %L)', ck1, ck2, 'UNDERPERFORMANCE', 'SEN/789/DK', 'Senate minute: weak results'))
+        || ':';
+    d14 := d14 || (SELECT c.state FROM registration.transfer_clearance c WHERE c.id = ck1) || '/';
+    PERFORM set_config('moaum.zz789_code', '40001', true);
+    d14 := d14 || pg_temp.v789_try(format('SELECT registration.transfer_clearance_classify_many(ARRAY[%L, %L]::uuid[], %L, %L, %L)', ck1, ck2, 'UNDERPERFORMANCE', 'SEN/789/DK', 'Senate minute: weak results')) || '/';
+    PERFORM set_config('moaum.zz789_code', '55P03', true);
+    d14 := d14 || pg_temp.v789_try(format('SELECT registration.transfer_clearance_at_transfer(%L, %L, %L, %L)', 'SWAP', swk2, 'SEN/789/DK', 'Senate minute: weak results')) || '/';
+    PERFORM set_config('moaum.zz789_on', '', true);
+    PERFORM registration.transfer_clearance_classify(ck1, 'UNDERPERFORMANCE', 'SEN/789/DJ', 'Senate minute: weak results');
+    PERFORM pg_temp.v789_result(uk1, 'ZTC 704', p1s, 2, 10, 15, 'CURRENT', now() - interval '300 days', 200);   -- a late result: the re-check adds its line
+    PERFORM set_config('moaum.zz789_on', ck1::text, true);
+    PERFORM set_config('moaum.zz789_code', '40P01', true);
+    d14 := d14 || pg_temp.v789_try(format('SELECT registration.transfer_clearance_sweep(false, %L)', uk1)) || '/';
+    PERFORM set_config('moaum.zz789_on', '', true);
+    DROP TRIGGER zz789_t ON registration.transfer_clearance;
+    DROP TRIGGER zz789_tc ON registration.transfer_clearance_course;
+    DROP FUNCTION registration.zz789_transient();
+    -- and no handler of V789's names them but to raise them again
+    d14 := d14 || (SELECT (sum((length(p.prosrc) - length(replace(p.prosrc, 'deadlock_detected', ''))) / length('deadlock_detected'))
+                          = sum((length(p.prosrc) - length(replace(p.prosrc, 'WHEN deadlock_detected OR serialization_failure OR lock_not_available THEN RAISE;', '')))
+                                / length('WHEN deadlock_detected OR serialization_failure OR lock_not_available THEN RAISE;'))
+                       AND sum((length(p.prosrc) - length(replace(p.prosrc, 'lock_not_available', ''))) / length('lock_not_available'))
+                          = sum((length(p.prosrc) - length(replace(p.prosrc, 'WHEN deadlock_detected OR serialization_failure OR lock_not_available THEN RAISE;', '')))
+                                / length('WHEN deadlock_detected OR serialization_failure OR lock_not_available THEN RAISE;'))
+                       -- and a handler of every error raises them again first
+                       AND count(*) FILTER (WHERE p.prosrc LIKE '%WHEN OTHERS%'
+                                              AND p.prosrc NOT LIKE '%WHEN deadlock_detected OR serialization_failure OR lock_not_available THEN RAISE;%') = 0)::text
+                      FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace
+                     WHERE ns.nspname = 'registration' AND p.proname LIKE 'transfer\_clearance%');
+    RAISE EXCEPTION 'the V789 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V789 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V789: a transfer recorded late takes the period from no registration made since — a restored one with no semester and a late swap take the session''s first semester, flagged SEMESTER_ASSUMED (nothing failed in or after it cleared); the officer states the approval''s period and only the course failed before the move is cleared, the two failed on the new programme stay owed',
+      coalesce(v_err IS NULL AND d1 = p1s || '.1/DEFAULT/true/CLEARED:-/CLEARED:ZTC 701:ZTC 704,ZTC 705' AND d1b = 'true/' || p1s || '.1/DEFAULT/true', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d1, '-') || ' | ' || coalesce(d1b, '-'));
+  PERFORM pg_temp.assert('V789: the re-check''s dry run with a cleared clearance in scope — desk-wide and for one student — answers, finds nothing to add and writes nothing; the re-check itself then runs',
+      coalesce(v_err IS NULL AND d2 = 'CLEARED/true/true/true/1/0/true/false/1', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d2, '-'));
+  PERFORM pg_temp.assert('V789: a course the new programme did not take when the transfer was cleared, which its structure binds since, is owed for its failure after the transfer (the attempt before it stays cleared, the line as found)',
+      coalesce(v_err IS NULL AND d4 = 'CLEARED/false/' || cur || '.1/false/true/CLEARED', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d4, '-'));
+  PERFORM pg_temp.assert('V789: the completion cache follows a clearance that stops clearing — recorded again as not for underperformance, and moved to review by the re-check when the step-down is reversed — as it does when one clears',
+      coalesce(v_err IS NULL AND d5 = 'CLEARED:true/NOT_ELIGIBLE:true:true/REVIEW:LEVEL_RESTORED:true:true', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d5, '-'));
+  PERFORM pg_temp.assert('V789: the student is told when the clearance''s first cleared course is an officer''s correction (the act cleared none), the correction''s history says so, and a later correction or re-check tells no more',
+      coalesce(v_err IS NULL AND d6 = '0/false/0/true/true/true/false/true', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d6, '-'));
+  PERFORM pg_temp.assert('V789: an officer states the effective period up to the session current today: the next session is refused TCL_SEMESTER (the preview and the act), the current one is taken, and the clearance is as it was',
+      coalesce(v_err IS NULL AND d7 = 'true/true/23514 TCL_SEMESTER/DEFAULT', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d7, '-'));
+  PERFORM pg_temp.assert('V789: ICT Support''s drop (the office door) takes a carry-over the transfer cleared — from a submitted registration, and the ticketed one a draft keeps — and still refuses one owed',
+      coalesce(v_err IS NULL AND d8 = 'true:true/false/OK:DROPPED/23514 REG_RULE/true:OK:DROPPED', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d8, '-'));
+  PERFORM pg_temp.assert('V789: the broadsheet''s own failure of a course a transfer cleared whole is named for a sheet at or after the cut in or after the session it was cleared in (with its clearance), never for an earlier session or before the cut, nor for a course the new programme requires',
+      coalesce(v_err IS NULL AND d11 = 'ZTC 701/-/-/true', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d11, '-'));
+  PERFORM pg_temp.assert('V789: a transient error in one row — a lost deadlock, a serialization failure, a lock not had — fails the whole bulk record, the transfer door''s record and the re-check (nothing of the call kept), and no handler names one but to raise it again',
+      coalesce(v_err IS NULL AND d14 = '40P01 zz789 transient:UNCLASSIFIED/40001 zz789 transient/55P03 zz789 transient/40P01 zz789 transient/true', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d14, '-'));
+  PERFORM pg_temp.assert('V789: the bulk record keeps a step-down an officer stated (the approval''s levels: cleared, the course not owed) and counts as cleared only what a row clears now (none once it is recorded as not for underperformance)',
+      coalesce(v_err IS NULL AND d15 = 'CLEARED/APPROVAL_DOCUMENT:true:400>300/false/NOT_ELIGIBLE:0', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d15, '-'));
+  PERFORM pg_temp.assert('V789: the detail names the student''s programme now (programme_code, programme_name)',
+      coalesce(v_err IS NULL AND d19 = 'C78902/B.Sc. Transfer Check B', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d19, '-'));
+  PERFORM pg_temp.assert('V789: one reading of a late swap — transfer_clearance_late_before is the session C2 compares with (the earlier of the calendar''s and the University''s), and a swap is recorded late exactly when it took effect before it',
+      coalesce(v_err IS NULL AND d20 = 'true/true/true/true:false', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d20, '-'));
+  PERFORM pg_temp.assert('V789: Summer — a selection made while the clearance was revoked (the course owed, a charge due) is flagged for the Academic Office when the clearance is recorded again (its evidence CLEARED_BY_TRANSFER), once: after the Office decides it, the re-check and the act raise it no more',
+      coalesce(v_err IS NULL AND d24 = 'CLEARED:1/true:EVIDENCE_CHANGED/CLEARED_BY_TRANSFER/false:1', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d24, '-'));
+  PERFORM pg_temp.assert('V789: an exclusion stored when the transfer was listed is read as it stands — a graduation put right brings the student back into the rule: the preview and the act take the ground (cleared, the course not owed) and the re-check puts the stored word right',
+      coalesce(v_err IS NULL AND d26 = 'NOT_ELIGIBLE:GRADUATED/true/CLEARED::false/1:1/UNCLASSIFIED:', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d26, '-'));
+END $$;
+
+-- ── V789 (C): the readers' root stays inlinable SQL with no SET, the set-based functions run without JIT, and each restated function
+--          carries its V789 marker as many times as its restatement adds it (graduation's completion rows are not restated). ──
+DO $$
+DECLARE n_root int; n_jit int; v_marks text; v_missing text;
+BEGIN
+    SELECT count(*) INTO n_root FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+     WHERE p.oid IN ('registration.carryover_attempts(uuid)'::regprocedure, 'registration.carryover_attempts_all(uuid)'::regprocedure,
+                     'registration.cleared_carryovers(uuid)'::regprocedure, 'registration.cleared_carryover_set()'::regprocedure,
+                     'registration.carryover_cleared_now(uuid,text)'::regprocedure)
+       AND l.lanname = 'sql' AND p.provolatile = 's' AND NOT p.proisstrict AND NOT p.prosecdef AND p.proconfig IS NULL;
+    SELECT count(*) FILTER (WHERE 'jit=off' = ANY (coalesce(p.proconfig, '{}'))), string_agg(CASE WHEN NOT ('jit=off' = ANY (coalesce(p.proconfig, '{}'))) THEN x.fn END, ', ') INTO n_jit, v_missing
+      FROM unnest(ARRAY['registration.carryover_students(text)', 'registration.summer_carry_students(uuid[])', 'registration.summer_evidence(text,uuid[])',
+                        'registration.transfer_clearance_identify(uuid,integer,text)', 'registration.transfer_clearance_apply(uuid,text)',
+                        'registration.transfer_clearance_discover()', 'registration.transfer_clearance_sweep(boolean,uuid)',
+                        'registration.transfer_clearance_list(text,text,text,text,text,text,integer,integer)', 'registration.transfer_clearance_counts(text,text,text,text)',
+                        'registration.transfer_clearance_detail(uuid)', 'registration.transfer_clearance_export(text,text,text,text,text,text,integer)',
+                        'registration.transfer_clearance_level_decisions(uuid)', 'registration.transfer_clearance_preview(uuid,text,text,text,text,uuid,integer,integer,integer,text)',
+                        'registration.transfer_clearance_of_student(uuid,boolean)', 'registration.transfer_clearance_classify_batch(uuid)']) x(fn)
+      JOIN pg_proc p ON p.oid = x.fn::regprocedure;
+    SELECT string_agg(x.k || '=' || ((length(p.prosrc) - length(replace(p.prosrc, 'V789:', ''))) / 5), ',' ORDER BY x.o) INTO v_marks
+      FROM unnest(ARRAY['registration.carryover_history(uuid)', 'registration.carryovers_at(uuid,text,integer,boolean)', 'registration.carryover_students(text)',
+                        'registration.course_context(uuid,text,integer,boolean)', 'registration.carry_over_candidates(uuid,text,integer)',
+                        'registration.student_choose(uuid,uuid[])', 'registration.student_drop(uuid,text,integer,uuid)', 'registration.support_drop_checks(uuid,text,integer,uuid)',
+                        'registration.summer_carry_students(uuid[])', 'registration.summer_evidence(text,uuid[])', 'registration.carryover_attempts(uuid)',
+                        'people.lifecycle_completion_rows(uuid[])'],
+                  ARRAY['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10', 'R2', 'LC']) WITH ORDINALITY x(fn, k, o)
+      JOIN pg_proc p ON p.oid = x.fn::regprocedure;
+    PERFORM pg_temp.assert('V789: the carry-over readers'' root stays inlinable (five SQL STABLE functions, no SET), the fifteen set-based readers and writers run with jit = off, and each restated reader carries its V789 marker once while graduation''s completion rows are not restated',
+        coalesce(n_root = 5 AND n_jit = 15 AND v_missing IS NULL AND v_marks = 'S1=1,S2=1,S3=1,S4=1,S5=1,S6=1,S7=1,S8=1,S9=1,S10=1,R2=1,LC=0', false),
+        format('root %s of 5 | jit off %s of 15 (missing: %s) | %s', n_root, n_jit, coalesce(v_missing, 'none'), v_marks));
+    PERFORM pg_temp.assert('V789: a line is cleared in the session of the act as C2 reads it (the calendar''s session, or the University''s current session when earlier) — by the act and by an officer''s correction alike, so a transfer recorded in its own session is cleared in that session and its own broadsheet names no CO: for it',
+        coalesce((SELECT bool_and(p.prosrc LIKE '%v_cs := coalesce(registration.transfer_clearance_late_before(), c.effective_session)%'
+                                  AND p.prosrc NOT LIKE '%v_cs := coalesce(policy.session_current_on%')
+                    FROM pg_proc p WHERE p.oid IN ('registration.transfer_clearance_apply(uuid,text)'::regprocedure,
+                                                   'registration.transfer_clearance_correct(uuid,text,text,text,uuid)'::regprocedure)), false)
+        AND registration.transfer_clearance_late_before() IS NOT DISTINCT FROM
+            least(coalesce(policy.session_current_on((now() AT TIME ZONE 'Africa/Lagos')::date), policy.university_current_session()),
+                  coalesce(policy.university_current_session(), policy.session_current_on((now() AT TIME ZONE 'Africa/Lagos')::date))),
+        'apply and correct read registration.transfer_clearance_late_before() for cleared_session');
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

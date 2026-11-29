@@ -56,7 +56,9 @@ The matriculation number (immutable by trigger), the JAMB and admission numbers,
 courses, the results, the payments and receipts, the documents and the support history keep their rows. The cohort position
 refreshes by its own trigger. The register, the statistics, the query engine, the class lists, the fee lines and the examination
 card read the new placement because they read `people.student`. The registration is never pruned: the Academic Office reviews
-it with the impact the swap recorded.
+it with the impact the swap recorded. (Since V789 one thing follows an academic transfer recorded for underperformance, and it is
+the clearance's act, not the swap's: a carry-over of the former department it clears comes off the student's draft or returned
+registration. See [V789](#v789--an-academic-transfer-for-underperformance) below.)
 
 ## Where the old placement shows
 
@@ -106,3 +108,41 @@ Studies (`pgschool`, `pgsecretary`) may read the list and is held to that scope 
 `/admissions/postgraduate/programme-changes` (menu: PG Management › Programme Changes; ICT: PG Programme Changes) shows each
 change — the student, the programmes before and after, the level, the effective session, the reason, who made it and when, the
 state — with the swap report's Excel and print, filtered by state, session, dates and a search carried in the address.
+
+## V789 — an academic transfer for underperformance
+
+*24 Nov 2026.* A swap of kind *Academic transfer* is one of the three transfer sources of
+[Transfer carry-over clearance](transfer-carry-over-clearance.md): when the move is for academic underperformance and the level is
+stepped down, the carry-overs of the former department stop being owed. A *Legacy migration correction* or a *Programme correction*
+is not a transfer and is never read; nor is a swap that changes the level alone.
+
+- **Listed at once.** A completed academic-transfer swap is listed on the clearance desk the moment it completes (trigger
+  `trg_tcl_swap_completed`), *Ground not recorded* until the ground is recorded.
+- **The ground on the form.** For the Academic Office, the Registrar, the Deputy Registrar and the Super Administrator, the single
+  swap (`/programme-swap/{id}`, kind *Academic transfer* only) and the bulk swap (*Swap selected*) carry a section *Academic
+  underperformance*: the box "This transfer is for academic underperformance (the carry-overs of the former department are cleared
+  once the level is stepped down)", the Senate or committee reference, a note of ten characters or more, and optionally the effective
+  period. The form reads "Level: 300 → 200 (a step-down)" or "Level unchanged: nothing is cleared unless the level is stepped down".
+  A swap whose effective session is earlier than the current session is a **late record** (the calendar's session on the day it is
+  made, or the University's current session if that is earlier: `registration.transfer_clearance_late_before`, the database's one
+  reading; the single and the bulk swap forms compare with the University's current session, which a session transition keeps one
+  with the calendar's, and with the database's session wherever the API sends it): its levels are the record's on the day it was made, so the form asks instead for the previous and new
+  levels the approval states (*Levels in the approval document*). The bulk swap does the same for a batch into an earlier session: one
+  level before the transfer for the batch, as its new level is; left unstated, each transfer is listed *No step-down on record* and its
+  levels are stated on its own page on the clearance desk. The
+  Director of ICT, who makes swaps too, does not see the section: recording the ground is an academic decision.
+- **In the same transaction.** `POST /api/v1/programme-swaps` and `POST /api/v1/programme-swaps/bulk` take an optional `ground`
+  (`{ground: "UNDERPERFORMANCE", reference, note, previousLevel, newLevel, effectiveSemester, effectiveSession}`). The office,
+  the reference, the note and the kind are checked **before** the swap is made (`TCL_OFFICE` 403; `TCL_REFERENCE`, `TCL_REASON`;
+  `TCL_GROUND_KIND`: "A ground is recorded on an academic transfer only."). After the swap the ground is recorded
+  (`registration.transfer_clearance_at_transfer`), and the answer carries `clearance`: its state and the courses cleared, or
+  `{refused: {code, words}}` — a refusal at that point never undoes the swap, and the result line says "The transfer is made. The
+  ground was not recorded: <words>. Record it on Transfer carry-over clearance." In a bulk swap each student's row carries its own.
+- **The step-down of a swap.** Recorded in its own time, a swap whose new level is below its old one carries the step-down on its own
+  record (*Levels on the transfer record*). The approval's levels are accepted only for a late record; sent for another swap, the swap is
+  made and the ground is not recorded (`TCL_LEVEL_BASIS`), and the desk lists it with *Step-down on the transfer record*.
+- **`@Valid`.** The prepare, restore and bulk doors now validate their bodies (they did not before); the records they already took
+  carry no constraint that refuses anything new.
+
+A swap made later that moves the student again (a correction, or a transfer not for underperformance) takes the clearance out of force;
+an officer may carry it forward to the new programme. See the clearance's own document.

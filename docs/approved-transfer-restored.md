@@ -51,7 +51,8 @@ The programme swap gains the kind `APPROVED_TRANSFER_RESTORED`. A plain swap of 
 
 ### Restoring in bulk
 
-The bulk transfer (V587) gains the restoration as a mode of the same upload. It uses the same template, plus an **Approved On** column:
+The bulk transfer (V587) gains the restoration as a mode of the same upload. It uses the same template, plus an **Approved On** column
+(and, since V789, **Level Before Transfer**: see [The step-down](#the-step-down-levels-in-the-approval-document-v789) below):
 
 - the **Old** columns are the record as it stands;
 - the **New** columns are the approved destination;
@@ -123,6 +124,42 @@ The University's word of 28 October 2026: students whose transfer the old portal
 ## A genuine new transfer
 
 A student asking to move now still applies through the transfer workflow: application, the desks, the fee, Senate, effected.
+
+## The step-down: levels in the approval document (V789)
+
+*24 Nov 2026.* A restored transfer is one of the three transfer sources of
+[Transfer carry-over clearance](transfer-carry-over-clearance.md): when the move was for academic underperformance with the level
+stepped down, the carry-overs of the former department stop being owed once the ground and the step-down are recorded.
+
+- **Listed when recorded.** A restored transfer is listed on the clearance desk the moment `people.prior_transfer` records it (trigger
+  `trg_tcl_prior_transfer_recorded`), whether the student was moved or recorded only. A restoration that meets a transfer already
+  recorded for the same programmes and session updates it and is not listed twice. Freed applications (V686) are listed the same way,
+  with no ground: they wait on the desk.
+- **The restored record's levels are not the levels before the transfer.** `prior_transfer.from_level` is the record's level on the day
+  the transfer is restored, not the level the student held before the move. So the step-down of a restored transfer is never read from
+  the record: the desk shows the record's levels beside the fields, flagged *Levels to state from the approval*, and the officer
+  states the previous and new levels the approval named by the reference gives (*Levels in the approval document*). The new level must
+  be the level the transfer placed the student at. This is the default of owner question Q1.
+- **On the restoration form** (`/programme-swap/{id}?restore=1`), for the Academic Office, the Registrar, the Deputy Registrar and the
+  Super Administrator: the section *Academic underperformance*, with the box, the Senate or committee reference, a note, and *Levels in
+  the approval document* (previous and new, optional; "The levels on this record are those on the day it is restored. State the
+  approval's levels for the step-down to be recorded"). The ground is recorded in the same transaction as the restoration
+  (`POST /api/v1/programme-swaps/restore-transfer` takes `ground`), and a refusal after the restoration never undoes it. Without the
+  levels the transfer reads *No step-down on record* and is completed on the desk.
+- **The effective semester** the restoration records is the first semester of study in the new programme (the clearance's cut). When
+  it is not recorded, the cut is the effective session's First Semester, flagged *Semester assumed* on the clearance desk for the
+  officer to state the period: a restoration is recorded long after the move, so the registrations submitted before it may already be
+  the new programme's and are not read for the cut. Until the period is stated, nothing first failed in or after the effective session
+  is cleared.
+- **In bulk**, the restoration template gains **Level Before Transfer** after Approved On (20 columns), and both templates carry
+  **Transfer Ground** after Transfer Type. **Old Level** stays the record's current level, as `people.transfer_upload_check` requires
+  (another value makes the row invalid, `SOURCE_LEVEL_MISMATCH`). Level Before Transfer is never read by the checks, so it cannot
+  make a row invalid; filled above the New Level on a row whose Transfer Ground reads UNDERPERFORMANCE, it records the step-down from
+  the approval. Each row's clearance is found by the student and the programme they are on now (this batch's transfer first, then the
+  latest recorded), so a row whose transfer an earlier restoration recorded is still found. See
+  [bulk-inter-departmental-transfer.md](bulk-inter-departmental-transfer.md).
+- **The old portal's movers.** On the 22 October copy, 628 students carried a matriculation number of another department with no
+  transfer recorded. They are not transfers to the rule until each is restored here (owner question Q2).
 
 ## Not built
 

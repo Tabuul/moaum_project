@@ -26,6 +26,7 @@ import { PgHistoryPanel } from "@/components/pg/PgHistory";
 import { HistoricalFeesPanel } from "@/components/finance/HistoricalFeesPanel";
 import { RESULT_KIND, attemptWord, attemptsWords, historyByCourse, type HistoryRow, type OwedCourse } from "@/lib/carry-over";
 import { shownCode } from "@/lib/course-code";
+import { STATE_KIND, VERDICT_KIND, GROUND_WORD, LEVEL_BASIS_WORD, periodWords, stateWords, verdictWords, type StudentClearance } from "@/lib/transfer-clearance";
 import {
   PAYMENT_WORDS, TAB_LABELS, day, levelHistory, naira, printBody, purposeOnly, resultWord, sectionTables, semesterOf, tabOf, tabsFor, timeline, words,
   type Payment, type Progression, type ResultRow, type Section, type Tab, type Table,
@@ -374,6 +375,8 @@ function ResultsTab({ d, name, file }: { d: Data; name: string; file: string }) 
   const results = (d.results ?? []) as unknown as ResultRow[], gpas = (d.semesters ?? []) as Row[], owed = (d.owed ?? []) as Row[];
   const history = (d.carryHistory ?? []) as unknown as HistoryRow[];
   const standing = d.standing as Row | null;
+  // V789: every transfer carry-over clearance of the student, with each line as it stands (registration.transfer_clearance_of_student)
+  const clearances = ((d.transferClearance ?? null) as StudentClearance | null)?.clearances ?? [];
   const groups = Array.from(new Map(results.map((r) => [`${r.session}|${r.semester}`, [] as ResultRow[]])).keys()).map((k) => ({ k, rows: results.filter((r) => `${r.session}|${r.semester}` === k) }));
   return (
     <>
@@ -404,13 +407,39 @@ function ResultsTab({ d, name, file }: { d: Data; name: string; file: string }) 
         {history.length ? historyByCourse(history).map((c) => (
           <PBody key={c.course_code}>
             <div className="row row--between"><span><b className="tnum">{shownCode(c.course_code)}</b> <span className="sub2">{c.title}</span></span>
-              <Pil kind={c.owed ? "bad" : "ok"}>{c.owed ? "CARRY-OVER" : "CLEARED"}</Pil></div>
+              <Pil kind={c.owed ? "bad" : "ok"}>{c.owed ? "CARRY-OVER" : c.cleared_by ? `Cleared by transfer ${c.cleared_by}` : "CLEARED"}</Pil></div>
             <div className="row mt-1" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>
               {c.attempts.map((h) => <Pil key={`${h.session}|${h.semester}`} kind={RESULT_KIND[h.result]}>{attemptWord(h)}</Pil>)}
             </div>
           </PBody>
         )) : <Empty>No course has been failed on a published result.</Empty>}
       </Panel>
+      {clearances.length ? (
+        <Panel title="Transfer carry-over clearance" right={`${clearances.length} transfer${clearances.length === 1 ? "" : "s"}`}>
+          {clearances.map((c) => (
+            <PBody key={c.id}>
+              <div className="row row--between" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>
+                <span><b className="tnum">{c.ref}</b> <span className="sub2 tnum">{c.source_ref}</span></span>
+                <Pil kind={c.state === "CLEARED" && !c.in_force ? "grey" : STATE_KIND[c.state] ?? "grey"}>{stateWords(c)}</Pil>
+              </div>
+              <KvGrid cls="grid--4" pairs={[
+                ["Former → new", `${c.former_programme_name ?? c.former_programme} → ${c.new_programme_name ?? c.new_programme}`],
+                ["Levels", c.previous_level != null && c.new_level != null ? `${c.previous_level} → ${c.new_level}${c.level_basis ? ` (${LEVEL_BASIS_WORD[c.level_basis] ?? c.level_basis})` : ""}` : "Not recorded"],
+                ["Reference", c.ground ? `${GROUND_WORD[c.ground] ?? c.ground}${c.ground_reference ? ` · ${c.ground_reference}` : ""}` : "Not recorded"],
+                ["Applied", c.applied_at ? `${day(c.applied_at)} · from ${periodWords(c.effective_session, c.effective_semester)}` : "—"],
+              ]} />
+              {c.courses.length ? (
+                <DTable pageSize={0} noPrint cols={["Course", "Title", "Verdict", "Standing"]} rows={c.courses.map((k) => [
+                  <span key="c" className="tnum">{k.shown_code || shownCode(k.course_code)}</span>, s(k.title),
+                  <Pil key="v" kind={VERDICT_KIND[k.verdict] ?? "grey"}>{verdictWords({ verdict: k.verdict })}</Pil>,
+                  k.undone ? <Pil key="s" kind="bad">Restored</Pil> : !k.standing ? <Pil key="s" kind="grey">Outside the effective period</Pil> : <span key="s" className="sub2">Standing</span>,
+                ])} />
+              ) : <div className="sub2 mt-1">No former-department carry-over is listed on it.</div>}
+            </PBody>
+          ))}
+          <PBody><div className="sub2">A cleared course is not owed for registration, the Summer or graduation; its attempts stay on the transcript and the CGPA is unchanged.</div></PBody>
+        </Panel>
+      ) : null}
     </>
   );
 }

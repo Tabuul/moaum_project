@@ -196,3 +196,27 @@ Each morning with the clearance reminders (08:40 Lagos):
   (`BURSAR_READY_TO_GRADUATE`; `clearance.tell_bursar_ready`, which keeps who was announced in `clearance.ready_seen`). Nothing
   is sent on a morning when nobody became ready.
 - Tests: `check.sql` V671 (the three cases told once each; the Bursar told of the ready one, not again, then of the one who paid).
+
+## 11. V789: a course a transfer cleared is not outstanding
+
+*24 Nov 2026.* A student who moved department or programme for academic underperformance, with the level stepped down, no longer owes
+the former department's carry-overs once the ground and the step-down are recorded
+([transfer-carry-over-clearance.md](transfer-carry-over-clearance.md)). The owner's decision of 23 November 2026: a cleared carry-over
+is cleared everywhere carry-overs count, graduation clearance included.
+
+- **Outstanding courses follow.** The completion check's `OUTSTANDING_COURSES` reads `registration.carryovers`, which leaves out a
+  course a transfer clearance in force covers. Such a course no longer refuses graduation (`GRAD_CARRY_OVER`), nor the Bursar's
+  confirmation for the academic record (`GRAD_ACADEMIC`), and `clearance.final_check` follows. The clearance refreshes the completion
+  cache (`people.refresh_lifecycle_completion`) for the student whenever it clears or restores a course, is revoked or carried
+  forward, and whenever it **stops clearing**: a cleared clearance whose ground is recorded again so that it no longer clears
+  (*Not for academic underperformance*, or no step-down), and one whose step-down a later correction reversed (*For review*,
+  `LEVEL_RESTORED`, at an act, the desk's re-check or the hourly run). So the graduation candidates and Ready to graduate read the
+  courses owed again at once, and the candidates' "a carry-over is still on the record" reason with them.
+- **Awaiting a result is not changed.** A registration of a cleared course with no published result still counts as awaiting
+  (`AWAITING_RESULT`, `GRAD_RESULT_AWAITED`), and the graduation audit still writes "<code> not graded". Awaiting a result is a question
+  of results being complete, read in two places that must agree; V789 changes neither. Such a registration waits for its result (an F
+  is then cleared), or is taken off through Course Registration Correction (V772). The clearance desk flags it *A cleared course still
+  registered, result awaited*.
+- **A graduated student's clearance is frozen.** Graduation passed the check on the clearance as it stood. Once the student is
+  GRADUATED, no course is cleared, restored or found again, and the clearance is not revoked or carried forward (`TCL_GRADUATED`): an
+  error is put right through the graduation correction route first.

@@ -788,7 +788,7 @@ Students
 
 **3.1.3 Biodata Changes queue — `/students/biodata-changes`.** Status: **CONFIGURED BUT UNUSED — unusable today.** The screen (tiles Awaiting evidence / Approved / Refused / Self-service changes; actions Approve with evidence, Refuse with "The decision, in words", Ask for evidence) and its endpoints work, but nothing can create a request: `ref.biodata_field` has no `approval` tier and the code path that would ask for a change is never called. The queue is always empty. The menu badge "4" is a fixture.
 
-**3.1.4 Inter-departmental transfers.** Status: IMPLEMENTED (pipeline); the older committee/Senate path has endpoints but no screen. Screen: Inter-Departmental Transfer — `/transfers` (academic, hod, registrar). Stages: APPLIED (fee must be paid) → current-department HOD → new-department HOD → **Registrar/DR(AA)** → Academic Office, which effects the change of programme and level on the register. The Registrar's act is **Approve** or **Decline** (reason) on the Registrar tab; approve is refused before the fee is confirmed. **Record an application** (Student number, Course applied for, Reason, UTME score) captures a paper case (`academic, registrar, dregistrar, super`). No notice is sent at any stage. The approval letter the student prints cites a hard-coded ₦10,000 and Senate/SAIC wording — **PARTIALLY IMPLEMENTED**.
+**3.1.4 Inter-departmental transfers.** Status: IMPLEMENTED (pipeline); the older committee/Senate path has endpoints but no screen. Screen: Inter-Departmental Transfer — `/transfers` (academic, hod, registrar). Stages: APPLIED (fee must be paid) → current-department HOD → new-department HOD → **Registrar/DR(AA)** → Academic Office, which effects the change of programme and level on the register. The Registrar's act is **Approve** or **Decline** (reason) on the Registrar tab; approve is refused before the fee is confirmed. **Record an application** (Student number, Course applied for, Reason, UTME score) captures a paper case (`academic, registrar, dregistrar, super`). No notice is sent at any stage. The approval letter the student prints cites a hard-coded ₦10,000 and Senate/SAIC wording — **PARTIALLY IMPLEMENTED**. **V789:** at the final approval (REG_OK), on the application's page `/transfers/{id}` (the list's **Approve** carries no ground), the Academic Office may record the transfer as one for academic underperformance (the Senate or committee reference, a note) and state **Step the level down to**: the level is written on the application as its recommended level before the approval runs, and the former department's carry-overs are cleared in the same act (§3.2.9).
 
 **3.1.5 Deferments.** Status: IMPLEMENTED (V259, revised by V264). Screens: Deferments — `/deferments`, review `/deferments/{id}`, Students Due to Resume `/deferments/returns`, Forwarding Batches `/deferments/batches`. The chain is Bursary → Head of Department → Faculty → Academic Office → DVC, and the DVC's approval (with a required comment) is final (V265). The Registry (`registrar`, `dregistrar`, `super`) reads the whole chain, may forward with the Academic Office, is the only desk (with the Academic Office) that may **Cancel**, and confirms returns. The Academic Office (`academic`, and the Registry) sees every stage, downloads an application only once the faculty has approved it (the API refuses earlier), and forwards the faculty-approved list to the DVC in a numbered batch (**Forward Approved Applications to DVC**). The DVC's approval applies the academic effect in the same transaction: the courses of the period are marked DEFERRED (never failed), the CGPA is untouched, the programme timeline is extended by the period deferred, the entry session and matriculation number stand; the approval letter is issued and the student told. The daily clock (06:20 Africa/Lagos) brings the period into force, sets the student DEFERRED, refuses registration by trigger for the period, reminds 14 days before the return and flags overdue returns 30 days after; on the confirmed return the deferred courses become due on the registration form. The **fee** is stated by the Bursary on Fee Setup (Deferment · application fee); the limits (`max_sessions` 2, `allow_extension`, `reminder_days` 14, `overdue_after_days` 30) are set through `PUT /api/v1/deferments/settings` (Registry) — **no screen** yet; the reason list is a table. The approval letter's QR points to `/verify/deferment`, which **does not exist** — NOT IMPLEMENTED. Desk exports: Excel/PDF (serial DEF, S/N first); the Academic Office's export contains faculty-approved applications only.
 
@@ -815,6 +815,8 @@ Academic
 - **Old Portal Uploads** lists every confirmed upload of the old portal's course registration and past results. Its report names the **Senate-approved graduates** whose units a corrected file changed. Their approved CGPA and class of degree stay as approved: the graduation audit keeps an approved graduand's CGPA. The report shows the CGPA from the record now beside the one before, for the Registry to consider.
 
 **3.1.11 Summer Semester verification (V779).** Status: IMPLEMENTED. The Registrar and the Deputy Registrar (Academic Affairs) verify the courses final-year and spillover students select for the Summer Semester, beside the Academic Office, and may set the period, identify, tell, open the examinations and record an override. The screen, the queue and the rules are in §3.2.8.
+
+**3.1.12 Transfer carry-over clearance (V789).** Status: IMPLEMENTED. The Registrar and the Deputy Registrar (Academic Affairs) record a transfer's ground, link or state its step-down, correct a course, revoke, carry forward and decide the Director of ICT's requests, beside the Academic Office (§3.2.9); a request is never decided by the officer who asked it (`TCL_REQUEST_OWN`). Menu: Students → **Transfer carry-over clearance**.
 
 ### 3.2 Academic Office
 
@@ -908,6 +910,26 @@ The Summer is open to every final-year student and every spillover student, by t
 A paid, unverified Summer course also holds the student off the graduation queue until it is decided or its result publishes (Graduands and the Senate list, §3.1.7).
 
 > **Screenshot Required:** Summer Semester — `/summer` — the Verification queue with its filter chips, the bulk bar and the Not outstanding dialog with the credit preview.
+
+**3.2.9 Transfer carry-over clearance (V789).** Status: IMPLEMENTED. Full account: `docs/transfer-carry-over-clearance.md`. A student who moves department or programme for academic underperformance, with the level stepped down, no longer registers the former department's carry-overs once two facts are recorded: the **ground** (*For academic underperformance*, with the Senate or committee reference and a note) and the **step-down**. Nothing is inferred: a transfer with no ground recorded, or no step-down on record, clears nothing. Results, grades, GPA, CGPA, registrations (other than a draft's carry-over entries), transfers and level decisions are never changed. Who **decides**: the Academic Office, the Registrar, the Deputy Registrar and the Super Administrator (the database checks the office again: `TCL_OFFICE`, 403). Who **reads**: those, the Director of ICT, the Head of Department (transfers into or out of the department) and the Dean (the faculty).
+
+```text
+Students (Administration for the Super Administrator)
+ → Transfer carry-over clearance   (/transfer-clearance; one transfer: /transfer-clearance/{id})
+      Needs review · Cleared · Not cleared by this rule · Revoked · All
+```
+
+1. **Record the ground at the transfer, where you can.** The forms carry a section *Academic underperformance* for the deciding offices: the single and bulk programme swap (kind *Academic transfer*), the restoration of a transfer approved on the old portal (with *Levels in the approval document*), and the inter-departmental transfer's final approval (with **Step the level down to**). The bulk inter-departmental transfer reads the template's **Transfer Ground** column, and the restoration's **Level Before Transfer**. The ground is recorded in the same transaction as the transfer. The office, the reference and the note are checked first and refuse the whole act; anything refused after the transfer is made never undoes it, and the result line says "The transfer is made. The ground was not recorded: <words>. Record it on Transfer carry-over clearance."
+2. **Work *Needs review*.** Every completed transfer (an effected application, a completed academic-transfer swap, a restored transfer) is listed the moment it completes, and those that existed before V789 were listed when it was applied. The transfers whose own record shows a step-down come first (only the ground is missing). Open one and, in **Record the ground**: choose the ground, give the reference and note, choose the step-down source (*As the transfer record shows*; *A level decision* from the level desk, offered only where it can be linked, the others greyed with why; or *Levels in the approval document* for a restored or late-recorded transfer, whose own levels are only shown), and the effective period if it is wrong. **Preview**, then **Record**. A voluntary transfer is recorded *Not for academic underperformance*. Many at once: tick them on a page (50 a page; a change of page, tab or filter clears the ticks, so a longer list is recorded a page at a time) and **Record the ground for the ticked** (one reference and note; never levels or a period, and a step-down already stated on a transfer's page is kept).
+3. **Read the courses.** Each course found has a verdict: *Cleared* (a course of the former programme or department), *Still owed* (the new programme requires it; a GST/EPS course), or *For review* (an elective in the new programme, a course of the same family in it, a course of the new department it does not take, or neither programme's). Decide the ones for review: **Clear** or leave owed. **Restore the obligation** puts a cleared course back. A course the student owes that the rule did not find (every failure after the transfer) can be cleared under *Owed now, not found by the rule*, unless the new programme requires it. Each needs a reason of ten characters or more.
+4. **Decide the Director of ICT's requests** on the desk's panel *Corrections asked for* (approve or decline with a note; never your own).
+5. **Re-check now** after an old-portal results upload, or wait for the hourly re-check: courses failed in the former department that arrive later are added and cleared.
+6. **When a student moves again.** A correction or a transfer not for underperformance takes the clearance out of force (the courses are owed again). **Carry forward to <programme>** (reason required) keeps them cleared on the student's programme now; then check the courses marked *Required by the current programme*. A student whose level was put back by a correction reads *For review: the step-down was reversed*.
+7. **Download CSV** for the record the owner asked for (27 columns, at most 5,000 rows, on the export log).
+
+A graduated student's clearance is kept as it was (`TCL_GRADUATED`). Old-portal movers with no transfer recorded must first be restored (§3.1.4, Restore). The owner's open questions: Q1 (levels from the approval document for restored and late transfers: yes by default), Q2 (the old portal's transfer list: not supplied), Q3 (deferred courses: left as they are).
+
+> **Screenshot Required:** Transfer carry-over clearance — `/transfer-clearance` — the Needs review tab with its flags, and a transfer's Record the ground form after a preview.
 
 ### 3.3 Exams and Records
 
@@ -1315,6 +1337,20 @@ exceptions; the mark stays on its sheet as history. Issued transcripts and state
 examined, and the student's change history on Student Edit lists every removal. For a Senate-approved graduate the approved CGPA
 and class of degree stay.
 
+**3.11.11 Transfer carry-over clearance: investigate, re-check, ask (V789).** Status: IMPLEMENTED (`docs/transfer-carry-over-clearance.md`). The owner's word: the Director of ICT investigates a case where the portal wrongly kept a student's former-department carry-overs after a transfer for academic underperformance, without authority to alter results or override academic approvals.
+
+```text
+Students
+ → Transfer carry-over clearance   (/transfer-clearance)
+```
+
+- **Read** every transfer and its courses, flags and history (*Needs review* shows what is missing: the ground, the step-down, a course for review).
+- **Re-check now** (the whole desk) or **Re-check this student** (one transfer): a dry run first, then **Apply**. It lists completed transfers not yet on the desk and adds the courses found since (a late result, a course the old portal's upload brought) to the clearances officers have already recorded. It records no ground and decides nothing.
+- **Ask** an officer, with a reason of ten characters or more: *Ask for a correction* on a course (clear it, including a course the student owes that the rule did not find; or restore it), *Ask for a revocation*, or *Ask an officer to look again*. Each request has a reference `TCR-YYYY-NNNNN`, waits on the desk's panel *Corrections asked for* for the Academic Office or the Registry, and may be withdrawn by you while it waits. The same request is not asked twice (`TCL_REQUEST_OPEN`).
+- **Not yours** (`TCL_OFFICE`, 403): recording the ground, clearing or restoring a course, revoking, carrying forward, deciding a request. A transfer you prepare (a swap, a bulk transfer) is made as before, but its ground is not recorded: the form does not show the section, and a bulk file's Transfer Ground column is ignored (`"clearance": {"skipped": "TCL_OFFICE"}`).
+
+The hourly re-check (`TransferClearanceWatch`, §5) runs the same re-check as the system.
+
 ### 3.12 Super Administrator and System Administrator
 
 `super` shares the Platform dashboard with `ict`; `admin` has its own home, the **Administrator Dashboard** — `/admin` (the institutional read model with a Scope row — The University / each faculty — re-cutting tiles Students, Result sets past Senate, Collected this session, Fees outstanding; the "Academic pipeline" donut with links Chase the chain / To Senate / Unraised sheets; the "Money" table; "By faculty" bars), plus Go-Live Readiness and the Institutional Overview.
@@ -1440,6 +1476,16 @@ The Registrar dashboard's note that the NDPA Compliance Audit Return is due on 3
 | 7 | Close the registration; settle the credits of decisions | `/summer`; `/finance/summer-fees` | as 1; bursar | The examinations cannot be opened while the window is open |
 | 8 | Date the examinations, tell the registered, open the examinations, release the sheets | `/summer` → Period and acts | as 1 | Refused while a paid course is unverified, unless an override is recorded |
 
+### 4.11 Transfers for academic underperformance (V789)
+
+| # | Act | Screen | Office | Notes |
+|---|---|---|---|---|
+| 1 | Once, after V789 is applied: work the transfers V789 listed | `/transfer-clearance` → Needs review | academic / registrar / dregistrar / super | Those whose record shows a step-down first; a page of ticked rows at once under one Senate minute; voluntary ones *Not for academic underperformance* |
+| 2 | Each transfer as it is approved: tick *Academic underperformance* on the form | the swap, restore and IDT final-approval forms; the bulk template's Transfer Ground | as 1 | Recorded in the same act; a transfer made without it waits on the desk |
+| 3 | After each old-portal results upload | `/transfer-clearance` → Re-check now | as 1, or ict | Or leave it to the hourly re-check |
+| 4 | Decide the Director of ICT's requests | `/transfer-clearance` → Corrections asked for | as 1 | Never one's own |
+| 5 | Old-portal movers with no transfer recorded | Restore a transfer approved on the old portal (single or bulk, with Transfer Ground, Approval Reference and Level Before Transfer) | as 1 | Owner question Q2: the old portal's list is not supplied |
+
 ---
 
 ## 5. Configuration guide
@@ -1491,6 +1537,7 @@ Every configurable item found in the audit, in one table. "Screen" means an admi
 | Deferment application fee (`people.deferment_setting.fee`) | Fee Setup → Deferment · application fee (`PUT /api/v1/deferments/settings`) | Bursar | ₦10,000 | Zero waives the fee |
 | Deferment limits and reasons (`people.deferment_setting`, `deferment_reason`) | `PUT /api/v1/deferments/settings` (limits); migration (reasons) | Registry; ICT | max 2 sessions; extension on; remind 14 d; overdue after 30 d; 9 reasons | No screen for the limits or the reasons |
 | Deferment clock (`moaum.deferments.cron`) | property | ICT | `0 20 6 * * *` Africa/Lagos | — |
+| Transfer carry-over clearance re-check (`moaum.transfer-clearance.sweep-cron`, `moaum.transfer-clearance.enabled`; V789) | property | ICT | `0 35 * * * *` Africa/Lagos; enabled `true` | Hourly: lists completed transfers not yet on the desk and adds the courses found since to recorded clearances; the integration tests set `enabled=false` |
 | Clearance units and purposes | migration | ICT | 8 units; 8 purposes | — |
 | Document policies (`credentials.document_policy`) | `/credentials/documents/settings` | registrar, dregistrar, academic, super | five kinds (§2.14) | Number prefix `^[A-Z]{2,6}$` |
 | Document templates (`credentials.document_template`) | same | same | v1 per kind | Issued documents keep their version; the admission letter prints with the version in force |

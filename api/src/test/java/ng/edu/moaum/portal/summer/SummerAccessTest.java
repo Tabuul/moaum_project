@@ -134,6 +134,15 @@ class SummerAccessTest {
         assertThat(SummerAccess.verifiedByWord(null)).isEmpty();
     }
 
+    /** V789 (review C36): every evidence the database stores (ck of registration.summer_selection_evidence, CLEARED_BY_TRANSFER since
+     *  V789) has its words in the selections CSV's Result evidence column, the queue screen's words (lib/summer.ts EVIDENCE_WORD) */
+    @Test
+    void everyEvidenceTheDatabaseStoresHasItsWordsInTheCsv() {
+        assertThat(SummerReviewController.EVIDENCE).containsOnlyKeys("RESULT_FAILED", "RESULT_PASSED", "RESULT_AWAITED", "NO_RESULT", "CLEARED_BY_TRANSFER");
+        assertThat(SummerReviewController.EVIDENCE).containsEntry("CLEARED_BY_TRANSFER", "Cleared by a transfer: not owed")
+                .containsEntry("NO_RESULT", "No result on record");
+    }
+
     private static List<String> paths(Set<? extends ConstraintViolation<?>> violations) {
         return violations.stream().map(c -> c.getPropertyPath().toString()).toList();
     }

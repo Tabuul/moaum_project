@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NO_FILTER, attemptCode, attemptWord, attemptsWords, carrySummary, filterRows, groupRows, historyByCourse, levelsOf, openingView, outcomeWords, RESULT_WORD, selection, type CarryRow, type HistoryRow } from "./carry-over.ts";
+import { NO_FILTER, OWED, STATUS_KIND, STATUS_WORD, attemptCode, attemptWord, attemptsWords, carryOversOffMenu, carrySummary, filterRows, groupRows, historyByCourse, levelsOf, openingView, outcomeWords, RESULT_WORD, selection, tickable, type CarryRow, type HistoryRow } from "./carry-over.ts";
 
 const row = (code: string, level: number, sem: number, status: CarryRow["status"], extra: Partial<CarryRow> = {}): CarryRow => ({
   course_id: `id-${code}`, course_code: code, shown_code: code, title: `Title ${code}`, units: 3, level, course_semester: sem, both_semesters: false,
@@ -105,4 +105,43 @@ test("V771: a course's attempts sit under the course as the catalogue holds it n
   const g = historyByCourse(taken);
   assert.deepEqual(g.map((c) => [c.course_code, c.title]), [["CSC 301", "Database Systems"], ["MTH 302", "Real Analysis I"]]);
   assert.deepEqual(g[0].attempts.map((a) => a.title), ["Data Structures", "Database Systems"]);
+});
+
+test("V789: a carry-over a transfer cleared reads CLEARED BY TRANSFER (ok), is not owed and cannot be ticked", () => {
+  assert.equal(STATUS_WORD.CLEARED_BY_TRANSFER, "CLEARED BY TRANSFER");
+  assert.equal(STATUS_KIND.CLEARED_BY_TRANSFER, "ok");
+  assert.ok(!OWED.includes("CLEARED_BY_TRANSFER"));
+  const cleared = row("XA 101", 100, 1, "CLEARED_BY_TRANSFER", { reason: "Cleared by your transfer (TCL/2026/000014): not required in your new programme" });
+  assert.equal(cleared.selectable, false);
+  assert.equal(tickable(cleared), false);
+  assert.deepEqual(filterRows([cleared], NO_FILTER), []);
+  assert.equal(filterRows([cleared], { ...NO_FILTER, view: "ALL" }).length, 1);
+});
+
+test("V789: a course a transfer cleared carries the clearance's reference in its history; one passed since carries none", () => {
+  const rows: HistoryRow[] = [
+    { course_code: "XA 101", title: "Mechanics", session: "2024/2025", semester: 1, grade: "F", result: "FAILED", owed: false, cleared_by: "TCL/2026/000014" },
+    { course_code: "XA 101", title: "Mechanics", session: "2025/2026", semester: 1, grade: "F", result: "FAILED", owed: false, cleared_by: "TCL/2026/000014" },
+    { course_code: "MTH 302", title: "Real Analysis I", session: "2024/2025", semester: 2, grade: "F", result: "FAILED", owed: false, cleared_by: null },
+    { course_code: "MTH 302", title: "Real Analysis I", session: "2025/2026", semester: 2, grade: "C", result: "PASSED", owed: false },
+  ];
+  const g = historyByCourse(rows);
+  assert.deepEqual(g.map((c) => [c.course_code, c.owed, c.cleared_by]), [["XA 101", false, "TCL/2026/000014"], ["MTH 302", false, null]]);
+  // "Cleared since" lists only what a pass cleared; the transfer's are listed apart
+  assert.deepEqual(g.filter((c) => !c.owed && !c.cleared_by).map((c) => c.course_code), ["MTH 302"]);
+});
+
+test("V789 (C10): a carry-over on the draft that today's menu no longer lists is shown and counted — not one added, declared, dropped or taken off", () => {
+  const e = (offeringId: string, entryType: string, extra: Record<string, unknown> = {}) => ({ offeringId, entryType, status: "REGISTERED", studentAdded: false, addedAs: null as string | null, ...extra });
+  const entries = [
+    e("o701", "CARRYOVER"),                                    // cleared by a transfer after it was placed (kept: ICT Support's ticket)
+    e("o711", "CARRYOVER"),                                    // still owed: on the menu
+    e("o720", "DEFERRED"),                                     // a deferred course no longer listed
+    e("o730", "CARRYOVER", { studentAdded: true }),            // the student added it: the form lists it as its own
+    e("o740", "CARRYOVER", { addedAs: "CARRY_OVER_DECLARED" }),
+    e("o750", "CARRYOVER", { status: "DROPPED" }), e("o760", "CARRYOVER", { status: "WITHDRAWN" }),
+    e("o770", "CURRENT"),
+  ];
+  assert.deepEqual(carryOversOffMenu(entries, new Set(["o711", "o770"])).map((x) => x.offeringId), ["o701", "o720"]);
+  assert.deepEqual(carryOversOffMenu(null, new Set()), []);
 });

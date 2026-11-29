@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BASIS_WORD, CATEGORIES, CATEGORY_WORD, COURSE_REASON_WORD, DECISION_WORD, DESK_VIEWS, EVIDENCE_WORD, INCOMPLETE_RESULTS_WORD, NOT_ELIGIBLE_WORD, REGISTRATION_CATEGORY_WORD,
-  VERIFICATIONS, VERIFICATION_WORD, VIA_WORD,
+  QUEUE_PARAMS, VERIFICATIONS, VERIFICATION_WORD, VIA_WORD,
   asTakenWord, boxesOf, camelKeys, categoriesOf, categoryPill, categoryWord, chunk, countsLine, courseReasonWord, courseSemesterWord, courseStatusWords, cardTitle,
   decisionPreview, deskHref, deskReads, deskView, dispositionName, evidenceTone, evidenceWord, failedInWord, feeFormula, filterPool, groupByLevel, incompleteResultsNote,
   isOwed, lastSessions, maySetSummer, naira, nextStep, notEligibleRefusal, notEligibleWord, paymentStateWords, pickFilters, pageOf, periodForSentence, periodForWord, periodWords,
@@ -140,6 +140,13 @@ test("the evidence words, for each thing the results can say", () => {
   assert.equal(evidenceWord(null), "");
   assert.equal(evidenceTone("RESULT_PASSED"), "warn");
   assert.equal(evidenceTone("RESULT_FAILED"), "info");
+  // V789: a failed course a transfer cleared — not owed, for the Office to decide
+  assert.equal(EVIDENCE_WORD.CLEARED_BY_TRANSFER, "Cleared by a transfer: not owed");
+  assert.equal(evidenceWord("CLEARED_BY_TRANSFER"), "Cleared by a transfer: not owed");
+  assert.equal(evidenceTone("CLEARED_BY_TRANSFER"), "warn");
+  assert.deepEqual(Object.keys(EVIDENCE_WORD), ["RESULT_FAILED", "RESULT_PASSED", "RESULT_AWAITED", "NO_RESULT", "CLEARED_BY_TRANSFER"]);
+  // the queue's evidence filter keeps the new word (the API filters on it as text)
+  assert.deepEqual(pickFilters({ evidence: "CLEARED_BY_TRANSFER" }, QUEUE_PARAMS), { evidence: "CLEARED_BY_TRANSFER" });
 });
 
 test("a course the student selected is never called a carry-over", () => {

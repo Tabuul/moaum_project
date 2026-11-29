@@ -1132,6 +1132,17 @@ public class ResultsService {
                             absent ? BigDecimal.ZERO : c.points(), absent ? "ABSENT" : c.outcome(), counted || absent, c.units()));
                 }
             }
+            /* V789's review (C11): a failure on this sheet of a course a transfer for academic underperformance cleared as of this period
+               (a whole-course line, the sheet at or after the transfer's effective period and in or after the session the course was
+               cleared in: carryovers_at's own rule) is not owed — no CO: for it in the remark and no "Carryover" standing for it alone.
+               The mark, the F, the units and the GPA stay exactly as they are */
+            if (!failedHere.isEmpty()) {
+                java.util.Set<String> clearedHere = repo.clearedAsOf(e.getKey(), session, sem, failedHere);
+                if (!clearedHere.isEmpty()) {
+                    failedHere.removeIf(clearedHere::contains);
+                    failed = !failedHere.isEmpty();
+                }
+            }
             BigDecimal gpa = units == 0 ? null : points.divide(BigDecimal.valueOf(units), 2, RoundingMode.HALF_UP);
             // a semester with a result missing (V421) or held for the Senate (V422) is incomplete: never a pass, and nothing is
             // pronounced on it

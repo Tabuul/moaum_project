@@ -14,7 +14,7 @@ holds that part of the record, at the moment the tab is opened.
 | Admission | `admissions.candidate` and its CAPS row, `admissions.application`, `admissions.fee_reference`, `admissions.programme_change_request`, `people.transfer_application`, `people.document` |
 | Level progression | the level of each session from `people.enrolment` and `registration.course_registration`; every change of level, programme or status from the audit trail (`audit.entries`, which keeps the whole row before and after each change); `people.cohort_decision`; `people.status_change`; `people.deferment` |
 | Course registration | every `registration.course_registration` with its courses, and every `registration.registration_reset`, which keeps each version a reset replaced |
-| Results | `assessment.student_results`, `assessment.student_gpa`, `registration.carryovers` |
+| Results | `assessment.student_results`, `assessment.student_gpa`, `registration.carryovers`, `registration.carryover_history` (V666), `registration.transfer_clearance_of_student` (V789) |
 | Fees and payments | every `finance.payment_reference` (school fees and every other purpose) with the gateway's last word; each session's school fees from `finance.payment_position`; `finance.refund`, `finance.overpayment_decision`, `finance.old_payment_withdrawn`, `finance.wallet_entry`; the Bursary's payment reallocations (`/finance/payment-swaps/of/{id}`) |
 | Hostel | `hostel.history`, `hostel.event` |
 | Clearance | `clearance.process` with its items, and the per-purpose `clearance.item` rows |
@@ -39,6 +39,22 @@ straight to **Results** and **Payments**.
 - **Results.** A result is shown as published. A course with no sheet reads *Not yet submitted*; a sheet not yet through
   approval reads *Awaiting approval*; a published sheet the student is not on reads *No result*. A missing result is never
   shown as a zero or a fail, and an unpublished result prints no scores.
+
+## Transfer carry-over clearance (V789)
+
+*24 Nov 2026.* The Results tab shows how a transfer for academic underperformance cleared the student's former-department carry-overs
+([transfer-carry-over-clearance.md](transfer-carry-over-clearance.md)), the indication the owner asked for on the student record:
+
+- **Panel "Transfer carry-over clearance"**, shown when the student has any clearance: each with its reference (`TCL/YYYY/NNNNNN`), its
+  state in words, the former and new programme, the levels (previous → new), the Senate or committee reference and the date applied,
+  and its courses: each with its verdict in words, *Restored* when an officer put the obligation back, and *Outside the effective
+  period* when it no longer stands. A clearance no longer in force (the student moved since) is shown with its state, not hidden.
+- **Carry-over history.** A row a transfer cleared carries a pill "Cleared by transfer TCL/…" (the history's new `cleared_by`).
+- **Courses still owed** reads `registration.carryovers`, which leaves out a cleared course while the clearance is in force.
+
+The API is the Results section's: `GET /api/v1/student/students/{id}/full/results` gains `transferClearance` (every clearance of the
+student, every line, with `standing`), and its `carryHistory` rows carry `cleared_by`. It is held to the reader's bound like the rest of
+the section. The desk itself, with the acts, is **Transfer carry-over clearance** (`/transfer-clearance`).
 
 ## Who reads what
 

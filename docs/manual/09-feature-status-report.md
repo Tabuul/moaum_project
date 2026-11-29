@@ -543,6 +543,9 @@ Every row of every dossier's implementation-status table (A–G), de-duplicated 
 | Student notifications | NOT IMPLEMENTED | None | |
 | `TRANSFERRED_OUT` status | CONFIGURED BUT UNUSED | Not used by the pipeline | The student stays ACTIVE with a new programme |
 | Transfer fee setting | IMPLEMENTED | `FinanceController.java:238-256` | NULL until set; a code comment says ₦10,000 default, the screen says none |
+| Former-department carry-overs cleared after a transfer for academic underperformance with a level step-down (V789; not in the counts of §2.1): the ground recorded by an officer with the Senate or committee reference, the step-down recorded (never inferred), one decision a course, cleared wherever carry-overs count, graduation's outstanding courses included | IMPLEMENTED | `db/V789`; `transfers/TransferClearanceController.java`, `TransferGround.java`; `app/transfer-clearance/` | As `docs/transfer-carry-over-clearance.md` specifies it. Results, grades, GPA, CGPA, registrations other than a draft's carry-over entries, transfers and level decisions are never changed; a registration of a cleared course with no result still makes graduation wait |
+| The ground on the transfer forms (single and bulk swap, restore, the IDT final approval with **Step the level down to**, the bulk template's Transfer Ground and Level Before Transfer) | IMPLEMENTED | `ProgrammeSwapController.java`, `TransferController.java`, `TransferBatchController.java`; `components/transfer/GroundFields.tsx` | Recorded in the same transaction as the transfer; a refusal after the transfer never undoes it |
+| Existing transfers classified on a review screen; the Director of ICT's requests decided by an academic office; the hourly re-check | IMPLEMENTED | `registration.transfer_clearance_discover`, `_sweep`, `_request`, `_decide_request`; `TransferClearanceWatch.java` | Ambiguous cases are listed for review and never cleared. Not in V789: the old portal's transfer list (owner question Q2: not supplied, its movers are restored first) and a former programme's deferred courses (Q3: left as they are) |
 
 ### 3.23 Academic structure and the course catalogue (dossier D7)
 
@@ -946,7 +949,7 @@ The rows of this section are not in the counts of §2.1, which cover §3.1 to §
 | Roster, queue and report, scoped to the department or the faculty, with CSV on the export log | IMPLEMENTED | `registration.summer_roster`, `summer_queue`, `summer_report`; `SummerReportController.java`; `SummerRoster.tsx`, `SummerReports.tsx` | Filters by faculty, department, programme, level (the Summer level), category, state, payment and registration status |
 | Printed Summer Semester Registration Confirmation | IMPLEMENTED | `registration.summer_confirmation`; `app/student/summer/confirmation/pdf/route.ts` | QR only once registered |
 | A paid Summer course the Director of ICT removes is flagged for the Academic Office, and a Summer decision's removal cannot be undone | IMPLEMENTED | `trg_summer_removal_noted`, `trg_summer_removal_held` | |
-| Carry-over clearance by the Summer (Rule A) | NOT IMPLEMENTED | — | Comes after V779 (V778 is reserved for it) |
+| Rule A, the carry-over clearance of a transfer for academic underperformance | IMPLEMENTED (V789) | §3.22 | Came after V779 as V789: a cleared course leaves the Summer pool, its evidence reads `CLEARED_BY_TRANSFER`, and a live selection of it is flagged for the Academic Office; no money moves |
 | Reversal of a decision on a paid course; a credit applied automatically to the next Summer's fee | NOT IMPLEMENTED | — | Owner question Q3; the existing credit mechanics |
 | A failed SIWES course re-sat in the Summer; the College programmes kept out | NOT IMPLEMENTED / as today | — | Owner questions Q1 and Q2 |
 

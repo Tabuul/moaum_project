@@ -11,13 +11,17 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 import ng.edu.moaum.portal.shared.AuditContextHolder;
+import ng.edu.moaum.portal.shared.DeadlockRetry;
 import ng.edu.moaum.portal.shared.DomainRuleViolation;
 import ng.edu.moaum.portal.shared.NotFound;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -44,10 +48,13 @@ class TransferController {
 
     private final JdbcClient jdbc;
     private final ng.edu.moaum.portal.shared.OfficeScope scope;
+    /** V789's review (C14): the approval's own transaction, run again whole on a passing clash */
+    private final TransactionTemplate tx;
 
-    TransferController(JdbcClient jdbc, ng.edu.moaum.portal.shared.OfficeScope scope) {
+    TransferController(JdbcClient jdbc, ng.edu.moaum.portal.shared.OfficeScope scope, PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
         this.scope = scope;
+        this.tx = new TransactionTemplate(transactions);
     }
 
     private static String actingOffice() {
@@ -159,7 +166,7 @@ class TransferController {
 
     /** V734: an approval may carry the approver's comment (kept in the history), and names the state the approver read, so a second press
      *  — or a desk that moved meanwhile — never approves the next stage */
-    public record Approve(@Size(max = 600) String note, @Size(max = 20) String expectedState) {
+    public record Approve(@Size(max = 600) String note, @Size(max = 20) String expectedState, @Valid TransferGround ground) {
     }
 
     private static UUID me(Authentication auth) {
@@ -467,6 +474,10 @@ class TransferController {
         out.put("history", history);
         out.put("payments", paymentsMade(id));
         out.put("legacy", legacy(id));
+        // V789: the levels of the new programme and the student's own, so the final approval can step the level down on the transfer
+        out.put("toLevels", jdbc.sql("SELECT x FROM unnest(people.programme_levels(:p)) x ORDER BY x").param("p", str(r.get("to_programme_code")))
+                .query(Integer.class).list());
+        out.put("currentLevel", student.get("current_level"));
         return out;
     }
 
@@ -541,10 +552,15 @@ class TransferController {
         return rows.get(0);
     }
 
+    /** an approval at the desk holding the application. V789's review (C14): a transaction of its own, run again whole on a passing clash
+     *  (DeadlockRetry) — the clearance's savepoint at the final approval lets a deadlock through rather than answer it as a refusal */
     @PostMapping("/api/v1/transfers/{id}/approve")
     @PreAuthorize(APPROVERS)
-    @Transactional
     Map<String, Object> approve(@PathVariable UUID id, @Valid @RequestBody(required = false) Approve body) {
+        return DeadlockRetry.run(() -> tx.execute(st -> approveOnce(id, body, st)));
+    }
+
+    private Map<String, Object> approveOnce(UUID id, Approve body, TransactionStatus st) {
         lock(id);
         Map<String, Object> row = stageOf(id);
         String state = str(row.get("state"));
@@ -561,6 +577,23 @@ class TransferController {
                     new DomainRuleViolation.Remedy("The current department approves once the student has paid toward the transfer fee, here or on the old portal; "
                             + "each later office approves in turn, and the Academic office's final approval waits until the fee is paid in full.", "Registry"));
         }
+        // V789: the ground of the transfer (for academic underperformance, with the Senate or committee reference) and the level it steps the
+        // student down to, at the Academic Office's final approval: the office and the fields first, then the level written on the
+        // application (registration.transfer_clearance_idt_level: recommended_level, which approve_transfer applies; never the level desk,
+        // whose correction relabels the session's registrations) — all before the transfer is effected
+        TransferGround ground = body == null ? null : body.ground();
+        boolean grounded = TransferGround.given(ground);
+        Integer stepTo = ground == null ? null : ground.newLevel();
+        if (grounded) {
+            TransferGround.before(jdbc, ground);
+        }
+        if ((grounded || stepTo != null) && !"REG_OK".equals(state)) {
+            throw new DomainRuleViolation("TCL_GROUND_STAGE", "The ground is recorded at the Academic Office's final approval.",
+                    new DomainRuleViolation.Remedy("Record it on Transfer carry-over clearance once the transfer is effected.", "Academic Office"));
+        }
+        if (stepTo != null) {
+            jdbc.sql("SELECT registration.transfer_clearance_idt_level(:id, :l)::text").param("id", id).param("l", stepTo).query(String.class).single();
+        }
         String passed = deskWords(id);
         if (body != null && body.note() != null && !body.note().isBlank()) {
             // V734: the approver's comment, kept in the history by the state change's own trigger (people.transfer_event)
@@ -573,7 +606,18 @@ class TransferController {
                 + (now == null ? (("EFFECTED".equals(next)) ? ". Your new programme now stands on your record." : ".") : " and is now with " + now + ".")
                 + " You will be told at each stage.");
         tellDesk(id);
-        return Map.of("id", id, "state", next);
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("id", id);
+        out.put("state", next);
+        if (grounded && "EFFECTED".equals(next)) {
+            // V789: the clearance recorded with the transfer; its refusal never undoes the transfer (the answer says why)
+            out.put("clearance", TransferGround.at(jdbc, st, "IDT", id, ground, null, null));
+        }
+        if (grounded || stepTo != null) {
+            out.put("recommendedLevel", jdbc.sql("SELECT recommended_level FROM people.transfer_application WHERE id = :id").param("id", id)
+                    .query().singleRow().get("recommended_level"));
+        }
+        return out;
     }
 
     /** any desk currently holding the application may decline it, with the reason on the record (payment not required) */

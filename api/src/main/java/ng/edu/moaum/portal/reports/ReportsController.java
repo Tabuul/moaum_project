@@ -147,7 +147,8 @@ class ReportsController {
 
     /** Outstanding carryovers, as at now: for every active student, a course whose LATEST published attempt is
      *  an F is still carried; grouped by faculty, programme and course so the office sees the re-sit load. Set-based
-     *  (one pass over published sheets), not per-student. */
+     *  (one pass over published sheets), not per-student. V789: nor a course a transfer cleared (registration.cleared_carryover_set:
+     *  the whole course, or a last failure before the transfer's effective period), as registration.carryovers reads it. */
     @GetMapping("/carryovers")
     @PreAuthorize(ENROLMENT_READERS)
     @Transactional(readOnly = true)
@@ -169,7 +170,7 @@ class ReportsController {
                      WHERE r.status IN ('APPROVED','LOCKED') AND ls.outcome IN ('GRADED', 'ABSENT')
                 ),
                 latest AS (
-                    SELECT DISTINCT ON (student_id, course) student_id, course, title, units, points, programme, faculty
+                    SELECT DISTINCT ON (student_id, course) student_id, course, title, units, points, programme, faculty, ses, sem
                       FROM attempts ORDER BY student_id, course, ses DESC, sem DESC
                 )
                 """;
@@ -177,14 +178,14 @@ class ReportsController {
         String scopeWhere = sc == null ? "" : sc.departmentName() != null ? " AND programme = ANY(:progs::text[])" : " AND faculty = :fac";
         var rowsQ = jdbc.sql(cte + """
                 SELECT faculty, programme, course, title, max(units) AS units, count(*) AS students
-                  FROM latest WHERE points = 0 AND NOT registration.is_elective_for(student_id, course)""" + scopeWhere + """
+                  FROM latest WHERE points = 0 AND NOT registration.is_elective_for(student_id, course)""" + CLEARED + scopeWhere + """
 
                  GROUP BY faculty, programme, course, title
                  ORDER BY faculty, programme, course
                 """);
         var tallyQ = jdbc.sql(cte + """
                 SELECT count(*) AS carried, count(DISTINCT student_id) AS students
-                  FROM latest WHERE points = 0 AND NOT registration.is_elective_for(student_id, course)""" + scopeWhere);
+                  FROM latest WHERE points = 0 AND NOT registration.is_elective_for(student_id, course)""" + CLEARED + scopeWhere);
         if (sc != null && sc.departmentName() != null) {
             // a Postgres array literal, each name quoted (a programme name may carry a comma)
             String progs = sc.programmeNames().stream()
@@ -200,6 +201,12 @@ class ReportsController {
         return withScope(Map.of("session", session, "rows", rows, "totals", totals,
                 "distinctStudents", tally.getOrDefault("students", 0L)), sc);
     }
+
+    /** V789: a course a transfer cleared is not carried (the coverage predicate of registration.carryover_attempts) */
+    private static final String CLEARED = """
+
+                   AND NOT EXISTS (SELECT 1 FROM registration.cleared_carryover_set() k WHERE k.student_id = latest.student_id AND k.course_code = latest.course
+                                     AND (k.whole_course OR (latest.ses, latest.sem) < (k.cut_session, k.cut_semester)))""";
 
     /** Revenue confirmed for a session: student fees and applicant fees, by category. */
     @GetMapping("/revenue")

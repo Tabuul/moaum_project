@@ -220,6 +220,12 @@ class MeController {
         return portal.carryoverHistory(id(auth));
     }
 
+    /** V789: the former-department carry-overs a transfer cleared — the clearances in force, with the courses each cleared */
+    @GetMapping("/transfer-clearance")
+    Map<String, Object> transferClearance(Authentication auth) {
+        return portal.transferClearance(id(auth));
+    }
+
     /** V663: the carry-overs ticked, by course id — each judged and added by the engine, each answered */
     public record CarryOversIn(@NotBlank String session, @Min(1) @Max(3) int semester,
                                @jakarta.validation.constraints.NotEmpty @Size(max = 60) List<@jakarta.validation.constraints.NotNull UUID> courses) {

@@ -10,11 +10,16 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import ng.edu.moaum.portal.shared.AuditContextHolder;
+import ng.edu.moaum.portal.shared.DeadlockRetry;
 import ng.edu.moaum.portal.shared.NotFound;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,8 +46,11 @@ class TransferBatchController {
 
     private final JdbcClient jdbc;
     private final tools.jackson.databind.ObjectMapper json;
+    /** V789's review (C14): the batch's own transaction, run again whole on a passing clash */
+    private final TransactionTemplate tx;
 
-    TransferBatchController(JdbcClient jdbc, tools.jackson.databind.ObjectMapper json) {
+    TransferBatchController(JdbcClient jdbc, tools.jackson.databind.ObjectMapper json, PlatformTransactionManager transactions) {
+        this.tx = new TransactionTemplate(transactions);
         this.jdbc = jdbc;
         this.json = json;
     }
@@ -100,18 +108,59 @@ class TransferBatchController {
                           Boolean validRowsOnly, @Size(max = 40) String kind) {
     }
 
-    /** the batch made: the rows checked again, a programme swap made at once for each valid row, every row kept with its result */
+    /** the batch made: the rows checked again, a programme swap made at once for each valid row, every row kept with its result. V789's
+     *  review (C14): a transaction of its own, run again whole on a passing clash (DeadlockRetry) — the clearance's savepoint lets a
+     *  deadlock through rather than answer it as a refusal */
     @PostMapping
     @PreAuthorize(PREPARERS)
-    @Transactional
     Map<String, Object> prepare(@Valid @RequestBody Prepare body) {
-        Object made = parse(jdbc.sql("SELECT people.prepare_transfer_batch(CAST(:r AS jsonb), :s, :why, :ref, :f, :partial, :kind)::text")
-                .param("r", json.writeValueAsString(body.rows())).param("s", blank(body.session()), Types.VARCHAR).param("why", body.reason().trim())
-                .param("ref", blank(body.approvalRef()), Types.VARCHAR).param("f", blank(body.filename()), Types.VARCHAR)
-                .param("partial", Boolean.TRUE.equals(body.validRowsOnly()))
-                .param("kind", restoring(body.kind()) ? "APPROVED_TRANSFER_RESTORED" : "ACADEMIC_TRANSFER").query(String.class).single());
-        Object id = made instanceof Map<?, ?> m ? m.get("id") : null;
-        return one(UUID.fromString(String.valueOf(id)));
+        String rows = json.writeValueAsString(body.rows());
+        return DeadlockRetry.run(() -> tx.execute(st -> {
+            Object made = parse(jdbc.sql("SELECT people.prepare_transfer_batch(CAST(:r AS jsonb), :s, :why, :ref, :f, :partial, :kind)::text")
+                    .param("r", rows).param("s", blank(body.session()), Types.VARCHAR).param("why", body.reason().trim())
+                    .param("ref", blank(body.approvalRef()), Types.VARCHAR).param("f", blank(body.filename()), Types.VARCHAR)
+                    .param("partial", Boolean.TRUE.equals(body.validRowsOnly()))
+                    .param("kind", restoring(body.kind()) ? "APPROVED_TRANSFER_RESTORED" : "ACADEMIC_TRANSFER").query(String.class).single());
+            Object id = made instanceof Map<?, ?> m ? m.get("id") : null;
+            UUID batch = UUID.fromString(String.valueOf(id));
+            Map<String, Object> clearance = clearance(batch, body.rows(), st);
+            Map<String, Object> out = one(batch);
+            if (clearance != null) out.put("clearance", clearance);
+            return out;
+        }));
+    }
+
+    /** V789: the template's "Transfer Ground" column (UNDERPERFORMANCE, with the row's Approval Reference or the batch's) and the restore
+     *  template's "Level Before Transfer", recorded as each prepared row's carry-over clearance (registration.transfer_clearance_classify_batch)
+     *  when the office records a ground (the Academic Office, the Registrar, the Deputy Registrar, the Super Administrator); a refusal is
+     *  said on its row and never undoes the transfer. For a batch another office prepared (the Director of ICT) the columns are not read,
+     *  and the answer says so where a row carries a ground; null when there is nothing to say. A passing clash is thrown on, so the
+     *  whole call is run again (review C14) */
+    private Map<String, Object> clearance(UUID batch, List<Map<String, Object>> rows, TransactionStatus st) {
+        String office = AuditContextHolder.current().map(c -> c.actorOffice()).orElse("");
+        if (!TransferClearanceController.CLASSIFIERS.contains(office)) {
+            return rows.stream().anyMatch(TransferBatchController::carriesGround) ? new LinkedHashMap<>(Map.of("skipped", "TCL_OFFICE")) : null;
+        }
+        Object sp = st.createSavepoint();
+        try {
+            String text = jdbc.sql("SELECT registration.transfer_clearance_classify_batch(:b)::text").param("b", batch).query(String.class).single();
+            st.releaseSavepoint(sp);
+            return TransferGround.json(text);
+        } catch (org.springframework.dao.DataAccessException e) {
+            st.rollbackToSavepoint(sp);
+            return TransferGround.refusedUnlessPassing(e);   // review C14: a passing clash is thrown on, the whole call run again
+        }
+    }
+
+    /** whether an uploaded row fills the "Transfer Ground" column (by its key or its label, as people.transfer_cell reads it) */
+    static boolean carriesGround(Map<String, Object> row) {
+        for (Map.Entry<String, Object> e : row.entrySet()) {
+            String key = e.getKey() == null ? "" : e.getKey().trim().toLowerCase().replaceAll("[^a-z0-9]+", "_");
+            if ("transfer_ground".equals(key) && e.getValue() != null && !String.valueOf(e.getValue()).isBlank()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** the batches, the latest first, with how their swaps stand */

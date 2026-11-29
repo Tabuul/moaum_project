@@ -48,6 +48,7 @@ This volume describes who may do what on the portal **as the code enforces it to
    7. [Students and applicants](#77-students-and-applicants)
    8. [Services, housing, library, security, health](#78-services-housing-library-security-health)
    9. [The Summer Semester](#79-the-summer-semester)
+   10. [Transfer carry-over clearance](#710-transfer-carry-over-clearance-v789)
 8. [Appendix: guard constants referenced in this volume](#8-appendix-guard-constants-referenced-in-this-volume)
 
 ---
@@ -668,7 +669,7 @@ No scope in code: a Faculty Officer can open and confirm any faculty's list by U
 
 #### 3.3.12 Transfers (`transfers`)
 
-Readers: hod, academic, registrar, dregistrar, dvc, vc, ict, admin, super. Approve/decline (`APPROVERS` = hod, registrar, dregistrar, academic, super) is stage-checked: APPLIED → paid **and** the HOD of the *from* department (or super); FROM_OK → the HOD of the *to* department; TO_OK → registrar or dregistrar; REG_OK → academic. Paper cases (`OFFICERS`): academic, registrar, dregistrar, super. Committee review (`SAIC`: academic, registrar, dregistrar, dvc, super), Senate (registrar, dregistrar, vc, dvc, super), withdraw and effect (academic, registrar, dregistrar, ict, super) exist in the API **without a screen**.
+Readers: hod, academic, registrar, dregistrar, dvc, vc, ict, admin, super. Approve/decline (`APPROVERS` = hod, registrar, dregistrar, academic, super) is stage-checked: APPLIED → paid **and** the HOD of the *from* department (or super); FROM_OK → the HOD of the *to* department; TO_OK → registrar or dregistrar; REG_OK → academic. Paper cases (`OFFICERS`): academic, registrar, dregistrar, super. Committee review (`SAIC`: academic, registrar, dregistrar, dvc, super), Senate (registrar, dregistrar, vc, dvc, super), withdraw and effect (academic, registrar, dregistrar, ict, super) exist in the API **without a screen**. **V789:** the Academic Office's final approval (REG_OK) may carry the transfer's ground (*For academic underperformance*, with the Senate or committee reference and a note) and **Step the level down to**; the ground is recorded only by academic, registrar, dregistrar and super (`TCL_OFFICE`, 403, checked before anything is written), and the ground or the level only at REG_OK (`TCL_GROUND_STAGE`). The clearance itself is §3.3.29.
 
 #### 3.3.13 Learning materials (`lms`), library (`library`), SIWES (`siwes`)
 
@@ -822,6 +823,20 @@ The Summer's endpoints are not in the generated matrix of §3.2, which predates 
 | Read the fee statements, collections and credits | bursar, studentaccounts, super, academic, registrar, dregistrar, ict (`FEE_READERS`) | |
 | Select, take back, pay, write a note, read the card, reconcile one's own selections, print the confirmation | student (own), `OFFICE_student` | The database checks that the selection is the student's own (`SUMMER_NOT_YOURS`). In ICT Support's read-only view of a student's portal the writes, including the reconcile, are refused 403 `SUPPORT_VIEW_READ_ONLY` |
 | Take a paid Summer course off the registration | ict, super (Course Registration Correction, §3.3.10) | Without a mark the selection is flagged `ENTRY_REMOVED` for the Academic Office; undoing a removal a Summer decision made is refused (`SUMMER_REMOVAL_HELD`) |
+
+#### 3.3.29 Transfer carry-over clearance (`transfers`, V789)
+
+The clearance's endpoints are not in the generated matrix of §3.2, which predates them; this is their rule. The guards are in `transfers/TransferClearanceController`: **readers** (`READERS`) academic, registrar, dregistrar, super, ict, hod and dean; **deciders** (`DECIDERS`) academic, registrar, dregistrar and super; **requesters** (`REQUESTERS`) ict and super; **re-checkers** (`RECHECKERS`) the deciders and ict. The database checks the acting office again on every act (`registration.transfer_clearance_may`) and refuses another with 403 (`TCL_OFFICE`, `TCL_REQUEST_OFFICE`, `TCL_RECHECK_OFFICE`), never 422. A Head of Department reads only the transfers into or out of the department, and a Dean those into or out of the faculty (`OfficeScope`): a list is held to that unit, and a transfer outside it is refused (`TCL_SCOPE`, 422: "That transfer is not in your department."). The rule itself is `docs/transfer-carry-over-clearance.md`.
+
+| Act | Offices | Rule |
+|---|---|---|
+| Read the desk, one transfer's clearance and the requests; download the CSV | `READERS`, each held to its scope | HOD: the department's transfers, either side; Dean: the faculty's; the others: every transfer. The CSV holds at most 5,000 rows (`TCL_EXPORT_SIZE`) and is recorded on the export log |
+| Record the ground (one transfer after a preview, or the ticked rows of a page at once: 50 a page on the desk, 200 a call through the API); link a level decision or state the approval's levels; correct the effective period; clear a course or restore its obligation; clear a course the student owes that the rule did not find; revoke; carry forward | `DECIDERS` | A reason or note of ten characters or more (`TCL_REASON`), and the Senate or committee reference for *For academic underperformance* (`TCL_REFERENCE`). Nothing is changed for a graduated student (`TCL_GRADUATED`) |
+| Decide a request of the Director of ICT (approve, or decline with a note) | `DECIDERS` | **By person, in SQL**: the officer who asked never decides it, whatever offices they hold (`TCL_REQUEST_OWN`) |
+| Ask for a correction (clear or restore a course, revoke, look again); withdraw a request while it waits | `REQUESTERS` | One waiting request of each kind on a course (`TCL_REQUEST_OPEN`); a request is withdrawn only by the officer who made it (`TCL_REQUEST_NOT_YOURS`) |
+| **Re-check now** (the desk) or **Re-check this student**: a dry run, then Apply | `RECHECKERS` | Applies only what officers have recorded: lists the completed transfers not yet on the desk, evaluates the cleared clearances again, adds the courses found since. The hourly job runs it as the system, with the Academic Office as its office |
+| Record the ground on a transfer form: the programme swap, the bulk swap, the restoration of an approved transfer, the IDT final approval, the bulk transfer's Transfer Ground and Level Before Transfer columns | academic, registrar, dregistrar, super | Checked before the transfer is written (`TCL_OFFICE`, 403, refuses the whole request); the forms show the section to these offices only. The other offices that prepare a swap (ict, pgschool, pgsecretary) or a bulk transfer (ict) still make the transfer, with no ground: a bulk file's two columns are then ignored, and where a row fills Transfer Ground the answer says so (`"clearance": {"skipped": "TCL_OFFICE"}`) |
+| Read one's own cleared courses (`GET /api/v1/me/transfer-clearance`) | student (own) | Only the clearances in force, with their standing cleared courses |
 
 ---
 
@@ -1103,6 +1118,12 @@ Each table lists what the group **may do**, what it may **read only**, and what 
 |---|---|---|
 | **Academic Office, Registrar, Deputy Registrar (AA), Super Administrator:** set the Summer's period and course ceiling; identify; authorise; tell; verify selections (Confirm, Not outstanding, Reject, Reopen), ask a student, reconcile with results; open the Summer's examinations and release its sheets, with an override where a paid course is unverified. **Bursar, Students Account Officer, Super Administrator:** state the Summer fees and delete a draft. **Bursar and Super Administrator only:** publish and withdraw the fees; settle the credits a decision makes (Refunded or Applied) and reopen one settled in error. **Student:** select courses from the pool, take back an unpaid course, pay, answer the Office's question, print the confirmation | **Head of Department** (the department's students, queue, report and classes), **Dean** (the faculty's), **Bursar, Students Account Officer, Director of ICT, VC, DVC** (the Summer desk, as they are scoped) | Anyone but the setters: verify, set the period, authorise or open the examinations. The Bursary: decide a selection. The Students Account Officer: publish or withdraw a fee, or settle or reopen a credit (403; the database refuses a credit settled in any other office as well, `SUMMER_CREDIT_OFFICE`). The Academic Office: publish a fee or settle a credit. A reader: see a selection outside its scope (404). The Director of ICT: undo a removal a Summer decision made (`SUMMER_REMOVAL_HELD`). A student: decide eligibility, or the pool |
 
+### 7.10 Transfer carry-over clearance (V789)
+
+| May do | Read only | May not |
+|---|---|---|
+| **Academic Office, Registrar, Deputy Registrar (AA), Super Administrator:** record a transfer's ground and step-down (on the desk or on the transfer form), correct its courses and its effective period, revoke, carry forward, decide the Director of ICT's requests (never their own), re-check. **Director of ICT (and the Super Administrator):** re-check, ask for a correction, withdraw their own request. **Student:** read their own cleared courses | **Head of Department** (the transfers into or out of the department), **Dean** (the faculty's), **Director of ICT** (every transfer) | The Director of ICT: record a ground, clear or restore a course, revoke, carry forward or decide a request (403 `TCL_OFFICE`). A Head of Department or a Dean: decide anything, or open a transfer outside the unit (`TCL_SCOPE`). Anyone: change a result, a grade, the GPA or CGPA, a registration other than a draft's carry-over entries, a transfer or a level decision through the desk; change a clearance once the student has graduated (`TCL_GRADUATED`) |
+
 ---
 
 ## 8 Appendix: guard constants referenced in this volume
@@ -1131,6 +1152,7 @@ Each table lists what the group **may do**, what it may **read only**, and what 
 | `SummerController.FEE_SETTERS` / `FEE_APPROVERS` / `FEE_READERS` | bursar, studentaccounts, super / bursar, super / bursar, studentaccounts, super, academic, registrar, dregistrar, ict |
 | `DefermentsController.DESK` | hod, dean, facultyofficer, academic, registrar, dregistrar, records, pgschool, pgsecretary, provost, collegesecretary, super, admin |
 | `TransferController.APPROVERS` | hod, registrar, dregistrar, academic, super |
+| `TransferClearanceController.READERS` / `DECIDERS` / `REQUESTERS` / `RECHECKERS` (V789) | academic, registrar, dregistrar, super, ict, hod, dean / academic, registrar, dregistrar, super / ict, super / academic, registrar, dregistrar, super, ict |
 | `ClearanceController.SIGNERS` | academic, registrar, dregistrar, dean, hod, bursar, library, services, housing |
 | `AllocationController.ALLOCATORS` | hod, dean, academic, dregistrar, registrar, admin, super |
 | `ResultsController.READERS` | academic, registrar, dregistrar, dvc, vc, records, dean, hod, exams, facultyexams, facultyofficer, lecturer, ict, admin, super |

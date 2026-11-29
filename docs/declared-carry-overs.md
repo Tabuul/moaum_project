@@ -27,7 +27,8 @@
   - saving the selection without it lets it go (`registration.student_choose`);
   - a reset clears it (`registration.student_reset`);
   - add and drop drops it (`registration.student_drop`).
-  - A carry-over the results state stays, as before, and is never dropped.
+  - A carry-over the results state stays, as before, and is never dropped, unless a transfer for academic underperformance cleared it
+    (V789, below): such an entry comes off a draft by itself and may be dropped from a registration the student may still change.
 - **What still waits for its result.**
   - a course whose score sheet is on the portal and not yet published;
   - a result held (withheld, malpractice);
@@ -47,6 +48,19 @@ V611 restates five functions from their current definitions:
 - `registration.student_choose` (V518's), `registration.student_reset` (V491's) and `registration.student_drop` (V380's).
 
 `registration.entry.added_as` now also admits `CARRY_OVER_DECLARED`.
+
+## A transfer for academic underperformance (V789)
+
+*24 Nov 2026.* A student who moved department or programme for academic underperformance, with the level stepped down, no longer owes
+the former department's carry-overs once the ground and the step-down are recorded
+([transfer-carry-over-clearance.md](transfer-carry-over-clearance.md)). Two points touch declaring:
+
+- **A course a transfer cleared is not declarable.** `registration.course_context`'s declared set leaves out a course the clearance
+  covers (the whole course, or a registration before the transfer's effective period of one the new programme requires). It falls into
+  the courses awaiting a result, which are unchanged, and the carry-over picker lists it as *CLEARED BY TRANSFER*.
+- **A course with no result is not cleared.** The clearance covers only owed courses: a published F or absence with no pass since. A
+  course registered before the transfer with no result on the portal is not a registration obligation (the menu never places it), so a
+  transfer neither finds nor clears it, and it stays declarable here exactly as before. For graduation it still waits for its result.
 
 ## Tests
 

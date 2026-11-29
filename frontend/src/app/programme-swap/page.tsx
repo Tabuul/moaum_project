@@ -2,6 +2,8 @@ import { api } from "@/lib/api";
 import { Shell, type Me } from "@/components/proto/Shell";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import type { Faculty, Mismatch, PlacementConflict, Swap } from "@/lib/programme-swap";
+import { sessionRows } from "@/lib/sessions-server";
+import { currentSession } from "@/lib/sessions";
 import { ProgrammeSwap, type Summary } from "./ProgrammeSwap";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +23,7 @@ export default async function ProgrammeSwapPage({ searchParams }: { searchParams
   const sw = new URLSearchParams(scopeQs);
   sw.delete("refresh");
   for (const k of ["status", "session", "from", "to", "level", "kind", "fromDate", "toDate", "q"]) if (s(k) && (k !== "status" || tab === "swaps")) sw.set(k, s(k));
-  const [me, summary, structure, mismatches, swaps, conflicts] = await Promise.all([
+  const [me, summary, structure, mismatches, swaps, conflicts, sessions] = await Promise.all([
     api<Me>("/api/v1/iam/me"),
     api<Summary>(`/api/v1/programme-swaps/summary?${scopeQs.toString()}`),
     api<{ faculties: Faculty[] }>("/api/v1/programme-swaps/structure"),
@@ -29,6 +31,8 @@ export default async function ProgrammeSwapPage({ searchParams }: { searchParams
     tab === "swaps" ? api<Swap[]>(`/api/v1/programme-swaps?${sw.toString()}`) : Promise.resolve(null),
     // V669: the old-portal uploads' programmes kept against a recorded placement
     tab === "conflicts" ? api<{ rows: PlacementConflict[]; open: number }>(`/api/v1/programme-swaps/placement-conflicts?status=${encodeURIComponent(s("cstatus") || "ALL")}`) : Promise.resolve(null),
+    // V789: the University's current session — a bulk swap into an earlier one is recorded late, as the single swap's is
+    tab === "desk" ? sessionRows() : Promise.resolve([]),
   ]);
   const filters: Record<string, string> = {};
   for (const k of ["fac", "dept", "prog", "class", "review", "q", "level", "status", "session", "from", "to", "kind", "fromDate", "toDate", "page"]) if (s(k)) filters[k] = s(k);
@@ -39,7 +43,8 @@ export default async function ProgrammeSwapPage({ searchParams }: { searchParams
           mismatches={mismatches && mismatches.ok ? mismatches.data : null} swaps={swaps && swaps.ok ? swaps.data : null}
           problem={mismatches && !mismatches.ok ? mismatches.problem : swaps && !swaps.ok ? swaps.problem : conflicts && !conflicts.ok ? conflicts.problem : null}
           conflicts={conflicts && conflicts.ok ? conflicts.data.rows : null}
-          actingOffice={me.ok ? me.data.activeOffice ?? null : null} generatedBy={me.ok ? me.data.name ?? null : null} />
+          actingOffice={me.ok ? me.data.activeOffice ?? null : null} generatedBy={me.ok ? me.data.name ?? null : null}
+          currentSession={summary.data.lateBefore ?? (sessions.length ? currentSession(sessions) : null)} />
       ) : <ProblemNotice problem={summary.problem} />}
     </Shell>
   );

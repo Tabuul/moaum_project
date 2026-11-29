@@ -18,7 +18,7 @@ Senate and fee (V070, `/transfers`), stays as it is.
    - S/N, Student Matriculation Number, JAMB Number, Student Name;
    - Old Faculty Code, Old Department Code, Old Programme Code, Old Level;
    - New Faculty Code, New Department Code, New Programme Code, New Level;
-   - Effective Session, Effective Semester, Transfer Type, Reason, Approval Reference, Remarks.
+   - Effective Session, Effective Semester, Transfer Type, Transfer Ground (V789), Reason, Approval Reference, Remarks.
 2. **Upload.** Upload the filled file (Excel or CSV). Every row is checked (`people.transfer_upload_check`) and previewed:
    - the counts: total, valid, valid with points to look at, invalid, and the invalid rows that are on a duplicated student;
    - the table, which puts the current department on the record beside the old department the file states.
@@ -65,13 +65,48 @@ A swap sets the student's programme and level and nothing else:
 
 A matriculation number that must follow the move is corrected separately, under Matriculation Correction (V579).
 
+## Transfer Ground: a transfer for academic underperformance (V789)
+
+*24 Nov 2026.* A row's swap is an academic transfer, one of the three transfer sources of
+[Transfer carry-over clearance](transfer-carry-over-clearance.md): when the move is for academic underperformance and the level is
+stepped down, the carry-overs of the former department stop being owed. The template carries the ground in its own column.
+
+- **Transfer Ground** (`transfer_ground`), right after Transfer Type: the template has 18 columns, written blank.
+  - **UNDERPERFORMANCE** (or ACADEMIC UNDERPERFORMANCE; spaces and dashes are read as `_`): once the row's swap is made, the ground is
+    recorded for it with the row's Approval Reference (else the batch's), the note "Bulk transfer IDT/…: <the row's Reason, else the
+    batch's>", and the row's Effective Semester when it reads 1 or 2. A row moving to a lower New Level carries its step-down on its
+    own record, so it is cleared there and then, unless its Effective Session is earlier than the current session: that swap is
+    recorded late, its levels are the record's on the day and not a step-down by themselves, so it waits on the clearance desk *No
+    step-down on record* for the approval's levels, and its cut is the session's First Semester (*Semester assumed*) unless the row's
+    Effective Semester states it.
+  - Blank, or INTER_DEPARTMENTAL: nothing is recorded; the transfer is listed on the clearance desk for review.
+  - Anything else: the row's swap is made and its result says `TCL_GROUND` ("Transfer Ground reads <value>: leave it blank or write
+    UNDERPERFORMANCE").
+- **Before the upload**, the page warns where Transfer Ground reads UNDERPERFORMANCE with no Approval Reference on the row or the batch
+  ("… the ground will not be recorded"), and on a value it does not know.
+- **After the batch**, each row's result shows its clearance: the state and the courses cleared, or the refusal in words (a missing
+  reference: `TCL_REFERENCE`, with the swap made and the clearance left *Ground not recorded*). A refusal never undoes a row's swap.
+- **Who records it.** The ground is recorded only when the officer who uploads is the Academic Office, the Registrar, the Deputy
+  Registrar or the Super Administrator. For a batch the Director of ICT makes, the column is ignored, the answer says so
+  (`"clearance": {"skipped": "TCL_OFFICE"}`), and the transfers are listed for review.
+- **The restoration upload** (transfers approved on the old portal, V669) gains **Level Before Transfer** after Approved On (20
+  columns). **Old Level** stays the record's current level, which the checks require (`SOURCE_LEVEL_MISMATCH` otherwise); Level Before
+  Transfer is the level the approval says the student held before the transfer. The checks never read it, so it cannot make a row
+  invalid. Filled above the New Level, with Transfer Ground UNDERPERFORMANCE, it records the step-down as *Levels in the approval
+  document* (owner question Q1); the page warns when it is not above the New Level ("…: no step-down is recorded from it"). See
+  [approved-transfer-restored.md](approved-transfer-restored.md).
+
+The answer of `POST /api/v1/transfers/bulk` gains `clearance`: `{classified, rows[{row, studentId, clearanceId, ref, state, cleared,
+code, words}]}`, or `{skipped: "TCL_OFFICE"}`. It is the answer of that request only; afterwards each transfer is read on the clearance
+desk.
+
 ## Who
 
-| | Reads | Transfers | Decides a batch left pending from before V633 |
-|---|---|---|---|
-| Academic Office, Registrar, Deputy Registrar, Super Administrator | yes | yes | yes |
-| Director of ICT | yes | yes | yes |
-| Records | yes | no | no |
+| | Reads | Transfers | Decides a batch left pending from before V633 | Transfer Ground recorded (V789) |
+|---|---|---|---|---|
+| Academic Office, Registrar, Deputy Registrar, Super Administrator | yes | yes | yes | yes |
+| Director of ICT | yes | yes | yes | no: the column is ignored |
+| Records | yes | no | no | no |
 
 ## API
 

@@ -43,7 +43,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>The retry wraps the transaction, never runs inside one: a transaction PostgreSQL has ended is aborted, and nothing more can be done in
  * it. A door that was {@code @Transactional} hands its work to {@link #inTransaction} instead; called inside a transaction already,
  * {@link #run} runs its work once. A database function that catches errors to record a refusal (the bank list's groups and the decision of
- * its withdrawals) lets these three through, so the whole call fails and is run again here.
+ * its withdrawals) lets these three through, so the whole call fails and is run again here; so does a door that catches a failure at a
+ * savepoint to answer it as a refusal (V789's transfer doors, by {@link #passing}).
  */
 public final class DeadlockRetry {
 
@@ -92,8 +93,9 @@ public final class DeadlockRetry {
     }
 
     /** a clash that passes: a deadlock or a serialization failure (Spring's transient errors, 40P01 and 40001 from PostgreSQL), or a lock
-     *  not had in time (55P03, by its SQLSTATE) — never a statement stopped for its time (57014) */
-    static boolean passing(DataAccessException e) {
+     *  not had in time (55P03, by its SQLSTATE) — never a statement stopped for its time (57014). Public since V789's review (C14): a
+     *  door that catches a failure at a savepoint to answer it as a refusal (transfers.TransferGround) throws a passing one on instead */
+    public static boolean passing(DataAccessException e) {
         if (e instanceof QueryTimeoutException) {
             return false;
         }

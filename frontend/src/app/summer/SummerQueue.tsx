@@ -225,6 +225,7 @@ export function SummerQueue({ session, view, filters, page, maySet }: { session:
             <select id="sq-evidence" className="ctl" value={filters.evidence ?? ""} onChange={(e) => nav({ evidence: e.target.value })}>
               <option value="">Any</option><option value="RESULT_FAILED">Confirmed by results (failed)</option><option value="RESULT_PASSED">Result on record: passed</option>
               <option value="RESULT_AWAITED">Result awaited</option><option value="NO_RESULT">No result on record</option>
+              <option value="CLEARED_BY_TRANSFER">{evidenceWord("CLEARED_BY_TRANSFER")}</option>
             </select>
           </Field>
           <Field id="sq-flag" label="Flag" style={{ flex: "0 1 190px" }}>

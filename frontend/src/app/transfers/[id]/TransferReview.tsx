@@ -3,7 +3,10 @@
  *  the student's academic profile, the current and proposed department, faculty and College, the reason, the documents the old portal
  *  holds, what is paid and owed, every decision so far, and Approve (with a comment) or Decline (with the reason, shown to the student),
  *  each confirmed first. The server decides who may act (the HOD, or the College's Dean at a College department; the Registry; the
- *  Academic Office's final approval, which waits for the whole fee). There is no return for correction: the workflow has none. */
+ *  Academic Office's final approval, which waits for the whole fee). There is no return for correction: the workflow has none.
+ *  V789: the final approval may carry the ground (for academic underperformance, with the Senate or committee reference) and the level
+ *  the student is stepped down to, written on the transfer before it is effected, so the former department's carry-overs are cleared
+ *  as it is effected. */
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,6 +20,8 @@ import { notify, notifyProblem } from "@/components/proto/Toast";
 import { bandKind, bandWord, naira } from "@/lib/transfer-fees";
 import { day } from "@/lib/format";
 import { unitLine, type TransferRow } from "../Transfers";
+import { GroundFields } from "@/components/transfer/GroundFields";
+import { NO_GROUND, clearanceOutcomeWords, groundBodyFor, groundValueProblems, type ClearanceAnswer, type GroundValue } from "@/lib/transfer-clearance";
 
 export interface ReviewEvent {
   at: string; from_state: string | null; to_state: string; decision: string; desk: string | null; office: string | null;
@@ -30,6 +35,8 @@ export interface Review {
   history: ReviewEvent[];
   payments: { source: string; reference: string; payref: string | null; item: string | null; amount: number | string; paidOn: string | null; status: string }[];
   legacy: { legacyRef: string | null; appliedOn: string | null; stage: string | null; approvals: string | null; documents: string | null } | null;
+  /** V789: the new programme's levels and the student's level, so the final approval can step the level down on the transfer */
+  toLevels?: number[]; currentLevel?: number | null;
 }
 
 const DESK: Record<string, string> = {
@@ -46,7 +53,7 @@ const OFFICE: Record<string, string> = {
   super: "Super Administrator", student: "Student", ict: "ICT", dvc: "Deputy Vice-Chancellor", vc: "Vice-Chancellor",
 };
 
-export function TransferReview({ review }: { review: Review }) {
+export function TransferReview({ review, office = null, sessions = [] }: { review: Review; office?: string | null; sessions?: string[] }) {
   const router = useRouter();
   const a = review.application;
   const s = review.student;
@@ -55,15 +62,24 @@ export function TransferReview({ review }: { review: Review }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Problem | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  // V789: the ground at the Academic Office's final approval only (stage REG_OK); never at another desk
+  const finalApproval = a.state === "REG_OK";
+  const [ground, setGround] = useState<GroundValue>(NO_GROUND);
+  const [clearance, setClearance] = useState<ClearanceAnswer | null>(null);
+  const currentLevel = review.currentLevel ?? s.current_level;
+  const groundSent = finalApproval ? groundBodyFor(ground, { mode: "IDT" }) : null;
+  const groundBlocks = finalApproval ? groundValueProblems(ground, { mode: "IDT", currentLevel, recommendedLevel: a.recommended_level }) : [];
+  const outcome = clearanceOutcomeWords(clearance);
 
   async function send() {
     if (!act || busy) return;
     if (act === "decline" && !text.trim()) return;
+    if (act === "approve" && groundBlocks.length) return;
     setBusy(true);
     setErr(null);
     try {
       const path = act === "approve" ? "approve" : "decline";
-      const body = act === "approve" ? { note: text.trim() || null, expectedState: a.state } : { why: text.trim() };
+      const body = act === "approve" ? { note: text.trim() || null, expectedState: a.state, ground: groundSent } : { why: text.trim() };
       const r = await fetch(`/api/bff/api/v1/transfers/${encodeURIComponent(a.id)}/${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Reason": reasonHeader(`${act === "approve" ? "Approve" : "Decline"} transfer for ${a.name}`) },
@@ -77,6 +93,7 @@ export function TransferReview({ review }: { review: Review }) {
         return;
       }
       const done = act === "approve" ? `${a.name}'s transfer approved` : `${a.name}'s transfer declined`;
+      if (act === "approve" && j && typeof j === "object" && "clearance" in j) setClearance((j as { clearance: ClearanceAnswer }).clearance);
       setSaid(done);
       notify(done);
       setAct(null);
@@ -94,6 +111,8 @@ export function TransferReview({ review }: { review: Review }) {
         <LinkBtn kind="ghost" href="/transfers">All transfer applications</LinkBtn>
       </div>
       {said ? <Note kind="ok" title={said}>On the record, in your name; the student and the next desk are told.</Note> : null}
+      {outcome ? <Note kind={outcome.kind} title={outcome.words}
+        action={<LinkBtn kind="secondary" size="sm" href={clearance?.id ? `/transfer-clearance/${clearance.id}` : "/transfer-clearance"}>Transfer carry-over clearance</LinkBtn>} /> : null}
       {err ? <ProblemNotice problem={err} /> : null}
 
       <Panel title={a.name} right={<Pil kind={a.state === "DECLINED" ? "bad" : a.state === "EFFECTED" ? "ok" : "info"}>{a.stageLabel ?? a.state}</Pil>}>
@@ -187,7 +206,7 @@ export function TransferReview({ review }: { review: Review }) {
           onClose={() => { if (!busy) setAct(null); }}
           foot={<div className="row row--inline row--tight row--right" style={{ gap: 8 }}>
             <Btn kind="ghost" disabled={busy} onClick={() => setAct(null)}>Cancel</Btn>
-            <Btn kind={act === "approve" ? "go" : "primary"} disabled={busy || (act === "decline" && !text.trim())} onClick={() => void send()}>
+            <Btn kind={act === "approve" ? "go" : "primary"} disabled={busy || (act === "decline" && !text.trim()) || (act === "approve" && groundBlocks.length > 0)} onClick={() => void send()}>
               {busy ? "Saving…" : act === "approve" ? "Approve" : "Decline"}</Btn>
           </div>}>
           <PBody>
@@ -196,6 +215,12 @@ export function TransferReview({ review }: { review: Review }) {
               : <div className="sub2">Declining ends the application. The reason is recorded and shown to the student.</div>}
             <label className="sub2 mt-1" htmlFor="tr-text" style={{ display: "block" }}>{act === "approve" ? "Comment (optional, kept in the history)" : "Reason (required)"}</label>
             <textarea id="tr-text" className="ctl" rows={3} maxLength={600} value={text} onChange={(e) => setText(e.target.value)} style={{ width: "100%" }} />
+            {act === "approve" && finalApproval ? (
+              <div className="mt-2">
+                <GroundFields mode="IDT" office={office} value={ground} onChange={setGround} idPrefix="tr-gr" sessions={sessions}
+                  currentLevel={currentLevel} toLevels={review.toLevels} recommendedLevel={a.recommended_level} fromLevel={a.from_level} />
+              </div>
+            ) : null}
           </PBody>
         </Modal>
       ) : null}

@@ -5,8 +5,11 @@
 import type { SpilloverQuote } from "./spillover";
 import { shownCode } from "./course-code.ts";
 import { SIWES_LOCK_PILL, SIWES_LOCK_TITLE, siwesLockKind, type SiwesLockKind } from "./siwes.ts";
+import type { StudentClearance } from "./transfer-clearance.ts";
 
-export type CarryStatus = "OUTSTANDING" | "NO_RESULT" | "NO_RECORD" | "AWAITED" | "CLEARED" | "ALREADY_REGISTERED" | "NOT_OWED";
+/** V789: CLEARED_BY_TRANSFER, a former-department carry-over a transfer for academic underperformance (with the level stepped down)
+ *  cleared — always shown, never selectable, the server's reason naming the clearance */
+export type CarryStatus = "OUTSTANDING" | "NO_RESULT" | "NO_RECORD" | "AWAITED" | "CLEARED" | "ALREADY_REGISTERED" | "NOT_OWED" | "CLEARED_BY_TRANSFER";
 
 export interface CarryRow {
   course_id: string; course_code: string; shown_code: string; title: string; units: number; level: number; course_semester: number;
@@ -31,11 +34,12 @@ export interface CarryResult { courseId: string; courseCode?: string; title?: st
 
 export const STATUS_WORD: Record<CarryStatus, string> = {
   OUTSTANDING: "CARRY-OVER", NO_RESULT: "NO RESULT ON PORTAL", NO_RECORD: "NO RECORD ON PORTAL", AWAITED: "RESULT PENDING",
-  CLEARED: "CLEARED", ALREADY_REGISTERED: "ALREADY REGISTERED", NOT_OWED: "NOT A CARRY-OVER",
+  CLEARED: "CLEARED", ALREADY_REGISTERED: "ALREADY REGISTERED", NOT_OWED: "NOT A CARRY-OVER", CLEARED_BY_TRANSFER: "CLEARED BY TRANSFER",
 };
 
 export const STATUS_KIND: Record<CarryStatus, "bad" | "warn" | "grey" | "ok" | "info"> = {
   OUTSTANDING: "bad", NO_RESULT: "warn", NO_RECORD: "warn", AWAITED: "info", CLEARED: "ok", ALREADY_REGISTERED: "info", NOT_OWED: "grey",
+  CLEARED_BY_TRANSFER: "ok",
 };
 
 /** a course the student owes by the record or may declare: what "Only outstanding" shows */
@@ -177,6 +181,16 @@ export function carrySummary(entries: { units: number; level?: number | null; se
   };
 }
 
+/** V789: the carry-overs (and deferred courses) on a draft registration that today's menu no longer lists — a carry-over a transfer
+ *  cleared since it was placed, kept because ICT Support placed it on a ticket, or one no longer owed for another reason. A save keeps
+ *  each (registration.student_choose takes off only the courses the student chose), and the registration counts it, so the form shows
+ *  and counts it too. Not one the student added or declared (the form lists those as its own), not one dropped or taken off. */
+export function carryOversOffMenu<E extends { offeringId: string; entryType: string; status?: string | null; studentAdded?: boolean; addedAs?: string | null }>(
+  entries: E[] | null | undefined, menuIds: Set<string>): E[] {
+  return (entries ?? []).filter((e) => e.status !== "DROPPED" && e.status !== "WITHDRAWN" && (e.entryType === "CARRYOVER" || e.entryType === "DEFERRED")
+    && !e.studentAdded && e.addedAs !== "CARRY_OVER_DECLARED" && !menuIds.has(e.offeringId));
+}
+
 /* ── V666: a carry-over once per course, every attempt kept ── */
 
 /** a course owed now, as registration.carryovers gives it: once each, its last failure, how many failed attempts are owed, the first */
@@ -187,17 +201,17 @@ export type AttemptResult = "PASSED" | "FAILED" | "AWAITED" | "NO_RESULT" | "REG
 /** one attempt of a course the student has failed on a published result (registration.carryover_history); course_code is the
  *  catalogue's key the attempts are grouped under, code_as_taken the code that attempt was taken under where the record keeps one
  *  (V771), title the attempt's own title as taken, course_title the course as the catalogue holds it now (the heading its attempts
- *  sit under, V771) */
+ *  sit under, V771); cleared_by the reference (TCL/…) of the transfer clearance that cleared the course, where one did (V789) */
 export interface HistoryRow {
   course_code: string; title: string; session: string; semester: number; grade: string | null; result: AttemptResult; owed: boolean;
-  code_as_taken?: string | null; course_title?: string | null;
+  code_as_taken?: string | null; course_title?: string | null; cleared_by?: string | null;
 }
 
 /** the code an attempt is shown under: the code it was taken under where the record keeps one, else the course's own */
 export const attemptCode = (h: Pick<HistoryRow, "course_code" | "code_as_taken">) => shownCode(h.code_as_taken ?? h.course_code);
 
-/** what GET /api/v1/me/carryovers/history answers */
-export interface CarryHistory { owed: OwedCourse[]; history: HistoryRow[] }
+/** what GET /api/v1/me/carryovers/history answers; V789: with the student's transfer clearances in force */
+export interface CarryHistory { owed: OwedCourse[]; history: HistoryRow[]; transferClearance?: StudentClearance | null }
 
 export const RESULT_WORD: Record<AttemptResult, string> = {
   PASSED: "Passed", FAILED: "Failed", AWAITED: "Result awaited", NO_RESULT: "No result on the portal", REGISTERED: "Registered, no result yet",
@@ -222,13 +236,15 @@ export function attemptWord(h: HistoryRow): string {
 }
 
 /** the history by course, in the order given: each course with every attempt, owed now or cleared — headed by the course as the
- *  catalogue holds it now (an older reader without course_title gives the first attempt's title); each attempt keeps its own */
-export function historyByCourse(rows: HistoryRow[]): { course_code: string; title: string; owed: boolean; attempts: HistoryRow[] }[] {
-  const out = new Map<string, { course_code: string; title: string; owed: boolean; attempts: HistoryRow[] }>();
+ *  catalogue holds it now (an older reader without course_title gives the first attempt's title); each attempt keeps its own.
+ *  V789: cleared_by, the transfer clearance that cleared the course (null for one passed since, or owed) */
+export function historyByCourse(rows: HistoryRow[]): { course_code: string; title: string; owed: boolean; cleared_by: string | null; attempts: HistoryRow[] }[] {
+  const out = new Map<string, { course_code: string; title: string; owed: boolean; cleared_by: string | null; attempts: HistoryRow[] }>();
   for (const r of rows) {
-    const c = out.get(r.course_code) ?? { course_code: r.course_code, title: r.course_title ?? r.title, owed: r.owed, attempts: [] };
+    const c = out.get(r.course_code) ?? { course_code: r.course_code, title: r.course_title ?? r.title, owed: r.owed, cleared_by: null, attempts: [] };
     c.attempts.push(r);
     c.owed = c.owed || r.owed;
+    c.cleared_by = c.cleared_by ?? r.cleared_by ?? null;
     out.set(r.course_code, c);
   }
   return [...out.values()];

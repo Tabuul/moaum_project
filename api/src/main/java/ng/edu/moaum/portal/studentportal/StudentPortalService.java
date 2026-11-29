@@ -1284,7 +1284,16 @@ public class StudentPortalService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("owed", repo.carryovers(id));
         out.put("history", repo.carryoverHistory(id));
+        out.put("transferClearance", repo.transferClearance(id));   // V789
         return out;
+    }
+
+    /** V789: the former-department carry-overs a transfer cleared (registration.transfer_clearance_of_student, the student's view): the
+     *  clearances in force, each with the courses it cleared that stand */
+    @Transactional(readOnly = true)
+    public Map<String, Object> transferClearance(UUID id) {
+        student(id);
+        return repo.transferClearance(id);
     }
 
     /** V663: the carry-over picker — every earlier course of the student, with what it is now (registration.carry_over_candidates):

@@ -401,7 +401,8 @@ record at or above that level needs none.
 - the level desk (ICT Support, the Students Account Officer, the Academic Office, the Registry), or the Academic Office's student
   edit page: **Change/correct level** to the lower level, with the reason and the ticket;
 - the transfer committee's recommended level (the Senate Admissions Committee's review), which the transfer's approval and its
-  effecting write on the record, and which Free from the queue now honours;
+  effecting write on the record, and which Free from the queue now honours; since V789 also the level the Academic Office states at
+  the transfer's final approval, written to the same recommended level (below);
 - the level of a programme swap or a bulk transfer (a lower level there needs the row's reason, V587).
 
 For a student who changed department, the step down sets the level-reached cohort where the record falls behind the entry cohort,
@@ -450,6 +451,29 @@ What follows for the 566, compared with the same data before V730:
   normal→SP1 ×2.
 - The Registry should look at the 34 records two or more levels behind their entry cohort (some may be stale), and the 46 now at
   the spillover limit; a level or a spillover year is set on the level desk.
+
+## A step down for weak results and the former department's carry-overs (V789, 24 November 2026)
+
+A student who moves department or programme for academic underperformance, with the level stepped down, no longer registers the
+carry-overs of the former department once an officer records the ground (with the Senate or committee reference) and the step-down is
+on record. See [transfer-carry-over-clearance.md](transfer-carry-over-clearance.md). The step-down is a recorded fact, never inferred,
+and the level desk takes part in it as follows:
+
+- **An inter-departmental transfer's step-down is recorded on the transfer, not here.** The Academic Office states the new level at
+  the final approval (*Step the level down to*). It is written to the application's recommended level, which the approval applies to
+  the record as it always has, with no change to any registration. A **Change/correct level** on this desk would instead carry the
+  new level into every registration of the session still at the old level, approved and locked ones with results included (V641's
+  carry, above), and relabel history. Use the transfer's final approval for a transfer's step-down.
+- **A correction made here before or after a transfer is linked on the clearance desk, never by itself.** On **Transfer carry-over
+  clearance**, the officer recording the ground may link a `LEVEL_CORRECTION` decision of this desk (new level below the previous one,
+  made by an officer) as the step-down: one made after the transfer was completed with no other move of the student between them, or
+  one made before it in the session the transfer took effect in, setting exactly the level the transfer placed the student at. The
+  desk lists the decisions that cannot be linked, with why.
+- **A progression is never a step-down,** and a later correction that takes the student back to the level before the transfer, or
+  above, reverses the step-down: at the next evaluation (the hourly re-check at the latest) the clearance goes back for review and the
+  former department's carry-overs are owed again until an officer decides.
+- **The carry-overs shown here follow.** The level panel's *courses still owed* (`registration.carryovers`) leaves out a course a
+  transfer cleared while the clearance is in force.
 
 ## Tests
 

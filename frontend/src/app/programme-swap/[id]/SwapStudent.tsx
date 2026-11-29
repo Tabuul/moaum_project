@@ -8,6 +8,8 @@
  * V669: the kind "Approved transfer restored (old portal)" restores a transfer approved on the old portal — the programme left, the
  * session it took effect, the date and the old portal's reference recorded with it, an application left in the transfer queue to the
  * same programme withdrawn; no new application, fee or approval, and the matriculation number untouched.
+ * V789: an academic transfer and a restored one may carry their ground (for academic underperformance, with the Senate or committee
+ * reference), recorded in the same act, so the former department's carry-overs are cleared once the level is stepped down.
  */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -20,6 +22,8 @@ import { words } from "@/lib/full-record";
 import { TargetPicker, type Target } from "../TargetPicker";
 import { ProgrammeHistory } from "../ProgrammeHistory";
 import { swapPost } from "../swap-call";
+import { GroundFields } from "@/components/transfer/GroundFields";
+import { NO_GROUND, clearanceOutcomeWords, groundBodyFor, groundValueProblems, lateSwap, type ClearanceAnswer, type GroundMode, type GroundValue } from "@/lib/transfer-clearance";
 
 export interface StudentView {
   student: { id: string; surname: string; other_names: string; matric_no: string | null; jamb_reg_no: string | null; admission_no: string | null; status: string;
@@ -27,6 +31,9 @@ export interface StudentView {
     programme_code: string; programme: string | null; category: string | null; dept_code: string | null; department: string | null; faculty_code: string | null;
     faculty: string | null; levels: number[] | null; programme_type: string | null };
   session: string; sessions: string[];
+  /** V789: the session a swap made today is recorded late before (registration.transfer_clearance_late_before), where the API sends it;
+   *  else the University's current session (session above), which a session transition keeps one with the calendar's */
+  lateBefore?: string | null;
   history: Record<string, unknown>[];
   openTransfer: { state: string; to_programme_code: string; applied_at: string } | null;
   pendingSwap: { id: string; swap_ref: string; to_programme: string; to_level: number; prepared_at: string } | null;
@@ -49,13 +56,23 @@ export function SwapStudent({ view, faculties, actingOffice, restoreInitially = 
   // V669: the old portal's transfer, when it is restored
   const restoring = kind === "APPROVED_TRANSFER_RESTORED";
   const [prior, setPrior] = useState({ from: s.programme_code, session: "", semester: "", approvedOn: "", reference: "" });
-  const [restored, setRestored] = useState<RestoreDone | null>(null);
+  const [restored, setRestored] = useState<(RestoreDone & { clearance?: ClearanceAnswer }) | null>(null);
   const programmes = faculties.flatMap((f) => f.departments.flatMap((d) => d.programmes.map((p) => ({ code: p.code, name: p.name, dept: d.name }))))
     .sort((a, b) => a.name.localeCompare(b.name));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<"check" | "confirm" | null>(null);
   const [check, setCheck] = useState<RestoreCheck | null>(null);
-  const [done, setDone] = useState<{ id: string; swap_ref: string } | null>(null);
+  const [done, setDone] = useState<{ id: string; swap_ref: string; clearance?: ClearanceAnswer } | null>(null);
+  // V789: the ground of an academic transfer or a restored one; a swap is recorded late when its effective session is before the current one
+  const [ground, setGround] = useState<GroundValue>(NO_GROUND);
+  const groundMode: GroundMode | null = restoring ? "RESTORE" : kind === "ACADEMIC_TRANSFER" ? "SWAP" : null;
+  // the database's reading (lib lateSwap): its own session where the API sends it, else the University's current session
+  const late = lateSwap(session, view.lateBefore ?? view.session);
+  const placedLevel = target.level ? Number(target.level) : null;
+  const groundSent = groundMode ? groundBodyFor(ground, { mode: groundMode, late, placedLevel }) : null;
+  const groundBlocks = groundMode ? groundValueProblems(ground, { mode: groundMode, late, currentLevel: s.current_level, placedLevel }) : [];
+  const clearance = done?.clearance ?? restored?.clearance ?? null;
+  const outcome = clearanceOutcomeWords(clearance);
   const signals = view.signals ? signalWords({ matric_segment: view.signals.matric_segment, programme_segment: view.signals.programme_segment,
     registration_dept: view.signals.registration?.dept ?? null, registration_dept_name: view.signals.registration?.department ?? null,
     registration_share: view.signals.registration?.share ?? null, admitted_programme: view.signals.admitted?.code ?? null, admitted_programme_name: view.signals.admitted?.name ?? null,
@@ -81,14 +98,15 @@ export function SwapStudent({ view, faculties, actingOffice, restoreInitially = 
       if (restoring) {
         const r = await swapPost<RestoreDone>("/restore-transfer", { studentId: s.id, toProgramme: target.programme, toLevel: Number(target.level), session: session || null,
           fromProgramme: prior.from || null, transferSession: prior.session || null, transferSemester: prior.semester ? Number(prior.semester) : null,
-          approvedOn: prior.approvedOn || null, reference: prior.reference.trim() || null, reason }, `Approved transfer restored for ${s.matric_no ?? s.id}: ${target.programme} at ${target.level}`);
+          approvedOn: prior.approvedOn || null, reference: prior.reference.trim() || null, reason, ground: groundSent }, `Approved transfer restored for ${s.matric_no ?? s.id}: ${target.programme} at ${target.level}`);
         if (!r.ok) { notifyProblem(r.problem); return; }
         setRestored(r.data);
         notify(r.data.recordOnly ? "The transfer approved on the old portal is recorded; the student's placement stands" : `Approved transfer restored (${r.data.swapRef}): the student is on ${target.programme} at ${target.level} Level`);
         router.refresh();
         return;
       }
-      const r = await swapPost<{ id: string; swap_ref: string }>("", { studentId: s.id, toProgramme: target.programme, toLevel: Number(target.level), session: session || null, kind, reason },
+      const r = await swapPost<{ id: string; swap_ref: string; clearance?: ClearanceAnswer }>("", { studentId: s.id, toProgramme: target.programme, toLevel: Number(target.level), session: session || null, kind, reason,
+        ground: groundSent },
         `Programme swap made for ${s.matric_no ?? s.id}: ${target.programme} at ${target.level}`);
       if (!r.ok) { notifyProblem(r.problem); return; }
       setDone(r.data);
@@ -127,6 +145,8 @@ export function SwapStudent({ view, faculties, actingOffice, restoreInitially = 
         {restored.withdrawnApplication ? " The application left in the transfer queue is withdrawn." : ""} New transfer applications: {restored.transferApplicationsCreated}. Matriculation number unchanged{restored.matricNo ? ` (${restored.matricNo})` : ""}.</Note> : null}
       {done ? <Note kind="ok" title={`Programme swap ${done.swap_ref} completed`} action={<LinkBtn kind="primary" size="sm" href={`/programme-swap?tab=swaps&status=COMPLETED&q=${encodeURIComponent(done.swap_ref)}`}>See the swap</LinkBtn>}>
         The placement has moved: the record reads the new programme and level, the old placement stays in the programme history below, and the student is told.</Note> : null}
+      {outcome ? <Note kind={outcome.kind} title={outcome.words}
+        action={<LinkBtn kind="secondary" size="sm" href={clearance?.id ? `/transfer-clearance/${clearance.id}` : "/transfer-clearance"}>Transfer carry-over clearance</LinkBtn>} /> : null}
 
       <div className="grid grid--2">
         <Panel title="Current record" right="FROM">
@@ -185,6 +205,8 @@ export function SwapStudent({ view, faculties, actingOffice, restoreInitially = 
                     </div>
                   </>
                 ) : null}
+                {groundMode ? <GroundFields mode={groundMode} office={actingOffice} value={ground} onChange={setGround} idPrefix="sw-gr"
+                  sessions={view.sessions.filter((x) => !view.session || x <= view.session)} currentLevel={s.current_level} placedLevel={placedLevel} late={late} /> : null}
                 <Field id="sw-reason" label="Reason" hint="Required, ten characters at least; kept on the swap and the audit trail" full>
                   <textarea id="sw-reason" className="ctl" rows={2} value={reason} onChange={(e) => setReason(e.target.value)}
                     placeholder={restoring ? "e.g. Transfer approved by Senate on the old portal; the migration put the student back in the department left"
@@ -238,8 +260,8 @@ export function SwapStudent({ view, faculties, actingOffice, restoreInitially = 
             <div className="row mt-3">
               <Btn kind="ghost" disabled={!!busy} onClick={() => setCheck(null)}>Cancel</Btn>
               <Btn kind="primary" busy={busy === "confirm"} busyLabel={restoring ? "Restoring the approved transfer…" : "Processing programme swap…"}
-                disabled={!check.ok || !!busy || reason.trim().length < 10 || !!done || !!restored} onClick={confirm}
-                title={reason.trim().length < 10 ? "Give the reason first" : undefined}>{restoring ? (check.restore?.recordOnly ? "Record the approved transfer" : "Restore approved transfer") : "Confirm programme swap"}</Btn>
+                disabled={!check.ok || !!busy || reason.trim().length < 10 || !!done || !!restored || groundBlocks.length > 0} onClick={confirm}
+                title={reason.trim().length < 10 ? "Give the reason first" : groundBlocks.length ? groundBlocks[0] : undefined}>{restoring ? (check.restore?.recordOnly ? "Record the approved transfer" : "Restore approved transfer") : "Confirm programme swap"}</Btn>
             </div>
           </PBody>
         </Panel>

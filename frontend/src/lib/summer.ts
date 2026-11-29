@@ -13,7 +13,8 @@ export type Tone = "grey" | "info" | "ok" | "bad" | "warn";
 /** the four stored states of a selection (registration.summer_selection.state) */
 export type Verification = "PENDING_VERIFICATION" | "CONFIRMED_OUTSTANDING" | "NOT_OUTSTANDING" | "REJECTED";
 export type VerifiedVia = "RESULTS" | "AUTHORISATION" | "OFFICER" | "ELECTIVE_POOL";
-export type Evidence = "RESULT_FAILED" | "RESULT_PASSED" | "RESULT_AWAITED" | "NO_RESULT";
+/** V789: CLEARED_BY_TRANSFER, a failed course a transfer for academic underperformance cleared — not owed, and not "no result" either */
+export type Evidence = "RESULT_FAILED" | "RESULT_PASSED" | "RESULT_AWAITED" | "NO_RESULT" | "CLEARED_BY_TRANSFER";
 export type SummerBasis = "CARRY_OVER" | "AUTHORISED" | "STUDENT_SELECTED" | "ELECTIVE";
 export type ReviewFlag = "PASSED_ON_RECORD" | "EVIDENCE_CHANGED" | "ENTRY_REMOVED";
 
@@ -390,13 +391,15 @@ export const EVIDENCE_WORD: Record<Evidence, string> = {
   RESULT_PASSED: "Result on record: passed",
   RESULT_AWAITED: "Result awaited",
   NO_RESULT: "No result on record",
+  CLEARED_BY_TRANSFER: "Cleared by a transfer: not owed",
 };
 export function evidenceWord(e: string | null | undefined): string {
   return e ? EVIDENCE_WORD[e as Evidence] ?? e : "";
 }
-/** a pass on record against a selection is the Office's concern, a failure is what it rests on */
+/** a pass on record against a selection is the Office's concern, a failure is what it rests on; V789: a course a transfer cleared
+ *  is the Office's to decide too (Not outstanding, or Confirm when the student takes it by choice) */
 export function evidenceTone(e: string | null | undefined): Tone {
-  return e === "RESULT_FAILED" ? "info" : e === "RESULT_PASSED" ? "warn" : "grey";
+  return e === "RESULT_FAILED" ? "info" : e === "RESULT_PASSED" || e === "CLEARED_BY_TRANSFER" ? "warn" : "grey";
 }
 
 /** the registration category by how the course came in — never "Carry-over" for a course the student selected */
@@ -759,7 +762,7 @@ export const REPORT_PARAMS = REPORT_KEYS;
 
 const ALLOWED: Record<string, string[] | "number" | "text"> = {
   state: ["PENDING_VERIFICATION", "CONFIRMED_OUTSTANDING", "NOT_OUTSTANDING", "REJECTED", "ANY"],
-  evidence: ["RESULT_FAILED", "RESULT_PASSED", "RESULT_AWAITED", "NO_RESULT"],
+  evidence: ["RESULT_FAILED", "RESULT_PASSED", "RESULT_AWAITED", "NO_RESULT", "CLEARED_BY_TRANSFER"],
   flag: ["REVIEW", "CLARIFICATION"],
   basis: ["CARRY_OVER", "AUTHORISED", "STUDENT_SELECTED", "ELECTIVE"],
   paid: ["PAID", "UNPAID"],

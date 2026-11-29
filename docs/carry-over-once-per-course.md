@@ -59,7 +59,28 @@ Nothing is deleted or rewritten. Registrations, sheets and scores stay as they a
 ## Not changed
 
 - **Old-portal registrations in both semesters.** On the 21 October copy, 2,259 first-semester courses were registered in both semesters of 2024/2025. These are history from the old portal, not carry-overs. They are left as they are.
-- **No reconciliation desk.** No duplicate carry-over record exists to merge, because none is stored.
+- **No reconciliation desk.** No duplicate carry-over record exists to merge, because none is stored. (V789's desk, Transfer
+  carry-over clearance, records a transfer's clearance, not carry-overs: below.)
+
+## Cleared by a transfer for underperformance (V789)
+
+*24 Nov 2026.* A carry-over is still not stored, and the rule above is unchanged. What V789 adds is a recorded clearance: a student
+who moved department or programme for academic underperformance, with the level stepped down, no longer owes the former department's
+carry-overs once the ground and the step-down are recorded ([transfer-carry-over-clearance.md](transfer-carry-over-clearance.md)).
+
+- **`registration.carryover_attempts_all(student)`** holds the rule above word for word (V771's text).
+- **`registration.carryover_attempts(student)`** is now that rule less the attempts a transfer clearance in force covers: every
+  attempt of a former-department course the new programme does not require, and the attempts before the transfer's effective period of
+  one it requires that an officer cleared. Its signature and columns are unchanged, so `registration.carryovers`, the history, and
+  every reader of them follow, the completion check behind graduation and the spillover list included. Each course is still read once.
+- **`registration.carryover_history(student)`** gains a last column, `cleared_by`: the reference (`TCL/YYYY/NNNNNN`) of the clearance
+  that cleared the course, for a course not owed and not passed since. `owed` keeps its meaning (owed now: false for a cleared
+  course). Every attempt stays in the history.
+- **The carry-over page** puts a course a transfer cleared in its own panel, *Cleared by your transfer*, never in *Cleared since*
+  (which stays for the courses passed since). The full record's *Carry-over history* marks such a row "Cleared by transfer TCL/…".
+- **The carry-over report** (`/reports/carryovers`) leaves a cleared course out, by the same test.
+
+Nothing is deleted or rewritten: the registrations, sheets and scores stay as they are.
 
 ## Tests
 

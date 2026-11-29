@@ -185,3 +185,36 @@ requires approval from both Colleges unless that is part of the existing institu
   Dean, <faculty>, <College>".
 - **Menus.** The Dean: Students → Inter-Departmental Transfer Applications, Transfer Fees.
 - Tests: check.sql (V734 block); `TransferDeanIT`.
+
+## The final approval states the step-down and the ground (V789)
+
+*24 Nov 2026.* An effected inter-departmental transfer is one of the three transfer sources of
+[Transfer carry-over clearance](transfer-carry-over-clearance.md): when the move is for academic underperformance and the level is
+stepped down, the carry-overs of the former department stop being owed. The Academic Office records both at its final approval.
+
+- **Where.** The review page `/transfers/{id}`, at REG_OK only (the Academic Office's final approval; the Super Administrator's too).
+  A section *Academic underperformance*: the box "This transfer is for academic underperformance (the carry-overs of the former
+  department are cleared once the level is stepped down)", the Senate or committee reference, a note of ten characters or more,
+  **Step the level down to** (the new programme's levels below the student's current level, from `GET /api/v1/transfers/{id}`'s new
+  `toLevels` and `currentLevel`; preselected with the committee's recommended level where there is one; "Recorded on the transfer as
+  the level the student is admitted into"), and optionally the effective period. A ground sent at another stage is refused
+  (`TCL_GROUND_STAGE`: "The ground is recorded at the Academic Office's final approval.").
+- **The level is written on the transfer, before the approval.** `registration.transfer_clearance_idt_level` writes the level to the
+  application's recommended level (nothing else; the application's audit trail records it), then `people.approve_transfer` runs as
+  before and sets the record's level from it (`coalesce(recommended_level, current_level)`), with no change to any registration and no
+  level decision written. The level must be one of the new programme's, below the student's level and below the level the application
+  was made from, and equal to the committee's recommendation where there is one (`TCL_LEVEL_BASIS`); it is stated only at REG_OK
+  (`TCL_IDT_STAGE`). A refused level stops the approval: the application stays at REG_OK.
+- **The ground is recorded in the same transaction,** once the approval returns EFFECTED. The step-down's basis is the transfer's own
+  record (*Levels on the transfer record*). A refusal after the transfer is effected (an exclusion, say) never undoes it; the answer's
+  `clearance` says why, and the transfer waits on the clearance desk. The approval's answer gains `clearance` and `recommendedLevel`.
+- **Checked first.** The office (`TCL_OFFICE`, 403 for anyone but the Academic Office, the Registrar, the Deputy Registrar and the Super
+  Administrator), the reference (`TCL_REFERENCE`) and the note (`TCL_REASON`) are checked before anything is written.
+- **Unchanged.** The stages, the desks, decline, the fee rules (the final approval still waits for the whole fee), and `/effect`, which
+  no screen calls: an application effected there is listed on the clearance desk *Ground not recorded* (with *Step-down on the transfer
+  record* when the committee recommended a lower level) and its ground is recorded there.
+- **Listed at once.** Every application that reaches EFFECTED, by either route, is listed on the clearance desk (trigger
+  `trg_tcl_application_effected`).
+
+On the 22 October copy, 9 applications were not completed: 5 applied with no recommended level, and 4 recommended by the committee at
+200 Level from 300. Once approved and effected, those 4 carry the step-down on their own record and need only the ground.

@@ -454,11 +454,14 @@ class SummerReviewController {
             "CONFIRMED_OUTSTANDING", "Academically confirmed outstanding",
             "NOT_OUTSTANDING", "Not outstanding – result verified",
             "REJECTED", "Rejected – incorrect course selection");
-    private static final Map<String, String> EVIDENCE = Map.of(
+    /** the Result evidence column's words, as the queue screen gives them (lib/summer.ts EVIDENCE_WORD); V789: CLEARED_BY_TRANSFER, a
+     *  failed course a transfer for academic underperformance cleared, is worded like the others, never printed as its code */
+    static final Map<String, String> EVIDENCE = Map.of(
             "RESULT_FAILED", "Confirmed by results (failed)",
             "RESULT_PASSED", "Result on record: passed",
             "RESULT_AWAITED", "Result awaited",
-            "NO_RESULT", "No result on record");
+            "NO_RESULT", "No result on record",
+            "CLEARED_BY_TRANSFER", "Cleared by a transfer: not owed");
     private static final Map<String, String> BASIS = Map.of(
             "CARRY_OVER", "Carry-over",
             "AUTHORISED", "Authorised course",

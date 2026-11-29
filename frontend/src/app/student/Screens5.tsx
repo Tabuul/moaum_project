@@ -22,6 +22,7 @@ import { paymentRemedy, permitSemesterName, permitShown, permitStatusLabel, perm
 import { examCardStatusLabel, examCardSummary, type ExamCardState } from "@/lib/exam-card";
 import { shownCode } from "@/lib/course-code";
 import { RESULT_KIND, attemptWord, attemptsWords, historyByCourse, type CarryHistory, type OwedCourse } from "@/lib/carry-over";
+import { clearedCourses, inForce, periodWords, studentNote } from "@/lib/transfer-clearance";
 
 /* ── result query ── */
 
@@ -85,6 +86,8 @@ export function Carryover({ r, history = null }: { r: Results; history?: CarryHi
   // V666: each course once, however often it was failed; every attempt behind it, and the courses cleared since
   const owed = r.carryovers as OwedCourse[];
   const byCourse = historyByCourse(history?.history ?? []);
+  // V789: the former department's carry-overs a transfer for academic underperformance cleared (in force, at least one course)
+  const transfers = inForce(history?.transferClearance);
   return (
     <>
       {r.carryovers.length ? (
@@ -94,6 +97,7 @@ export function Carryover({ r, history = null }: { r: Results; history?: CarryHi
       ) : (
         <Note kind="ok" title="You are carrying nothing">No published sheet has a fail against you that a later pass has not settled.</Note>
       )}
+      {transfers.map((c) => { const n = studentNote(c); return <Note key={c.id} kind="ok" title={n.title}>{n.body}</Note>; })}
       {/* V611: the old portal's results are not here — a course failed there is declared on Course Registration */}
       <Note kind="info" title="Failed a course whose result is on the old portal?"
         action={<LinkBtn kind="urgent" href="/student/register?carry=1">ADD CARRY-OVER</LinkBtn>}>
@@ -117,9 +121,17 @@ export function Carryover({ r, history = null }: { r: Results; history?: CarryHi
           ];
         })} />
       </Panel>
-      {byCourse.some((c) => !c.owed) ? (
+      {transfers.map((c) => (
+        <Panel key={c.id} title="Cleared by your transfer" right={`${c.source_ref} · ${c.ref}`}>
+          <DTable cols={["Course", "Units|mid", "First failed", "Last failed"]} rows={clearedCourses(c).map((k) => [
+            <Two key="c" a={<span className="tnum">{k.shown_code || shownCode(k.course_code)}</span>} b={k.title} />, <span className="tnum" key="u">{k.units ?? "—"}</span>,
+            <span className="sub2" key="f">{periodWords(k.first_session, k.first_semester)}</span>, <span className="sub2" key="l">{periodWords(k.last_session, k.last_semester)}</span>,
+          ])} />
+        </Panel>
+      ))}
+      {byCourse.some((c) => !c.owed && !c.cleared_by) ? (
         <Panel title="Cleared since" right="Failed before, passed since: no longer a carry-over">
-          <DTable cols={["Course", "Attempts"]} rows={byCourse.filter((c) => !c.owed).map((c) => [
+          <DTable cols={["Course", "Attempts"]} rows={byCourse.filter((c) => !c.owed && !c.cleared_by).map((c) => [
             <Two key="c" a={<span className="tnum">{shownCode(c.course_code)}</span>} b={c.title} />,
             <span key="a" className="row" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>{c.attempts.map((h) => <Pil key={`${h.session}|${h.semester}`} kind={RESULT_KIND[h.result]}>{attemptWord(h)}</Pil>)}</span>,
           ])} />
