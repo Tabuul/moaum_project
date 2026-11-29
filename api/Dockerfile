@@ -28,10 +28,23 @@ RUN ./mvnw -B -ntp -q -DskipTests package \
 # ── runtime ───────────────────────────────────────────────────────────
 FROM eclipse-temurin:21-jre
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends postgresql-client ca-certificates curl \
- && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --user-group --home-dir /app --shell /usr/sbin/nologin portal
+# Ubuntu's own archive first. If it does not answer, apt is pointed at azure.archive.ubuntu.com, Microsoft's mirror of the same archive
+# (every suite, the same signed InRelease: apt checks the packages against Ubuntu's keys either way), and tries again. Canonical's archive
+# and security hosts were unreachable for hours on 29 November 2026, from the GitHub runners and from outside them, while the mirrors answered:
+# every image build failed at this step. apt-get update alone would not notice (it ends with warnings and exit 0, and the install then finds
+# no package), so --error-on=any makes an index that cannot be fetched an error, and the timeouts keep a dead host from holding the build.
+RUN set -e; \
+    apt_update() { apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 --error-on=any update; }; \
+    if ! apt_update; then \
+        echo "Ubuntu's archive did not answer: apt is pointed at azure.archive.ubuntu.com"; \
+        sed -i -e 's#http://archive\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+               -e 's#http://security\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+               /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true; \
+        apt_update; \
+    fi; \
+    apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client ca-certificates curl; \
+    rm -rf /var/lib/apt/lists/*; \
+    useradd --system --uid 10001 --user-group --home-dir /app --shell /usr/sbin/nologin portal
 
 WORKDIR /app
 
