@@ -65,8 +65,11 @@ test("with a time limit the request carries a signal that fires", async () => {
 });
 
 test("a request that does not answer within its limit is a timeout problem, not a hang and not an exception", async () => {
+  // the request holds the event loop open until the limit aborts it, as a real request holds its socket: AbortSignal.timeout's own
+  // timer does not keep the process alive, and a test with nothing else pending is ended by the runner before the limit passes
   const hangs = (_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
-    init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    const hold = setTimeout(() => {}, 10_000);
+    init.signal?.addEventListener("abort", () => { clearTimeout(hold); reject(init.signal?.reason); });
   });
   const started = Date.now();
   const ex = await exchange(hangs, "u", {}, "/api/v1/slow", "GET", 40);
