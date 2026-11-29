@@ -92,6 +92,20 @@ class CceUploadIT {
         assertThat(((Number) other.get("everySession")).intValue()).isGreaterThanOrEqualTo(1);
     }
 
+    @Test
+    void aMatriculationNumberOfTheCceSeriesAloneFilesAStudentCce() {
+        // the file says UTME (as the old portal's export did) and the number is the Centre's: BSU/CCE/PT/<department>/<yy>/<number>
+        String series = "BSU/CCE/PT/ZZ/59/" + tag + "3";
+        Map<String, Object> utmeRow = Map.of("matric", series, "surname", "ZZCCEUP" + tag, "otherNames", "Invented", "programme", programme, "entryMode", "UTME", "entrySession", "2022/2023", "level", "200");
+        ok(it.call(ict, HttpMethod.POST, "/api/v1/results/legacy/biodata", Map.of("rows", List.of(utmeRow))));
+        assertThat(filed(series)).isEqualTo("CCE/PART_TIME");
+        // an ordinary number with the same UTME row stays UTME
+        String plain = "BSU/ZZ/59/" + tag + "4";
+        ok(it.call(ict, HttpMethod.POST, "/api/v1/results/legacy/biodata", Map.of("rows", List.of(Map.of("matric", plain, "surname", "ZZCCEUP" + tag, "otherNames", "Invented", "programme", programme,
+                "entryMode", "UTME", "entrySession", "2022/2023", "level", "200")))));
+        assertThat(filed(plain)).isEqualTo("UTME/FULL_TIME");
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     void aStudentTheOldUploadFiledUtmeIsRefiledOnlyByTheRegistryOrTheAcademicOffice() {

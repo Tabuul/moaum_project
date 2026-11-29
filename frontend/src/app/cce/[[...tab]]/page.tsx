@@ -20,9 +20,10 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const office = me.ok ? me.data.activeOffice ?? null : null;
   const session = typeof q.session === "string" && /^\d{4}\/\d{4}$/.test(q.session) ? q.session : null;
   const status = typeof q.status === "string" ? q.status : null;
+  const all = q.all === "1";   // V792: the students list of every session
   return (
     <Shell route={`cce/${first}`} me={me.ok ? me.data : null}>
-      <CceDesk tab={first as CceTab} id={id} office={office} initialSession={session} initialStatus={status} />
+      <CceDesk tab={first as CceTab} id={id} office={office} initialSession={session} initialStatus={status} initialAll={all} />
     </Shell>
   );
 }

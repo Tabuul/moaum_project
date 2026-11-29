@@ -389,8 +389,8 @@ export function CceAdmissionList({ session, powers, pick, refresh }: TabProps) {
 
 /* ── the CCE students ───────────────────────────────────────────────────────────────────────────────────────────── */
 
-export function CceStudents({ session, pick }: TabProps) {
-  const [all, setAll] = useState(false);
+export function CceStudents({ session, pick, initialAll }: TabProps & { initialAll?: boolean }) {
+  const [all, setAll] = useState(initialAll ?? false);
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);

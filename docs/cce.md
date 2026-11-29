@@ -445,12 +445,37 @@ upload, or by the Academic Office on the student's edit page (study mode first, 
 programme's four, at once.
 
 **Where the Centre's students show.** The desk's *CCE students* tab lists one session's entrants (the Centre's current session) unless *every
-session* is ticked; it now says how many CCE students (matching the search) the register holds in other sessions, so an earlier intake is
-not mistaken for missing. The *Overview* is the admission funnel of the session picked: its STUDENTS tile counts those admitted for that
-session (pick the intake's own session to see an earlier intake there) and now adds how many CCE students the register holds in every session;
-its by-programme table is the JAMB list's, and an uploaded student is in no JAMB list.
+session* is ticked; it says how many CCE students (matching the search) the register holds in other sessions, so an earlier intake is not mistaken
+for missing. On the *Overview*, the **STUDENTS** tile is the register's count — the Centre's students in every session, admitted, active or on probation —
+and opens the list of every session; **ENTERED THIS SESSION** is the admission funnel's last stage for the session picked (those admitted for that
+session, with the acceptances and matriculations beside it: pick the intake's own session to see an earlier intake there), and the by-programme table
+is the JAMB list's, in which an uploaded student never appears.
 
 **Filing a Centre file.** Use the Student biography (full) tab with *Entry Mode* `CCE` (or *Entry Mode* `UTME` and a *Study Mode* column of
 `Part time`); the *Programme* is the programme's code or its exact name; the *Entry Session* is the session of admission (`2022/2023`). A
 student's matriculation number is required (a JAMB number in its place is set aside).
+
+---
+
+## N. The matriculation number says CCE (V792)
+
+The Centre's students carry their own numbers: the old portal's **`BSU/CCE/PT/<department>/<yy>/<number>`** (for example
+`BSU/CCE/PT/PHL/22/418` — the parts `CCE` and `PT` one after the other) and, once the Registry sets the CCE route's **segment** on the matriculation
+screen (`policy.study_route.matric_segment`, printed after the University code: `MOAU/CCE/…`, section F), the portal's own. Either states CCE **on its
+own** (`people.matric_states_cce`; any case). The old portal's pair is always read, whatever the Registry configures; the route's *series* (`matric_series`)
+is a numbering run that never appears in a number and is not read.
+
+- **The uploads.** The Student biography and the Students tab, and their preview, file a new student with such a number CCE and part-time whatever the
+  Entry Mode column says (the old portal's export said UTME, and an explicit Direct Entry, Transfer, JUPEB or Sandwich is overridden too: the number is
+  the University's), and re-file one already on the portal exactly as a file that states CCE does (section M: the Academic Office or the Registry uploading
+  it, and the student with none of the traces of full-time study). A number never files a postgraduate programme's row CCE, on either tab; a department
+  that happens to be coded CCE (`MOAUM/CCE/22/0001`) is not the series, which needs the `PT` part (or the Registry's segment). A file's number has the
+  matric shape the uploads already require (slashes between the parts).
+- **The register as it stands.** `people.repair_cce_by_matric()` ran once when V792 was applied: every student on the register with such a number, filed
+  UTME and full-time and active, whom `people.cce_refile_blocker` finds nothing against (section M), was filed CCE and part-time, each re-checked at the
+  update and their positions refreshed together — the students an earlier upload had filed full-time are counted without another upload, whichever office
+  uploaded them. The migration is the Academic Office's actor, with a reason, as the route guard of V379 asks. A student it did not move has a registration, a
+  result, a payment, a hostel place or another trace of full-time study, or is on probation (only an active student is moved); the Academic Office moves
+  such a student on the student's edit page (study mode first, then entry mode), with a reason.
+- **The desk.** The Overview's STUDENTS tile now counts them (section M).
 

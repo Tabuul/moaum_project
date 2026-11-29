@@ -45,7 +45,7 @@ export function SessionPick({ sessions, value, current, onChange }: { sessions: 
   );
 }
 
-export function CceDesk({ tab, id, office, initialSession, initialStatus }: { tab: CceTab; id: string | null; office: string | null; initialSession: string | null; initialStatus: string | null }) {
+export function CceDesk({ tab, id, office, initialSession, initialStatus, initialAll }: { tab: CceTab; id: string | null; office: string | null; initialSession: string | null; initialStatus: string | null; initialAll?: boolean }) {
   const powers = powersOf(office);
   const [ov, setOv] = useState<Overview | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -76,7 +76,7 @@ export function CceDesk({ tab, id, office, initialSession, initialStatus }: { ta
     case "applications": return id ? <CceApplication id={id} powers={powers} /> : <CceApplications {...props} initialState={initialStatus} />;
     case "processing": return <CceApplications {...props} processing />;
     case "admission-list": return <CceAdmissionList {...props} />;
-    case "students": return <CceStudents {...props} />;
+    case "students": return <CceStudents {...props} initialAll={initialAll} />;
     case "programmes": return <CceProgrammes {...props} />;
     case "session": return <CceSession powers={powers} refresh={props.refresh} />;
     case "reports": return <CceReports {...props} overview={ov} />;
@@ -116,11 +116,12 @@ function CceOverview({ ov, pick, powers }: { ov: Overview; pick: React.ReactNode
         </Note>
       </div>
       <Tiles cls="grid--5" items={[
+        ["STUDENTS", c.current_students ?? 0, "var(--green-ink)", "on the register in every session — admitted, active or on probation", `${q("students")}&all=1`],
         ["LISTED", c.imported ?? 0, null, `${c.eligible ?? 0} eligible to apply · ${c.withdrawn ?? 0} withdrawn`, q("candidates")],
         ["APPLIED", c.started ?? 0, null, `${c.submitted ?? 0} submitted`, q("applications")],
         ["TO REVIEW", (c.pending ?? 0) + (c.under_review ?? 0), (c.pending ?? 0) ? "var(--amber-ink)" : null, `${c.with_applicant ?? 0} back with the applicant`, q("processing")],
         ["ADMITTED", c.admitted ?? 0, "var(--green-ink)", `${c.approved_unpublished ?? 0} approved, not yet published · ${c.not_admitted ?? 0} not admitted`, q("admission-list")],
-        ["STUDENTS", c.activated ?? 0, null, `${c.accepted ?? 0} accepted · ${c.acceptance_paid ?? 0} acceptance paid · ${c.matriculated ?? 0} matriculated · ${c.current_students ?? 0} on the register in every session`, q("students")],
+        ["ENTERED THIS SESSION", c.activated ?? 0, null, `${c.accepted ?? 0} accepted · ${c.acceptance_paid ?? 0} acceptance paid · ${c.matriculated ?? 0} matriculated`, q("students")],
       ]} />
       <div className="grid grid--2">
         <Panel title="The admission stages" right={`${ov.programmesOffered} programme${ov.programmesOffered === 1 ? "" : "s"} offered on CCE`}>
