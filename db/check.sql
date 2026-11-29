@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 865
+\set EXPECTED 866
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -47862,6 +47862,23 @@ BEGIN
       FROM pg_proc p WHERE p.pronamespace = 'admissions'::regnamespace AND p.proname = 'pg_old_fees_upload';
     PERFORM pg_temp.assert('V786: the upload runs with jit = off, as the set-based reads of V783 do',
         coalesce(n_fn = 1 AND n_off = 1, false), format('functions %s | jit off %s', n_fn, n_off));
+END $$;
+
+-- ── V788: the single-student postgraduate stage lookups read as one row (the 26–27 November 2026 outage). admissions.pg_fee_stages_of is
+--          declared ROWS 1000; read in a LEFT JOIN LATERAL for one student, it made the planner take the student's row for 1,000 and hash
+--          the session's fee lines against every programme for each call. Each of the four fee functions that asks about one student
+--          reads it with LIMIT 1, exactly once; the bulk readers are untouched. ──
+DO $$
+DECLARE n_lim int; n_bulk int;
+BEGIN
+    SELECT count(*) INTO n_lim FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'finance' AND p.proname IN ('due_for_semester', 'fee_stated', 'session_fee_total', 'charges_of_as')
+       AND (length(p.prosrc) - length(replace(p.prosrc, ' x LIMIT 1) pgs ON true', ''))) / length(' x LIMIT 1) pgs ON true') = 1;
+    SELECT count(*) INTO n_bulk FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'finance' AND p.proname IN ('fee_profiles', 'pg_unstated', 'pg_unstated_by_stage', 'historical_rows_read')
+       AND p.prosrc LIKE '%LIMIT 1) pgs ON true%';
+    PERFORM pg_temp.assert('V788: each of the four single-student fee functions reads the postgraduate stage lookup as one row, exactly once; no bulk reader does',
+        n_lim = 4 AND n_bulk = 0, format('single-student readers with LIMIT 1: %s of 4 | bulk readers with it: %s', n_lim, n_bulk));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────
