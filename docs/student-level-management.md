@@ -6,7 +6,7 @@ The Bursary's Students Account Officer (V520) holds the level desk too: Student 
 the student finder they need, every student (`SupportAccess.LEVEL_DESK`, the officer's reach "The University" with the
 level capabilities only). `people.support_set_level` admits the office; its rules, its record on the cohort decision history
 and the support ledger (under the office's own name) are unchanged. Nothing else of the ICT Support Desk opens to the office:
-the support record, tickets, password resets, the student's portal and the support overrides stay `AGENTS`, and the screens
+the support record, tickets, the bulk reset, the student's portal and the support overrides stay `AGENTS` (a student's password reset is the Bursary's offices' too since 30 November 2026: [student-password-reset.md](student-password-reset.md)), and the screens
 offer those links to ICT Support's offices only. See [students-account-officer.md](students-account-officer.md).
 
 ## What changed

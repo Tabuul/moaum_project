@@ -14,6 +14,7 @@ import { BursaryAudit } from "./BursaryAudit";
 import { HistoricalFeesDashPanel } from "@/components/finance/HistoricalFeesDashPanel";
 import { OverpaidFeesDashPanel } from "@/components/finance/OverpaidFeesDashPanel";
 import { WalletDebtsPanel } from "@/components/finance/WalletDebtsPanel";
+import { PasswordResetDashPanel } from "@/components/support/PasswordResetDashPanel";
 import type { ReconFigures } from "@/lib/legacy-reconciliation";
 
 /** the CCE applicant fees as the Bursary's dashboard reads them (V414): the CCE session's fees and whether CCE is in use */
@@ -93,6 +94,8 @@ export async function BursarDashboard({ session }: { session: string }) {
       <HistoricalFeesDashPanel />
       {/* V710: wallets left owing by a payment swap of a credit already used */}
       <WalletDebtsPanel />
+      {/* 30 Nov 2026: a student's password reset by the default credential or a link, as ICT Support does (V485) */}
+      <PasswordResetDashPanel />
       <div className="grid grid--2">
         <Panel title="Collection by faculty" right={`${v.data.session} · from the register`}>
           {v.data.byFaculty.length ? (

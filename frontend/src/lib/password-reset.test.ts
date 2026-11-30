@@ -2,6 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { accountWord, failureWords, methodsFor, reasonOk, resetBody } from "./password-reset.ts";
 
+test("the Bursary's offices are offered the default credential and the link, and no temporary password, ticket or not", () => {
+  assert.deepEqual(methodsFor({ eligible: true, bursary: true }, false).map((m) => [m.method, m.enabled]), [["DEFAULT", true], ["LINK", true]]);
+  assert.deepEqual(methodsFor({ eligible: true, bursary: true }, true).map((m) => m.method), ["DEFAULT", "LINK"]);
+  assert.deepEqual(methodsFor({ eligible: false, bursary: true }, false).map((m) => [m.method, m.enabled]), [["DEFAULT", false], ["LINK", true]]);
+  // ICT Support's agents, and a state that does not say, keep the three
+  assert.deepEqual(methodsFor({ eligible: true, bursary: false }, true).map((m) => m.method), ["DEFAULT", "LINK", "TEMPORARY"]);
+});
+
 test("a reason is ten characters or more, blanks not counted", () => {
   assert.equal(reasonOk("forgot"), false);
   assert.equal(reasonOk("          forgot   "), false);

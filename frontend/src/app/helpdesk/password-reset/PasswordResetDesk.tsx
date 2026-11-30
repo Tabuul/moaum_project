@@ -11,19 +11,19 @@ import { LinkBtn, PageHead, Panel, PBody } from "@/components/proto/ui";
 import { PasswordReset } from "@/components/support/PasswordReset";
 import { StudentFinder } from "@/components/support/StudentFinder";
 
-export function PasswordResetDesk({ q, student: student0 }: { q: string; student: string }) {
+export function PasswordResetDesk({ q, student: student0, desk = true }: { q: string; student: string; /** the ICT Support Desk's own offices: the Students Account Officer and the Bursar reset here too, and see its links to nothing else */ desk?: boolean }) {
   const [student, setStudent] = useState(student0);
 
   return (
     <>
-      <PageHead title="Student password reset" eyebrow="ICT Support Desk"
+      <PageHead title="Student password reset" eyebrow={desk ? "ICT Support Desk" : "Bursary"}
         description="Find the student, check who they are, and reset the password. The default student credential is the matriculation number, and the student must change it at the next sign-in. No email is needed, and the password is never shown or recorded."
-        actions={<><LinkBtn href="/helpdesk/password-reset/bulk">Bulk password reset</LinkBtn><LinkBtn href="/helpdesk/password-reset/history">Password reset history</LinkBtn><LinkBtn href="/helpdesk">Support Desk</LinkBtn></>} />
+        actions={desk ? <><LinkBtn href="/helpdesk/password-reset/bulk">Bulk password reset</LinkBtn><LinkBtn href="/helpdesk/password-reset/history">Password reset history</LinkBtn><LinkBtn href="/helpdesk">Support Desk</LinkBtn></> : undefined} />
 
       <StudentFinder q={q} selected={student} onSelect={setStudent} />
 
       {student ? (
-        <Panel title="Student password reset" right={<Link className="lnk" href={`/helpdesk/students/${student}`}>Open the support record</Link>}>
+        <Panel title="Student password reset" right={desk ? <Link className="lnk" href={`/helpdesk/students/${student}`}>Open the support record</Link> : undefined}>
           <PBody>
             <PasswordReset key={student} studentId={student} ticket={null} inline />
           </PBody>

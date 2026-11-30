@@ -121,7 +121,8 @@ class StudentPasswordResetIT {
             assertThat(it.get(viewerTok, base + "/password").getBody()).containsEntry("mayReset", false);
             ResponseEntity<Map> noCap = reset(viewerTok, student, body("Student forgot portal password"));
             assertThat(noCap.getBody().get("code")).isEqualTo("SUPPORT_CAPABILITY");
-            assertThat(reset(TestTokens.token(UUID.randomUUID(), List.of("bursar")), student, body("Student forgot portal password")).getStatusCode().value()).isEqualTo(403);
+            // 30 Nov 2026: the Bursary's two offices reset too (BursaryPasswordResetIT); an office with no part of the desk does not
+            assertThat(reset(TestTokens.token(UUID.randomUUID(), List.of("registrar")), student, body("Student forgot portal password")).getStatusCode().value()).isEqualTo(403);
             assertThat(reset(agentTok, outside, body("Student forgot portal password")).getStatusCode().value()).isEqualTo(404);
             // TEST 10 · no matriculation number, no reset to it; TEST 13 · a reason, in words
             ResponseEntity<Map> noMatric = reset(agentTok, unmatriculated, body("Student forgot portal password"));

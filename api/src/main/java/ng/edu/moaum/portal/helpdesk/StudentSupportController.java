@@ -45,6 +45,8 @@ import ng.edu.moaum.portal.studentportal.StudentPortalService;
 
 import static ng.edu.moaum.portal.helpdesk.SupportAccess.AGENTS;
 import static ng.edu.moaum.portal.helpdesk.SupportAccess.LEVEL_DESK;
+import static ng.edu.moaum.portal.helpdesk.SupportAccess.PASSWORD_DESK;
+import static ng.edu.moaum.portal.helpdesk.SupportAccess.STUDENT_FINDER;
 import static ng.edu.moaum.portal.helpdesk.SupportAccess.blank;
 import static ng.edu.moaum.portal.helpdesk.SupportAccess.can;
 import static ng.edu.moaum.portal.helpdesk.SupportAccess.texts;
@@ -124,7 +126,7 @@ class StudentSupportController {
             """;
 
     @GetMapping("/students")
-    @PreAuthorize(LEVEL_DESK)   // V591: the finder serves the level desk too, where the Students Account Officer reaches every student
+    @PreAuthorize(STUDENT_FINDER)   // V591: the finder serves the level desk too, where the Students Account Officer reaches every student; and the Bursary's password reset (the Bursar too)
     @Transactional(readOnly = true)
     Map<String, Object> search(Authentication auth, @RequestParam(required = false) String q, @RequestParam(required = false) String fac,
                                @RequestParam(required = false) String dept, @RequestParam(required = false) String prog,
@@ -704,9 +706,10 @@ class StudentSupportController {
     /** V485: the student and their account as the desk sees them before a reset — never the hash, never a password — whether the
      *  reset to the default credential may be made, the methods this agent holds for this student, and the desk's policy */
     @GetMapping("/students/{id}/password")
-    @PreAuthorize(AGENTS)
+    @PreAuthorize(PASSWORD_DESK)   // 30 Nov 2026: the Bursary's two offices reset a student's password too (the default credential or a link)
     @Transactional(readOnly = true)
     Map<String, Object> passwordState(Authentication auth, @PathVariable UUID id) {
+        SupportAccess.bursaryActing(auth);
         SupportAccess.Access a = support.on(auth, id);
         if (!a.has("VIEW_STUDENT") && !a.has("RESET_PASSWORD")) can(a, "VIEW_STUDENT");
         Map<String, Object> out = new LinkedHashMap<>(jdbc.sql("SELECT r.*, coalesce(r.locked_until > now(), false) AS locked FROM iam.student_reset_check(:s) r")
@@ -719,6 +722,8 @@ class StudentSupportController {
         out.put("username", out.get("matric_no") != null ? out.get("matric_no") : out.get("admission_no"));
         out.put("passwordStatus", !Boolean.TRUE.equals(out.get("has_account")) ? "NO_ACCOUNT" : Boolean.TRUE.equals(out.get("must_change")) ? "CHANGE_REQUIRED" : "NORMAL");
         out.put("mayReset", a.has("RESET_PASSWORD"));
+        // the Bursary's offices reset by the default credential or a link, on no ticket: the screen offers no temporary password and no ticket
+        out.put("bursary", SupportAccess.bursaryDesk(auth));
         Map<String, Object> policy = new LinkedHashMap<>(resetPolicy());
         policy.put("statuses", texts(policy.get("statuses")));
         out.put("policy", policy);
@@ -726,13 +731,24 @@ class StudentSupportController {
     }
 
     @PostMapping("/students/{id}/password")
-    @PreAuthorize(AGENTS)
+    @PreAuthorize(PASSWORD_DESK)
     @Transactional
     Map<String, Object> resetPassword(Authentication auth, @PathVariable UUID id, @Valid @RequestBody PasswordIn body) {
+        SupportAccess.bursaryActing(auth);
         SupportAccess.Access a = support.on(auth, id);
         can(a, "RESET_PASSWORD");
         String method = body.method().trim().toUpperCase();
         String reason = body.reason().trim();
+        // 30 Nov 2026: the Students Account Officer and the Bursar reset by the default credential or a link, as the student's own request is met at the
+        // Bursary's counter: no temporary password (it is issued only on a ticket, and these offices keep none) and no ticket (they hold no queue); the
+        // reason, the policy's switch and hourly limit, the ledger, the ended sessions and the notice to the student are exactly ICT Support's
+        boolean bursary = SupportAccess.bursaryDesk(auth);
+        String by = bursary ? "the Bursary" : "ICT Support";
+        UUID ticketIn = bursary ? null : body.ticket();
+        if (bursary && !List.of("DEFAULT", "DEFAULT_CREDENTIAL", "MATRIC_NUMBER", "LINK", "RESET_LINK").contains(method)) {
+            throw new DomainRuleViolation("SUPPORT_RESET_METHOD", "The Bursary resets a student's password to the default student credential or by a link to the student's address; a temporary password is ICT Support's.",
+                    new DomainRuleViolation.Remedy("Choose DEFAULT or LINK, or ask ICT Support.", "You"));
+        }
         if (reason.length() < RESET_REASON_MIN) {
             throw new DomainRuleViolation("SUPPORT_REASON_SHORT", "Say why the password is reset, in " + RESET_REASON_MIN + " characters or more.",
                     new DomainRuleViolation.Remedy("For example: \"Student forgot portal password; identity checked at the desk.\"", "You"));
@@ -741,7 +757,7 @@ class StudentSupportController {
         switch (method) {
             case "DEFAULT", "DEFAULT_CREDENTIAL", "MATRIC_NUMBER" -> {
                 Map<String, Object> policy = resetPolicy();
-                UUID ticket = support.ticketFor(a, body.ticket(), id, "REQUIRED".equals(policy.get("ticket")));
+                UUID ticket = support.ticketFor(a, ticketIn, id, !bursary && "REQUIRED".equals(policy.get("ticket")));
                 // the desk's hourly limit for each agent, when the Director of ICT states one (V526: none by default): a run of resets
                 // is refused before it is made, not noticed after
                 Number hourly = (Number) policy.get("hourly");
@@ -754,7 +770,7 @@ class StudentSupportController {
                             new DomainRuleViolation.Remedy("Wait a while, or ask the Head of the ICT Support Desk; the limit is in ICT Support Settings.", "Head of ICT Support Desk"));
                 }
                 boolean unlock = body.unlock() == null ? Boolean.TRUE.equals(policy.get("unlock_by_default")) : body.unlock();
-                StudentAuthService.DefaultReset r = studentAuth.resetToDefault(id, unlock);
+                StudentAuthService.DefaultReset r = studentAuth.resetToDefault(id, unlock, null, by);
                 out.put("method", "DEFAULT_CREDENTIAL");
                 out.put("alreadyDone", r.alreadyDone());
                 if (!r.alreadyDone()) {
@@ -766,8 +782,8 @@ class StudentSupportController {
                         support.act(id, ticket, "ACCOUNT_UNLOCKED", null, null, null, reason, null, null,
                                 Map.of("summary", "Account unlocked with the password reset: the failed sign-ins cleared"));
                     }
-                    support.tell(id, "Your portal password was reset by ICT Support",
-                            "ICT Support reset your portal password at the desk. Sign in with the details ICT Support gave you; you will be asked to choose your own "
+                    support.tell(id, "Your portal password was reset by " + by,
+                            Character.toUpperCase(by.charAt(0)) + by.substring(1) + " reset your portal password at the desk. Sign in with the details " + by + " gave you; you will be asked to choose your own "
                             + "password at once. If you did not ask for this, contact ICT Support.");
                 }
                 out.put("unlocked", r.unlocked());
@@ -777,8 +793,8 @@ class StudentSupportController {
                         : "Student password has been reset successfully. The student will be required to change the password at next login.");
             }
             case "LINK", "RESET_LINK" -> {
-                UUID ticket = support.ticketFor(a, body.ticket(), id, false);
-                PasswordResetService.StudentReset sent = resets.forStudent(id);
+                UUID ticket = support.ticketFor(a, ticketIn, id, false);
+                PasswordResetService.StudentReset sent = resets.forStudent(id, null, by);
                 String to = String.join(" and ", java.util.stream.Stream.of(sent.email(), sent.phone()).filter(java.util.Objects::nonNull).toList());
                 support.act(id, ticket, "PASSWORD_RESET", null, null, null, reason, null, null,
                         Map.of("method", "RESET_LINK", "authEventId", sent.resetId().toString(), "summary", "Password reset initiated: a one-hour link sent to " + to));
@@ -805,6 +821,21 @@ class StudentSupportController {
                     new DomainRuleViolation.Remedy("Choose DEFAULT, LINK or TEMPORARY.", "You"));
         }
         return out;
+    }
+
+    /** 30 Nov 2026: the passwords the Bursary's two offices have reset lately — who, which student, how and why — read by the offices that reset them
+     *  (and ICT Support), so a student is not reset twice and a reset can be traced; the ICT Support audit trail holds them too */
+    @GetMapping("/password-reset/bursary")
+    @PreAuthorize("hasAnyAuthority('OFFICE_studentaccounts','OFFICE_bursar','OFFICE_helpdeskhead','OFFICE_ict','OFFICE_admin','OFFICE_super')")
+    @Transactional(readOnly = true)
+    List<Map<String, Object>> bursaryResets(@RequestParam(defaultValue = "30") int days) {
+        return jdbc.sql("""
+                SELECT a.id, a.at, a.agent_office AS office, helpdesk.person_name(a.agent_id) AS agent, s.id AS student_id,
+                       s.surname || ', ' || s.other_names AS student, s.matric_no, a.method, a.reason, a.summary
+                  FROM helpdesk.support_action a JOIN people.student s ON s.id = a.student_id
+                 WHERE a.action = 'PASSWORD_RESET' AND a.agent_office IN ('studentaccounts', 'bursar') AND a.at >= now() - make_interval(days => :d)
+                 ORDER BY a.at DESC LIMIT 100
+                """).param("d", Math.max(1, Math.min(days, 365))).query().listOfRows();
     }
 
     /* ── tickets: raised for the student at the desk, escalated to the office that decides ── */

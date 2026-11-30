@@ -188,11 +188,21 @@ public class PasswordResetService {
         return forStudent(student, null);
     }
 
+    /** the words that say who started a reset, at the head of a sentence: "ICT Support", "The Bursary" */
+    private static String capital(String by) {
+        return by.isEmpty() ? by : Character.toUpperCase(by.charAt(0)) + by.substring(1);
+    }
+
     /**
      * The same, with a fallback address: the email on the student's own support ticket, which the student gave while signed
      * in — used only when the record holds no email, so a student whose record lacks an address can still be reached.
      */
     public StudentReset forStudent(UUID student, String ticketEmail) {
+        return forStudent(student, ticketEmail, "ICT Support");
+    }
+
+    /** the same, said to be started by the office that started it (30 Nov 2026: "ICT Support" or "the Bursary") */
+    public StudentReset forStudent(UUID student, String ticketEmail, String by) {
         // V575: never to a contact a department uploaded that the student has not confirmed
         var row = jdbc.sql("""
                 SELECT r.email, r.phone, r.unconfirmed_email, r.unconfirmed_phone
@@ -224,15 +234,15 @@ public class PasswordResetService {
         if (email != null && !email.isBlank()) {
             jdbc.sql("SELECT platform.queue_notice('EMAIL', :r, :sub, :b, 'student', :ai)")
                     .param("r", email).param("sub", "Your portal password reset")
-                    .param("b", "Your portal password reset has been initiated by ICT Support. Follow the secure instructions to create a new password: open this link "
-                            + "within the hour and choose a new one.\n\n" + link + "\n\nThe link works once. ICT Support never sees or sets your password. "
+                    .param("b", "Your portal password reset has been initiated by " + by + ". Follow the secure instructions to create a new password: open this link "
+                            + "within the hour and choose a new one.\n\n" + link + "\n\nThe link works once. " + capital(by) + " never sees or sets your password. "
                             + "If you did not ask for this, ignore this message and tell ICT Support; your password is unchanged.")
                     .param("ai", student).query().listOfRows();
         }
         if (phone != null && !phone.isBlank()) {
             jdbc.sql("SELECT platform.queue_notice('SMS', :r, :sub, :b, 'student', :ai)")
                     .param("r", phone).param("sub", "Your portal password reset")
-                    .param("b", "MOAUM: ICT Support started your password reset. Choose a new password within the hour at " + link)
+                    .param("b", "MOAUM: " + capital(by) + " started your password reset. Choose a new password within the hour at " + link)
                     .param("ai", student).query().listOfRows();
         }
         return new StudentReset(id, mask(email, true), mask(phone, false));

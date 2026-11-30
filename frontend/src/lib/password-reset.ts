@@ -77,6 +77,8 @@ export interface ResetState {
   /** NO_ACCOUNT, CHANGE_REQUIRED or NORMAL */
   passwordStatus: string;
   mayReset: boolean;
+  /** the reader is the Bursary's (the Students Account Officer, the Bursar): the default credential or a link, on no ticket */
+  bursary?: boolean;
   policy: ResetPolicy;
 }
 
@@ -106,13 +108,14 @@ export function accountWord(s: Pick<ResetState, "has_account" | "locked" | "stat
   return [s.status === "ACTIVE" ? "ACTIVE" : s.status, s.status === "ACTIVE" ? "ok" : "info"];
 }
 
-/** which methods the desk offers: the default credential where the record allows it, the link always, a temporary password on a ticket */
-export function methodsFor(s: Pick<ResetState, "eligible">, hasTicket: boolean): { method: ResetMethod; enabled: boolean; why: string | null }[] {
-  return [
-    { method: "DEFAULT", enabled: s.eligible, why: s.eligible ? null : "Not available for this student" },
-    { method: "LINK", enabled: true, why: null },
-    { method: "TEMPORARY", enabled: hasTicket, why: hasTicket ? null : "Issued only on the student's ticket" },
+/** which methods the desk offers: the default credential where the record allows it, the link always, a temporary password on a ticket —
+ *  and, to the Bursary's offices, the first two only (a temporary password is ICT Support's, issued on the student's ticket) */
+export function methodsFor(s: Pick<ResetState, "eligible"> & { bursary?: boolean }, hasTicket: boolean): { method: ResetMethod; enabled: boolean; why: string | null }[] {
+  const both = [
+    { method: "DEFAULT" as const, enabled: s.eligible, why: s.eligible ? null : "Not available for this student" },
+    { method: "LINK" as const, enabled: true, why: null },
   ];
+  return s.bursary ? both : [...both, { method: "TEMPORARY" as const, enabled: hasTicket, why: hasTicket ? null : "Issued only on the student's ticket" }];
 }
 
 export interface ResetProblem { status: number; code?: string; title?: string; detail?: string }

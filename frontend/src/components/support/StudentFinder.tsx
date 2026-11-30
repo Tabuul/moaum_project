@@ -20,7 +20,13 @@ interface Row {
   spillover_state?: string | null; final_level?: number | null;
 }
 
-export function StudentFinder({ q: q0, selected, onSelect }: { q: string; selected: string; onSelect: (id: string) => void }) {
+export function StudentFinder({ q: q0, selected, onSelect, autoFocus = true, syncAddress = true }: {
+  q: string; selected: string; onSelect: (id: string) => void;
+  /** a finder inside another page (a dashboard) does not take the focus when the page opens */
+  autoFocus?: boolean;
+  /** the search and the selection live in the address (the desk's own pages); a finder on a dashboard leaves the address as it is */
+  syncAddress?: boolean;
+}) {
   const [q, setQ] = useState(q0);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -35,10 +41,12 @@ export function StudentFinder({ q: q0, selected, onSelect }: { q: string; select
     if (!r.ok) { setProblem(failureWords(j ?? { status: r.status })); setRows([]); setTotal(0); return; }
     setRows((j?.rows ?? []) as Row[]);
     setTotal(Number(j?.total ?? 0));
-    const url = new URL(window.location.href);
-    url.searchParams.set("q", t);
-    url.searchParams.delete("student");
-    window.history.replaceState(null, "", url.toString());
+    if (syncAddress) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("q", t);
+      url.searchParams.delete("student");
+      window.history.replaceState(null, "", url.toString());
+    }
   }
 
   // a search carried in the address is run once, when the page opens
@@ -50,9 +58,11 @@ export function StudentFinder({ q: q0, selected, onSelect }: { q: string; select
 
   function choose(id: string) {
     onSelect(id);
-    const url = new URL(window.location.href);
-    url.searchParams.set("student", id);
-    window.history.replaceState(null, "", url.toString());
+    if (syncAddress) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("student", id);
+      window.history.replaceState(null, "", url.toString());
+    }
   }
 
   return (
@@ -61,7 +71,7 @@ export function StudentFinder({ q: q0, selected, onSelect }: { q: string; select
         <form className="row row--inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }} onSubmit={(e) => { e.preventDefault(); void search(q); }}>
           <div style={{ flex: "1 1 320px" }}>
             <Field id="sf-q" label="Matriculation number, JAMB number, application number, name, phone or e-mail">
-              <input id="sf-q" className="ctl" value={q} maxLength={80} autoFocus onChange={(e) => setQ(e.target.value)} placeholder="e.g. MOAU/SC/CSC/26/12345" />
+              <input id="sf-q" className="ctl" value={q} maxLength={80} autoFocus={autoFocus} onChange={(e) => setQ(e.target.value)} placeholder="e.g. MOAU/SC/CSC/26/12345" />
             </Field>
           </div>
           <Btn kind="primary" type="submit" busyLabel="Searching...">Search</Btn>

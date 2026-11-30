@@ -36,6 +36,16 @@ class SupportAccess {
     static final String LEVEL_DESK = "hasAnyAuthority('OFFICE_ictagent','OFFICE_helpdeskhead','OFFICE_ict','OFFICE_admin','OFFICE_super','OFFICE_studentaccounts')";
     /** what the Students Account Officer may do on the level desk: see the student, progress or correct the level, read the history */
     static final Set<String> LEVEL_DESK_CAPS = Set.of("VIEW_STUDENT", "PROGRESS_LEVEL", "CORRECT_LEVEL", "VIEW_LEVEL_HISTORY");
+    /* the Bursary's offices reset a student's password (30 Nov 2026): the Students Account Officer and the Bursar. The reset is ICT Support's own (V485),
+       made on the same door, with the same checks, policy and ledger; what these offices hold of the desk is that one act and the finder it needs */
+        /** the student's password state and reset: ICT Support's agents and the Bursary's two offices */
+    static final String PASSWORD_DESK = "hasAnyAuthority('OFFICE_ictagent','OFFICE_helpdeskhead','OFFICE_ict','OFFICE_admin','OFFICE_super','OFFICE_studentaccounts','OFFICE_bursar')";
+    /** the student finder: the level desk's and the Bursar's (who holds nothing else of the desk) */
+    static final String STUDENT_FINDER = "hasAnyAuthority('OFFICE_ictagent','OFFICE_helpdeskhead','OFFICE_ict','OFFICE_admin','OFFICE_super','OFFICE_studentaccounts','OFFICE_bursar')";
+    /** what the Bursar may do on the desk: see the student and reset the password */
+    static final Set<String> BURSAR_DESK_CAPS = Set.of("VIEW_STUDENT", "RESET_PASSWORD");
+    /** what the Students Account Officer holds: the level desk's capabilities and the password reset */
+    static final Set<String> SAO_DESK_CAPS = Set.of("VIEW_STUDENT", "PROGRESS_LEVEL", "CORRECT_LEVEL", "VIEW_LEVEL_HISTORY", "RESET_PASSWORD");
     static final Set<String> HEADS = Set.of("OFFICE_helpdeskhead", "OFFICE_ict", "OFFICE_admin", "OFFICE_super");
     static final List<String> ALL = List.of("VIEW_STUDENT", "EDIT_CONTACT", "EDIT_PERSONAL", "EDIT_FAMILY", "EDIT_PHOTO", "REQUEST_CHANGE",
             "VIEW_PAYMENTS", "VIEW_DOCUMENTS", "MANAGE_REGISTRATION", "EXPORT_STUDENTS",
@@ -113,6 +123,28 @@ class SupportAccess {
         return false;
     }
 
+    /** the Bursary's own offices on the desk (the Students Account Officer, the Bursar) and not also ICT Support: they reset a student's password
+     *  by the default credential or a link, on no ticket, and hold no other part of the desk */
+    static boolean bursaryDesk(Authentication auth) {
+        return (has(auth, "OFFICE_studentaccounts") || has(auth, "OFFICE_bursar")) && !has(auth, "OFFICE_ictagent") && !head(auth);
+    }
+
+    /** the office this request is made in, as the audit trail records it (the header's, else the person's first office) */
+    static String actingOffice() {
+        return AuditContextHolder.current().map(AuditContext::actorOffice).orElse("");
+    }
+
+    /** the Bursary's two offices reset a student's password only while they act in one of them: a person who holds one and acts in another is not
+     *  admitted on its strength (the ledger would record the other office, and the Bursary's own list would miss the reset) */
+    static void bursaryActing(Authentication auth) {
+        if (has(auth, "OFFICE_ictagent") || head(auth)) return;
+        String o = actingOffice();
+        if (!"studentaccounts".equals(o) && !"bursar".equals(o)) {
+            throw new DomainRuleViolation("SUPPORT_CAPABILITY", "A student's password is reset in the Students Account Officer's or the Bursar's office; you are acting in another.",
+                    new DomainRuleViolation.Remedy("Switch to the Students Account Officer or the Bursar office, then reset the password.", "You"));
+        }
+    }
+
     static boolean head(Authentication auth) {
         return HEADS.stream().anyMatch(h -> has(auth, h));
     }
@@ -149,8 +181,10 @@ class SupportAccess {
             return new Access(me, true, Set.copyOf(caps), "The University");
         }
         // V591: the Students Account Officer (not also an agent) reaches every student on the level desk, with the level capabilities
-        // and no other; the desk's other doors never admit the office (LEVEL_DESK against AGENTS), so the reach carries nothing else
-        if (!has(auth, "OFFICE_ictagent") && has(auth, "OFFICE_studentaccounts")) return new Access(me, true, LEVEL_DESK_CAPS, "The University");
+        // and, since 30 Nov 2026, the password reset; the desk's other doors never admit the office (LEVEL_DESK, PASSWORD_DESK against AGENTS), so the reach carries nothing else
+        if (!has(auth, "OFFICE_ictagent") && has(auth, "OFFICE_studentaccounts")) return new Access(me, true, SAO_DESK_CAPS, "The University");
+        // 30 Nov 2026: the Bursar reaches every student for the password reset and for nothing else of the desk
+        if (!has(auth, "OFFICE_ictagent") && has(auth, "OFFICE_bursar")) return new Access(me, true, BURSAR_DESK_CAPS, "The University");
         Map<String, Object> row = jdbc.sql("SELECT helpdesk.agent_capabilities(:p) AS caps, (SELECT words FROM helpdesk.agent_student_scope(:p)) AS words")
                 .param("p", me).query().singleRow();
         return new Access(me, false, Set.copyOf(texts(row.get("caps"))), row.get("words") == null ? "" : String.valueOf(row.get("words")));

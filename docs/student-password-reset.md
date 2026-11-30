@@ -22,9 +22,9 @@ is forced at the next sign-in, and the server enforces it.
 `POST /api/v1/helpdesk/support/students/{id}/password` with `{ "method": "DEFAULT", "reason": "...", "ticket": "<id>|null", "unlock": true|false }`.
 
 The server checks each of these in order:
-1. The office is one of the desk's (`ictagent`, `helpdeskhead`, `ict`, `admin`, `super`); otherwise 403.
+1. The office is one of the desk's (`ictagent`, `helpdeskhead`, `ict`, `admin`, `super`) or, since 30 November 2026, the Students Account Officer's or the Bursar's, acting in it (see the last section); otherwise 403 (a person who holds a Bursary office and acts in another: 422 `SUPPORT_CAPABILITY`).
 2. The student is within the agent's postings; otherwise 404. The desk never says whether such a student exists.
-3. The agent holds `RESET_PASSWORD` for the student: every agent in service does (V500), and a posting covering the student may carry it; otherwise 422 `SUPPORT_CAPABILITY`. An agent taken off the desk (every posting ended) holds nothing.
+3. The agent holds `RESET_PASSWORD` for the student: every agent in service does (V500), and a posting covering the student may carry it; the Students Account Officer and the Bursar hold it for every student; otherwise 422 `SUPPORT_CAPABILITY`. An agent taken off the desk (every posting ended) holds nothing.
 4. The reason has 10 characters or more; otherwise 422 `SUPPORT_REASON_SHORT`.
 5. The ticket is the student's own and within reach, and is required when the policy says so; otherwise `SUPPORT_TICKET_REQUIRED`.
 6. The agent is under the policy's hourly limit for resets to the default credential, when one is stated (none by default since V526); otherwise `SUPPORT_RESET_RATE`.
@@ -189,3 +189,52 @@ Notices still reach it.
 V596: an e-mail or phone a student gives on the sign-in help form, saved to a record that held none, is held unconfirmed in the
 same way (docs/ticket-password-reset.md, *The sign-in help form*). V599: unlike an uploaded one, no notice reaches it either until it
 is confirmed, and the desk removes it when it is not the student's (*Sign-in help contacts and number checks*).
+
+## The Bursary resets too (30 November 2026)
+
+The Students Account Officer and the Bursar reset a student's portal password, from their own dashboards and from the Students menu
+(**Student Password Reset**, the same page as ICT Support's, `/helpdesk/password-reset`), on the door ICT Support resets on: nothing
+is a second reset. The user's word of 30 November 2026: "add password reset for student account officer, Bursary dashboard too".
+
+| | ICT Support | Students Account Officer, Bursar |
+|---|---|---|
+| Whose students | within the posting's scope (the Head, the Director of ICT, Admin and Super: every student) | every student (`SupportAccess.access`: the office reaches the University, as the Officer does on the level desk since V591); the office must be the one acted in (`SupportAccess.bursaryActing`: a person who holds a Bursary office and acts in another office is refused, so the ledger and the Bursary's list always say Bursary) |
+| Methods | `DEFAULT` (the matriculation number, change forced), `LINK`, `TEMPORARY` (on a ticket) | `DEFAULT` and `LINK`; `TEMPORARY` is refused (`SUPPORT_RESET_METHOD`): it is issued only on a ticket, and the Bursary holds no queue |
+| Ticket | optional, or required by the policy | none: a ticket named is not taken, and the policy's ticket rule (ICT Support's) does not stop the Bursary |
+| Reason | ten characters or more (`SUPPORT_REASON_SHORT`) | the same |
+| The policy | the switch (`enabled`), the statuses, the unlock default and the hourly limit of ICT Support Settings | the same: a switched-off desk is off for the Bursary, and an hourly limit counts each officer's own resets |
+| The record | `helpdesk.support_action`, `PASSWORD_RESET`, `agent_office` the office acted in | the same, `agent_office` `studentaccounts` or `bursar`; ICT Support's audit trail and the Head's reset counts hold them as every reset |
+| The student is told | "reset by ICT Support": the notice, the link's e-mail and SMS, the ended sessions' record | "reset by the Bursary" in the same five places (the forced-change screen says "by the University" to both); every notice says to contact ICT Support if it was not asked for |
+
+What the two offices hold of the desk is this one act and the finder it needs (`SupportAccess.PASSWORD_DESK`, `STUDENT_FINDER`;
+the Officer keeps the level desk of V591 beside it): the support record, tickets, the bulk reset, the student's portal and the
+reset history stay ICT Support's (the Bursar has not the level desk either). `GET /students/{id}/password` says `bursary: true` so the
+screen offers no temporary password and no ticket, and `GET /password-reset/bursary` lists the resets the Bursary's two offices made in
+the last 30 days (who, which student, the method, the reason) to those offices and to ICT Support's heads, so a student is not reset
+twice and a reset can be traced.
+
+Screens: the **Student password reset** panel (the finder, the reset screen, the resets of the last 30 days) on the Students Account
+Officer's dashboard and the Bursar's; the menu item for both offices; the Officer's dashboard also carries an **Archived payments**
+shortcut among its quick actions (the menu item has been there since V670).
+
+Proved: `BursaryPasswordResetIT` (both offices find, read, reset by the default credential and by a link, on a policy that requires a
+ticket; the ledger under each office with no ticket; the sign-in on the number with the change forced; a second reset ends the
+session the student holds, in the Bursary's name; the student told by the Bursary in the notice, the link's e-mail and SMS; no
+temporary password; no other door of the desk; the Registrar, Internal Audit, the Academic Office and a student refused; a person who
+holds the Bursar's office and acts as the Registrar refused, and admitted acting as the Bursar; ICT Support's own resets not in the
+Bursary's list; an unknown student not found); `StudentsAccountOfficerIT` and `BulkPasswordResetIT` green, and `StudentPasswordResetIT`
+and `StudentLevelSupportIT` unchanged but for the one assertion that named the Bursar as refused (it names the Registrar now). No
+migration: the ledger, the capability and the reset were already the desk's.
+
+Left to the University:
+
+- **The reset to the matriculation number is a way into the student's account until the student changes it.** ICT Support has had
+  that power since V485; it holds no money-out powers. The Bursary's offices raise and approve refunds, and a student's refund account
+  (source STUDENT) is recorded from the student's own screens, so an officer who resets and signs in as the student could name an account
+  of their own, and nothing ties a Bursary reset to a later refund account. The ledger, the notice to the student, the ended sessions and the
+  Bursary's list of resets make it traceable, not impossible. If the University wants it closed, the choices are: the Bursary resets by
+  **link only** (one line: `SupportAccess.bursaryDesk` refuses `DEFAULT`, and the screen offers the link alone), or a refund account
+  recorded within some days of a Bursary reset goes to a second officer.
+- The ICT Support Settings' "Support ticket: Required" and the hourly limit are ICT Support's rules for its agents; the Bursary's offices reset on no ticket and under the policy's switch and statuses.
+- A reset link or a reset to the default credential still says in its refusals ("issue a temporary password on the student's ticket") what only ICT Support may do; the Bursary asks ICT Support then.
+- The list of the Bursary's resets shows the latest 100 of the last 30 days and says so when it is full.

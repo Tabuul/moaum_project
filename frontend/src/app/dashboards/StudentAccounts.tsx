@@ -12,6 +12,7 @@ import type { ReconFigures } from "@/lib/legacy-reconciliation";
 import { HistoricalFeesDashPanel } from "@/components/finance/HistoricalFeesDashPanel";
 import { OverpaidFeesDashPanel } from "@/components/finance/OverpaidFeesDashPanel";
 import { WalletDebtsPanel } from "@/components/finance/WalletDebtsPanel";
+import { PasswordResetDashPanel } from "@/components/support/PasswordResetDashPanel";
 
 /** the NELFUND desk's figures as the Bursary reads them (finance.nelfund_desk_figures, V327) */
 interface NelfundFigures { session: string; figures: { students_funded: number; nelfund_credited: number; students_shortfall: number; shortfall_amount: number } }
@@ -100,6 +101,8 @@ export async function StudentAccountsDashboard({ session }: { session: string })
       <HistoricalFeesDashPanel officer />
       {/* V710: wallets left owing by a payment swap of a credit already used */}
       <WalletDebtsPanel />
+      {/* 30 Nov 2026: a student's password reset by the default credential or a link, as ICT Support does (V485) */}
+      <PasswordResetDashPanel />
       <Panel title="Quick actions">
         <PBody>
           <div className="row row--tight" style={{ flexWrap: "wrap" }}>
@@ -109,6 +112,8 @@ export async function StudentAccountsDashboard({ session }: { session: string })
             <LinkBtn kind="secondary" href="/finance/nelfund">NELFUND reports</LinkBtn>
             <LinkBtn kind="secondary" href="/student-query">Students</LinkBtn>
             <LinkBtn kind="secondary" href="/finance/hanging">Hanging payments</LinkBtn>
+            <LinkBtn kind="secondary" href="/finance/payment-archive">Archived payments</LinkBtn>
+            <LinkBtn kind="secondary" href="/helpdesk/password-reset">Student password reset</LinkBtn>
             <LinkBtn kind="secondary" href="/finance/legacy-reconciliation">Legacy reconciliation</LinkBtn>
           </div>
           <div className="row row--tight mt-2" style={{ flexWrap: "wrap" }}>

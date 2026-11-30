@@ -58,7 +58,8 @@ export function PasswordReset({ studentId, ticket, inline, onClose, onDone }: {
       if (!alive) return;
       if (!r.ok) { setLoadFailed(failureWords(j ?? { status: r.status })); return; }
       setState(j as ResetState);
-      if (!hasTicket) {
+      // the Bursary's offices reset on no ticket: they hold no queue to take one from
+      if (!hasTicket && !(j as ResetState).bursary) {
         const t = await fetch(`/api/bff/api/v1/helpdesk/support/students/${studentId}/tickets`, { cache: "no-store" });
         const rows = t.ok ? ((await t.json()) as TicketRow[]) : [];
         if (alive) setTickets(rows.filter((x) => x.status !== "CLOSED"));
@@ -71,7 +72,8 @@ export function PasswordReset({ studentId, ticket, inline, onClose, onDone }: {
   const methods = state ? methodsFor(state, !!ticketId) : [];
   const chosen: ResetMethod | null = method ?? (state ? (state.eligible ? "DEFAULT" : "LINK") : null);
   const unlockNow = unlock ?? state?.policy.unlock_by_default ?? true;
-  const ticketNeeded = chosen === "TEMPORARY" || (chosen === "DEFAULT" && state?.policy.ticket === "REQUIRED");
+  const bursary = !!state?.bursary;
+  const ticketNeeded = !bursary && (chosen === "TEMPORARY" || (chosen === "DEFAULT" && state?.policy.ticket === "REQUIRED"));
   const ready = !!state && state.mayReset && !!chosen && methods.find((m) => m.method === chosen)?.enabled === true && reasonOk(reason) && (!ticketNeeded || !!ticketId);
 
   async function confirm() {
@@ -80,7 +82,7 @@ export function PasswordReset({ studentId, ticket, inline, onClose, onDone }: {
     try {
       const r = await fetch(`/api/bff/api/v1/helpdesk/support/students/${studentId}/password`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Reason": reasonHeader(`Student password reset at the ICT Support Desk: ${reason.trim()}`) },
+        headers: { "Content-Type": "application/json", "X-Reason": reasonHeader(`Student password reset ${bursary ? "by the Bursary" : "at the ICT Support Desk"}: ${reason.trim()}`) },
         body: JSON.stringify(resetBody(chosen, reason, ticketId, unlockNow)),
       });
       const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
@@ -144,7 +146,7 @@ export function PasswordReset({ studentId, ticket, inline, onClose, onDone }: {
             <textarea id="pr-reason" className="ctl" rows={2} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)}
               placeholder="e.g. Student forgot portal password; identity checked at the desk" />
           </Field>
-          {ticket ? <Kv k="Support ticket" v={<span className="tnum">{ticket.number}{ticket.subject ? ` — ${ticket.subject}` : ""}</span>} /> : (
+          {bursary ? null : ticket ? <Kv k="Support ticket" v={<span className="tnum">{ticket.number}{ticket.subject ? ` — ${ticket.subject}` : ""}</span>} /> : (
             <Field id="pr-ticket" label={`Support ticket${ticketNeeded ? "" : " (optional)"}`} required={ticketNeeded}
               hint={tickets.length ? "The reset is written on the ticket's timeline" : "The student has no open ticket; raise one from the student's support record"}>
               <select id="pr-ticket" className="ctl" value={chosenTicket} onChange={(e) => setChosenTicket(e.target.value)}>
@@ -174,7 +176,7 @@ export function PasswordReset({ studentId, ticket, inline, onClose, onDone }: {
             <span className="tnum" style={{ display: "block", fontSize: 22, letterSpacing: 2, margin: "6px 0" }}>{String(r.temporaryPassword)}</span>
             <span className="sub2" style={{ display: "block" }}>It is not shown again and is kept only as a hash. It opens one sign-in within 24 hours, and the student must choose a new password there.</span>
           </Note>
-        ) : r.method === "RESET_LINK" ? <Note kind="ok" title="PASSWORD RESET SUCCESSFUL">A one-hour, single-use link went to {String(r.sentTo)}. The student sets the new password; ICT Support never sees it.</Note>
+        ) : r.method === "RESET_LINK" ? <Note kind="ok" title="PASSWORD RESET SUCCESSFUL">A one-hour, single-use link went to {String(r.sentTo)}. The student sets the new password; {bursary ? "the Bursary" : "ICT Support"} never sees it.</Note>
         : (
           <Note kind="ok" title="PASSWORD RESET SUCCESSFUL">
             Student password has been reset successfully. The student will be required to change the password at next login.
@@ -217,7 +219,7 @@ export function PasswordReset({ studentId, ticket, inline, onClose, onDone }: {
       <>
         {stage === "done" || stage === "failed" ? <>{outcome}<div className="row row--inline mt-2">{again}</div></> : <>{form}{s?.mayReset ? <div className="row row--inline mt-2">{resetBtn}</div> : null}</>}
         {stage === "confirm" ? (
-          <Modal title="RESET STUDENT PASSWORD?" sub="A sensitive act: it is recorded with your name, the reason and the ticket" onClose={() => { if (!working) setStage("form"); }} foot={confirmBtns}>
+          <Modal title="RESET STUDENT PASSWORD?" sub={`A sensitive act: it is recorded with your name, the reason${bursary ? "" : " and the ticket"}`} onClose={() => { if (!working) setStage("form"); }} foot={confirmBtns}>
             {confirmBody}
           </Modal>
         ) : null}

@@ -42,7 +42,7 @@ export function StudentPassword({ status }: { status: PasswordStatus }) {
   return (
     <>
       {status.resetBySupport ? (
-        <Note kind="bad" title="PASSWORD RESET REQUIRED">Your portal password has been reset by ICT Support. You must change your password before continuing.</Note>
+        <Note kind="bad" title="PASSWORD RESET REQUIRED">Your portal password has been reset by the University. You must change your password before continuing.</Note>
       ) : status.temporary ? (
         <Note kind="bad" title="PASSWORD CHANGE REQUIRED">You signed in with a temporary password. You must choose your own password before continuing.</Note>
       ) : (

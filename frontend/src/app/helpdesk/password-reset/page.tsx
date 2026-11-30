@@ -1,6 +1,7 @@
 import { api } from "@/lib/api";
 import { Shell, type Me } from "@/components/proto/Shell";
 import { PasswordResetDesk } from "./PasswordResetDesk";
+import { SUPPORT_DESK_OFFICES } from "@/lib/level-management";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ export default async function PasswordResetPage({ searchParams }: { searchParams
   const me = await api<Me>("/api/v1/iam/me");
   return (
     <Shell route="t/supportpassword" me={me.ok ? me.data : null}>
-      <PasswordResetDesk q={q} student={student} />
+      <PasswordResetDesk q={q} student={student} desk={SUPPORT_DESK_OFFICES.includes(me.ok ? me.data.activeOffice ?? "" : "")} />
     </Shell>
   );
 }

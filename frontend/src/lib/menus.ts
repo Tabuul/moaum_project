@@ -823,6 +823,7 @@ export const MENUS: Record<string, Menu> = {
         "name": "Students",
         "items": [
           { "id": "t/deferments", "icon": "cal", "label": "Deferments" },
+          { "id": "t/supportpassword", "icon": "shield", "label": "Student Password Reset" },
           { "id": "t/clearance", "icon": "check", "label": "Financial Clearance" },
           { "id": "t/readytograduate", "icon": "check", "label": "Ready to Graduate" },
           { "id": "t/examcards", "icon": "alert", "label": "Examination Cards Withheld" },
@@ -970,6 +971,7 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/masterreport", "icon": "chart", "label": "Master University Report" },
           { "id": "t/supportlevels", "icon": "cap", "label": "Student Level Management" },
           { "id": "t/supportlevelhistory", "icon": "clock", "label": "Level Change History" },
+          { "id": "t/supportpassword", "icon": "shield", "label": "Student Password Reset" },
           { "id": "t/unpaidreg", "icon": "alert", "label": "Unpaid Registrations" },
           { "id": "t/examcards", "icon": "alert", "label": "Examination Cards Withheld" },
           { "id": "t/summer", "icon": "cal", "label": "Summer Semester" },

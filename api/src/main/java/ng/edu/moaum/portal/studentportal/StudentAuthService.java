@@ -440,6 +440,12 @@ public class StudentAuthService {
     /** V559: the one reset to the default credential, with the sealed hash of a bulk reset given (null: one made for this reset) */
     @Transactional
     public DefaultReset resetToDefault(UUID student, boolean unlock, String sealed) {
+        return resetToDefault(student, unlock, sealed, "ICT Support");
+    }
+
+    /** the same, the sessions ended in the name of the office that reset (30 Nov 2026: "ICT Support" or "the Bursary") */
+    @Transactional
+    public DefaultReset resetToDefault(UUID student, boolean unlock, String sealed, String by) {
         repo.holdStudent(student);
         Map<String, Object> check = repo.resetCheck(student).orElseThrow(() -> new NotFound("student", student));
         if (!Boolean.TRUE.equals(check.get("eligible"))) {
@@ -452,7 +458,7 @@ public class StudentAuthService {
             return new DefaultReset(true, false, locked, false, 0, null);
         }
         boolean opened = repo.resetToFirstPassword(student, sealed != null ? sealed : sealedHash(), unlock);
-        int ended = repo.endSessions(student, "password reset by ICT Support");
+        int ended = repo.endSessions(student, "password reset by " + by);
         UUID event = repo.event("", student, "PASSWORD_RESET_BY_SUPPORT");
         if (locked && unlock) {
             repo.event("", student, "UNLOCKED_BY_SUPPORT");
