@@ -45,6 +45,7 @@ export const TITLES: Record<string, string> = {
   "t/programmeswap": "Programme Swap",
   "t/transferbulk": "Bulk inter-departmental transfer",
   "t/transferclearance": "Transfer carry-over clearance",   // V789
+  "t/carryreconcile": "Carry-over reconciliation",   // V791
   "t/iut": "Inter-university transfer",
   "t/iutform": "Inter-university transfer form",
   "t/iutapps": "Transfer applications",   // V766

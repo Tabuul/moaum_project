@@ -328,8 +328,12 @@ public class StudentPortalService {
         v.put("cgpa", cgpa);
         v.put("standing", repo.classOf(cgpa));
         v.put("probation", repo.standing(id, s.currentLevel()));
-        v.put("carryovers", repo.carryovers(id));
+        // V791: each owed course with its state (FAILED, RETAKE_PENDING, RETAKE_NO_RESULT) and the sitting behind it
+        v.put("carryovers", repo.carryoversWithStates(id));
         v.put("registration", repo.registration(id, session, 1).map(StudentPortalService::withEntries).orElse(null));
+        // V791: the dashboard's "Registered Carry-Overs" — the current semester's registration (the student's own calendar), the
+        // carry-overs on it still owed (carryState OWED), never a DROPPED or WITHDRAWN entry nor one a pass or a transfer has cleared
+        v.put("registeredCarryOvers", repo.registeredCarryOvers(id, session, repo.openSemester(id, session)));
         v.put("notices", repo.notices(id));
         v.put("graduation", repo.graduation(id));
         v.put("academic", academic(id, s, String.valueOf(v.get("lifecycle")), (Map<String, Object>) v.get("fees")));
@@ -1282,7 +1286,8 @@ public class StudentPortalService {
     public Map<String, Object> carryoverHistory(UUID id) {
         student(id);
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("owed", repo.carryovers(id));
+        // V791: each owed course with what its latest sitting since the last failure is (FAILED, RETAKE_PENDING, RETAKE_NO_RESULT)
+        out.put("owed", repo.carryoversWithStates(id));
         out.put("history", repo.carryoverHistory(id));
         out.put("transferClearance", repo.transferClearance(id));   // V789
         return out;
@@ -1597,7 +1602,9 @@ public class StudentPortalService {
         out.put("semesters", gpa);
         out.put("cgpa", cgpa);
         out.put("standing", repo.classOf(cgpa));
-        out.put("carryovers", repo.carryovers(id));
+        // V791 (review P6): each owed course with what its latest sitting since the failure is (RETAKE_PENDING with the sitting, …), as the
+        // dashboard and the Carry-over page read it — the Results page's note says "result pending" from it; the slip reads the codes alone
+        out.put("carryovers", repo.carryoversWithStates(id));
         // V667: true when no published result is withheld; the semesters withheld are named with what is outstanding on each
         out.put("clearsResults", scheme ? withheldSemesters.isEmpty() : null);
         out.put("withheldSessions", withheld);

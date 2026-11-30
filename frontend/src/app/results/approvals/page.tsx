@@ -8,6 +8,10 @@ import { RegistrationApprovals, type RegistrationRow } from "@/app/registration/
 
 export const dynamic = "force-dynamic";
 
+/** V791 round 1 (P16): the longest the page waits for the registrations submitted; past it the desk says so and the result sets below
+ *  are shown all the same */
+const REGISTRATIONS_MS = 30_000;
+
 export default async function ApprovalsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
   const { scope, structure, sessions } = await loadScope(params);
@@ -22,14 +26,15 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
   // semester=0 → every semester, so a pending second-semester registration is not hidden behind a
   // first-semester default (the approvals list then matches the dashboard's session-wide count)
   const registrations = departmental
-    ? await api<RegistrationRow[]>(`/api/v1/registration/course-registrations?session=${encodeURIComponent(scope.session)}&semester=0${scope.dept ? `&dept=${encodeURIComponent(scope.dept)}` : ""}&status=SUBMITTED`)
+    ? await api<RegistrationRow[]>(`/api/v1/registration/course-registrations?session=${encodeURIComponent(scope.session)}&semester=0${scope.dept ? `&dept=${encodeURIComponent(scope.dept)}` : ""}&status=SUBMITTED`, { timeoutMs: REGISTRATIONS_MS })
     : null;
   // V491: whether the session's course registration is approved automatically (the Head of Department's approval suspended)
   const rule = departmental ? await api<{ mode: string }>(`/api/v1/registration/approval/rule?session=${encodeURIComponent(scope.session)}&semester=1`) : null;
   return (
     <Shell route="t/approvals" me={me.ok ? me.data : null}>
       {registrations && registrations.ok ? <RegistrationApprovals rows={registrations.data} session={scope.session} semester={0} actingOffice={office}
-        auto={!!rule && rule.ok && rule.data.mode === "AUTO_APPROVAL"} /> : null}
+        auto={!!rule && rule.ok && rule.data.mode === "AUTO_APPROVAL"} />
+        : registrations ? <ProblemNotice problem={registrations.problem} /> : null}
       {listing.ok ? (
         <Approvals
           scope={scope}

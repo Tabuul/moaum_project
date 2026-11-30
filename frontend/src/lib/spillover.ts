@@ -10,6 +10,10 @@ export interface SpilloverSemester {
   semester: number; fee: number | string; registered: boolean; carryovers: number; courses: SpilloverCourse[];
   /** V674: the courses on the semester's registration this session — every course a spillover student registers is a carry-over */
   registeredCourses?: number;
+  /** V791 round 2 (Q13): of registeredCourses, the carry-overs the results placed that are no longer required of the student (passed, or
+   *  cleared by a transfer, before the registration was made; no mark: registration.carryover_entry_stale) — they register nothing and
+   *  charge no spillover fee; missing on an older answer (read as none) */
+  notRequiredCourses?: number;
   /** V697: a school-fee payment of the session was made for this semester (the old portal's, often), so it is charged, course or not */
   paidFor?: boolean;
   owed?: number | string; paid?: number | string; outstanding?: number | string; status?: SemesterFeeStatus; cleared?: boolean;
@@ -45,6 +49,25 @@ export function spilloverTitle(sp: SpilloverPanel): string {
   return `${sp.label} – ${reg.map((n) => SEM[n] ?? n).join(" & ")} semester spillover fees`;
 }
 
+/** V791 round 2 (Q13): the courses on a semester's registration that are no longer required, in words — "The course on it is no longer
+ *  required of you (passed or cleared before it was registered), so it charges no spillover fee." — or "" when none is (or an older
+ *  answer sends no count) */
+function notRequiredWords(s: SpilloverSemester, where: string): string {
+  const k = num(s.notRequiredCourses);
+  if (k < 1) return "";
+  return k === 1
+    ? `The course on ${where} is no longer required of you (passed or cleared before it was registered), so it charges no spillover fee. `
+    : `The ${k} courses on ${where} are no longer required of you (passed or cleared before they were registered), so they charge no spillover fee. `;
+}
+
+/** V791 round 2 (Q13): the "Courses registered" figure: every course on the semester's registration, the ones no longer required said so —
+ *  "1 (not required)", "3 (1 not required)" */
+export function registeredCoursesWords(s: SpilloverSemester): string {
+  const n = num(s.registeredCourses);
+  const k = num(s.notRequiredCourses);
+  return k < 1 ? String(n) : k >= n ? `${n} (not required)` : `${n} (${k} not required)`;
+}
+
 /** one semester's line: what it would cost, whether it is owed, and the carry-overs that belong to it */
 export function semesterLine(s: SpilloverSemester): string {
   const carry = s.carryovers ? `${s.carryovers} carry-over course${s.carryovers === 1 ? "" : "s"} from this semester. ` : "";
@@ -58,9 +81,12 @@ export function semesterLine(s: SpilloverSemester): string {
   if (s.registered) {
     return num(s.fee) > 0 ? `${carry}A course is registered in it, so its spillover fee is owed.` : `${carry}A course is registered in it; no spillover fee is stated for your programme yet.`;
   }
+  // V791 round 2 (Q13): a semester whose registration holds only courses no longer required registers nothing: said so, and "another" course
+  const stale = notRequiredWords(s, "it");
+  const course = stale ? "another course" : "a course";
   return num(s.fee) > 0
-    ? `${carry}Nothing is owed for it unless you register a course in it; its spillover fee is then owed.`
-    : `${carry}Nothing is owed for it unless you register a course in it.`;
+    ? `${carry}${stale}Nothing is owed for it unless you register ${course} in it; its spillover fee is then owed.`
+    : `${carry}${stale}Nothing is owed for it unless you register ${course} in it.`;
 }
 
 const nairaWords = (v: unknown) => `₦${num(v).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -75,11 +101,22 @@ export const SEMESTER_STATUS_WORDS: Record<SemesterFeeStatus, [string, "ok" | "b
   NOTHING_OWED: ["Nothing owed", "grey"],
 };
 
-/** V664: what the registration page says about the semester being registered — the obligation, paid, what is left, and what to do */
-export function registeringWords(s: SpilloverSemester): { title: string; body: string; pay: boolean; amount: number } {
+/** V791 round 2 (Q13): a semester's state in a pill — a semester whose registration holds only courses no longer required, with others
+ *  owed but not registered, reads "Nothing owed: course not required" (never "Owed once a course is saved" beside a saved course) */
+export function semesterStatusWords(s: SpilloverSemester): [string, "ok" | "bad" | "info" | "warn" | "grey"] {
+  const k = num(s.notRequiredCourses);
+  if (s.status === "NOT_REGISTERED" && k > 0) return [`Nothing owed: ${k === 1 ? "course" : "courses"} not required`, "grey"];
+  return SEMESTER_STATUS_WORDS[s.status ?? "NOTHING_OWED"] ?? SEMESTER_STATUS_WORDS.NOTHING_OWED;
+}
+
+/** V664: what the registration page says about the semester being registered — the obligation, paid, what is left, and what to do.
+ *  submitted: the registration is already submitted or approved (V791 round 2, Q13: it is never "submitted once it is paid" then) */
+export function registeringWords(s: SpilloverSemester, submitted = false): { title: string; body: string; pay: boolean; amount: number } {
   const Which = semesterWord(s.semester);          // "Second semester"
   const which = Which.toLowerCase();                // mid-sentence
   const amount = num(s.toClear ?? s.outstanding);
+  // V791 round 2 (Q13): the courses on it no longer required register nothing — the fee follows only another course
+  const stale = notRequiredWords(s, `your ${which} registration`);
   switch (s.status) {
     case "PAID":
       return { title: `${which.toUpperCase()} SPILLOVER FEE PAID`, pay: false, amount,
@@ -96,13 +133,13 @@ export function registeringWords(s: SpilloverSemester): { title: string; body: s
     case "NOTHING_OWED":
       return { title: `NOTHING OWED FOR THE ${which.toUpperCase()} YET`, pay: false, amount,
         // V674: every course a spillover student registers is a carry-over — the fee follows the first course saved, whatever the results state
-        body: `Nothing is owed for the ${which} until you register a course in it`
+        body: `${stale}Nothing is owed for the ${which} until you register ${stale ? "another course" : "a course"} in it`
           + (num(s.fee) > 0 ? `; its spillover fee of ${nairaWords(s.fee)} is then payable.` : ".")
           + " Every course you register in spillover is a carry-over." };
     default:
       return { title: `IN SPILLOVER, YOU PAY FOR THE SEMESTERS YOU REGISTER`, pay: false, amount,
-        body: `${s.carryovers ? `You have ${s.carryovers} ${which} carry-over course${s.carryovers === 1 ? "" : "s"}. ` : ""}Nothing is owed for the ${which} until a course of it is saved on your registration`
-          + (num(s.fee) > 0 ? `; its spillover fee of ${nairaWords(s.fee)} is then payable, and the registration is submitted once it is paid.` : ".")
+        body: `${s.carryovers ? `You have ${s.carryovers} ${which} carry-over course${s.carryovers === 1 ? "" : "s"}. ` : ""}${stale}Nothing is owed for the ${which} until ${stale ? "another" : "a"} course of it is saved on your registration`
+          + (num(s.fee) > 0 ? `; its spillover fee of ${nairaWords(s.fee)} is then payable${submitted ? "" : ", and the registration is submitted once it is paid"}.` : ".")
           + " A payment for another semester does not cover it." };
   }
 }

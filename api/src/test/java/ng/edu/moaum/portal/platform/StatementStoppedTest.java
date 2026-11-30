@@ -174,6 +174,47 @@ class StatementStoppedTest {
         assertThat(kept.total()).isEqualTo(6);
     }
 
+    /** V791 (review P17): a screen that knows how it is narrowed (the carry-over reconciliation preview) says so when the read limit stops
+     *  it — its own words, the office "You"; any other screen keeps the general words */
+    @Test
+    void aScreenThatCanBeNarrowedSaysHow() {
+        ProblemHandler handler = new ProblemHandler(new QueryCancellations());
+        MockHttpServletRequest narrowable = request("GET", "/api/v1/carry-over-reconciliation/preview");
+        narrowable.setAttribute(AttributedTransactionManager.READ_NARROWING_ATTRIBUTE, "Narrow the preview to a programme or one student.");
+        ProblemDetail read = handler.database(new StoppedStatement("x", said("canceling statement due to statement timeout"), "READ", 90_000L,
+                StoppedStatement.Limit.SCREEN_READ), narrowable);
+        assertThat(read.getProperties()).containsEntry("code", "QUERY_TOO_LONG").containsEntry("cause", "PORTAL_READ_LIMIT");
+        @SuppressWarnings("unchecked") Map<String, Object> remedy = (Map<String, Object>) read.getProperties().get("remedy");
+        assertThat(remedy).containsEntry("message", "Narrow the preview to a programme or one student.").containsEntry("office", "You");
+
+        ProblemDetail other = handler.database(new StoppedStatement("x", said("canceling statement due to statement timeout"), "READ", 90_000L,
+                StoppedStatement.Limit.SCREEN_READ), request("GET", "/api/v1/reports/carryovers"));
+        @SuppressWarnings("unchecked") Map<String, Object> general = (Map<String, Object>) other.getProperties().get("remedy");
+        assertThat((String) general.get("message")).startsWith("Narrow the list");
+        assertThat(general).containsEntry("office", "Directorate of ICT");
+
+        // the narrowing words answer the portal's read limit only: a statement timeout set outside the portal keeps its own remedy
+        ProblemDetail outside = handler.database(new StoppedStatement("x", said("canceling statement due to statement timeout"), "READ", null, null), narrowable);
+        @SuppressWarnings("unchecked") Map<String, Object> theirs = (Map<String, Object>) outside.getProperties().get("remedy");
+        assertThat(theirs).containsEntry("office", "Directorate of ICT");
+        assertThat((String) theirs.get("message")).contains("Slow statements page");
+    }
+
+    /** V791 (review P18): a figure still being worked out behind the request is a 503 with when to ask again, its code and remedy */
+    @Test
+    void aFigureStillPreparingIsA503WithWhenToAskAgain() {
+        ProblemHandler handler = new ProblemHandler(new QueryCancellations());
+        org.springframework.http.ResponseEntity<ProblemDetail> r = handler.preparing(new ng.edu.moaum.portal.shared.FigureCache.Preparing(
+                "CARRYOVER_REPORT_PREPARING", "The carry-over figures are being worked out.", "Open the report again in a few minutes.", 120),
+                request("GET", "/api/v1/reports/carryovers"));
+        assertThat(r.getStatusCode().value()).isEqualTo(503);
+        assertThat(r.getHeaders().getFirst("Retry-After")).isEqualTo("120");
+        assertThat(r.getBody().getStatus()).isEqualTo(503);
+        assertThat(r.getBody().getProperties()).containsEntry("code", "CARRYOVER_REPORT_PREPARING");
+        @SuppressWarnings("unchecked") Map<String, Object> remedy = (Map<String, Object>) r.getBody().getProperties().get("remedy");
+        assertThat(remedy).containsEntry("office", "You");
+    }
+
     @Test
     void fiftyAreKeptAndEveryOneIsCounted() {
         QueryCancellations kept = new QueryCancellations();

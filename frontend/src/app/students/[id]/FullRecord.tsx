@@ -24,7 +24,7 @@ import { brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import { logExport } from "@/lib/export-log";
 import { PgHistoryPanel } from "@/components/pg/PgHistory";
 import { HistoricalFeesPanel } from "@/components/finance/HistoricalFeesPanel";
-import { RESULT_KIND, attemptWord, attemptsWords, historyByCourse, type HistoryRow, type OwedCourse } from "@/lib/carry-over";
+import { attemptWord, attemptsWords, historyByCourse, passedBeforeLastFail, resultKind, type HistoryRow, type OwedCourse } from "@/lib/carry-over";
 import { shownCode } from "@/lib/course-code";
 import { STATE_KIND, VERDICT_KIND, GROUND_WORD, LEVEL_BASIS_WORD, periodWords, stateWords, verdictWords, type StudentClearance } from "@/lib/transfer-clearance";
 import {
@@ -409,8 +409,9 @@ function ResultsTab({ d, name, file }: { d: Data; name: string; file: string }) 
             <div className="row row--between"><span><b className="tnum">{shownCode(c.course_code)}</b> <span className="sub2">{c.title}</span></span>
               <Pil kind={c.owed ? "bad" : "ok"}>{c.owed ? "CARRY-OVER" : c.cleared_by ? `Cleared by transfer ${c.cleared_by}` : "CLEARED"}</Pil></div>
             <div className="row mt-1" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>
-              {c.attempts.map((h) => <Pil key={`${h.session}|${h.semester}`} kind={RESULT_KIND[h.result]}>{attemptWord(h)}</Pil>)}
+              {c.attempts.map((h) => <Pil key={`${h.session}|${h.semester}`} kind={resultKind(h.result)}>{attemptWord(h)}</Pil>)}
             </div>
+            {passedBeforeLastFail(c) ? <div className="sub2 mt-1">{passedBeforeLastFail(c)}</div> : null}
           </PBody>
         )) : <Empty>No course has been failed on a published result.</Empty>}
       </Panel>

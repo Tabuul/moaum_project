@@ -57,19 +57,27 @@ class DeskController {
     @PreAuthorize(DEPARTMENT)
     @Transactional(readOnly = true)
     List<Map<String, Object>> registrations(@RequestParam String session, @RequestParam(defaultValue = "0") int semester,
-                                            @RequestParam(required = false) String deptParam, @RequestParam(defaultValue = "SUBMITTED") String status) {
-        // a Head of Department (or lecturer) is confined to their own department server-side; a wider office
-        // keeps the requested filter. This is the scoping, not the frontend's dept param, so it cannot be widened.
-        String dept = scope.deptWithin(deptParam);
+                                            @RequestParam(name = "dept", required = false) String deptParam,
+                                            @RequestParam(defaultValue = "SUBMITTED") String status) {
+        // a Head of Department (or lecturer) is confined to their own department server-side, a Dean or Faculty Officer to their faculty
+        // (review P16: the faculty bound was not applied, and the department the desk sends as dept= was bound as deptParam and so never
+        // read, so every office got the University-wide list); a wider office keeps the requested filter. This is the scoping, not the
+        // frontend's dept param, so it cannot be widened.
+        ng.edu.moaum.portal.shared.OfficeScope.Bound b = scope.bound(null, deptParam, null);
         // semester 0 means every semester — the approvals desk shows all pending registrations, so its list
         // matches the dashboard's session-wide count (a submitted second-semester registration is not hidden)
         List<Map<String, Object>> rows = jdbc.sql("""
                 SELECT r.id, r.status, r.level, r.semester, r.submitted_at, r.approved_at, registration.units_of(r.id) AS units,
                        s.matric_no, s.admission_no, s.surname, s.other_names, p.name AS programme, p.dept_code, d.name AS dept_name,
-                       (SELECT string_agg(c.code || ' (' || e.units || CASE WHEN e.entry_type = 'CARRYOVER' THEN ', carryover' ELSE '' END || ')', ', ' ORDER BY c.code)
+                       -- V791 (review P8): the courses and their units, no type word — the stored type called a carry-over a pass had
+                       -- since cleared a "carryover"; what each carry-over is now is read for the one registration opened (/{id}/entries)
+                       (SELECT string_agg(c.code || ' (' || e.units || ')', ', ' ORDER BY c.code)
                           FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id JOIN catalogue.course c ON c.code = o.course_code
                          WHERE e.registration_id = r.id) AS courses,
-                       coalesce((SELECT jsonb_agg(jsonb_build_object('code', c.code, 'title', c.title, 'units', e.units, 'kind', c.kind, 'type', e.entry_type) ORDER BY c.code)
+                       -- the entries as stored (review P16: no carry-over rule here — it ran for every listed registration, 0.8 s became
+                       -- 15–89 s University-wide on the live-shaped copy; the desk reads /{id}/entries when it opens one)
+                       coalesce((SELECT jsonb_agg(jsonb_build_object('code', c.code, 'title', c.title, 'units', e.units, 'kind', c.kind, 'type', e.entry_type,
+                                                                     'status', e.status) ORDER BY c.code)
                           FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id JOIN catalogue.course c ON c.code = o.course_code
                          WHERE e.registration_id = r.id), '[]'::jsonb) AS entries,
                        -- the SIWES semester carries exactly its units (V752: the unit rule's SIWES basis — a SIWES student's course, else V503's)
@@ -87,10 +95,13 @@ class DeskController {
                   JOIN ref.programme p ON p.code = s.programme_code
                   JOIN ref.department d ON d.code = p.dept_code
                  WHERE r.session = :s AND (:sem = 0 OR r.semester = :sem)
-                   AND (:d::text IS NULL OR p.dept_code = :d)
+                   AND (CAST(:d AS text) IS NULL OR upper(p.dept_code) = upper(CAST(:d AS text)))
+                   AND (CAST(:f AS text) IS NULL OR upper(d.faculty_code) = upper(CAST(:f AS text)))
+                   AND (CAST(:pg AS text) IS NULL OR upper(p.code) = upper(CAST(:pg AS text)))
                    AND CASE :st WHEN 'ALL' THEN true ELSE r.status = :st END
                  ORDER BY r.semester, r.submitted_at NULLS LAST, s.surname
-                """).param("s", session).param("sem", semester).param("d", dept, Types.VARCHAR).param("st", status.toUpperCase()).query().listOfRows();
+                """).param("s", session).param("sem", semester).param("d", b.dept(), Types.VARCHAR).param("f", b.fac(), Types.VARCHAR)
+                .param("pg", b.prog(), Types.VARCHAR).param("st", status.toUpperCase()).query().listOfRows();
         // entries comes back as a jsonb string over JDBC; parse it to a real array so the client gets one
         for (Map<String, Object> row : rows) {
             Object e = row.get("entries");
@@ -98,6 +109,51 @@ class DeskController {
                     new tools.jackson.core.type.TypeReference<List<Map<String, Object>>>() { }));
         }
         return rows;
+    }
+
+    /** V791 (review P16): one registration's entries, each carry-over with its state, read once for the registration */
+    static final String REGISTRATION_ENTRIES = """
+            WITH cs AS MATERIALIZED (
+                    SELECT x.offering_id, x.carry_state, x.cleared_session, x.cleared_semester, x.clearance_ref, x.note
+                      FROM registration.registration_carry_states(:r) x
+                     WHERE EXISTS (SELECT 1 FROM registration.entry ce WHERE ce.registration_id = :r AND ce.entry_type = 'CARRYOVER'))
+            SELECT coalesce(jsonb_agg(jsonb_build_object('offeringId', e.offering_id, 'code', c.code, 'title', c.title, 'units', e.units,
+                                                         'kind', c.kind, 'type', e.entry_type, 'status', e.status,
+                                                         'carryState', cs.carry_state, 'clearedSession', cs.cleared_session,
+                                                         'clearedSemester', cs.cleared_semester, 'clearanceRef', cs.clearance_ref,
+                                                         'carryNote', cs.note) ORDER BY c.code), '[]'::jsonb)::text
+              FROM registration.entry e
+              JOIN catalogue.offering o ON o.id = e.offering_id
+              JOIN catalogue.course c ON c.code = o.course_code
+              LEFT JOIN cs ON e.entry_type = 'CARRYOVER' AND cs.offering_id = e.offering_id
+             WHERE e.registration_id = :r
+            """;
+
+    /**
+     * V791 (review P16): the courses of ONE registration as the approvals desk opens it — each entry as stored, and a carry-over with
+     * what it is now (carryState OWED, PASSED_HERE, PASSED_LATER, CLEARED_LATER_BY_TRANSFER, CLEARED_BY_PASS, CLEARED_BY_TRANSFER,
+     * SPILLOVER, DECLARED, SUMMER or NOT_OWED, what cleared it and the student's words, as registration.registration_carry_states reads
+     * them; null for any other entry), the rule read once for the registration. The offices of the list, held as the list is: a department office
+     * to its department, a faculty office to its faculty (the department of the student's programme decides).
+     */
+    @GetMapping("/course-registrations/{id}/entries")
+    @PreAuthorize(DEPARTMENT)
+    @Transactional(readOnly = true)
+    Map<String, Object> registrationEntries(@PathVariable UUID id) {
+        Map<String, Object> reg = jdbc.sql("""
+                SELECT r.id, r.status, p.dept_code FROM registration.course_registration r
+                  JOIN people.student s ON s.id = r.student_id JOIN ref.programme p ON p.code = s.programme_code
+                 WHERE r.id = :r
+                """).param("r", id).query().listOfRows().stream().findFirst()
+                .orElseThrow(() -> new ng.edu.moaum.portal.shared.NotFound("course registration", id));
+        // the office's bound (SCOPE_DEPARTMENT / SCOPE_FACULTY outside it)
+        scope.bound(null, reg.get("dept_code") == null ? "__none__" : String.valueOf(reg.get("dept_code")), null);
+        String text = jdbc.sql(REGISTRATION_ENTRIES).param("r", id).query(String.class).single();
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("registrationId", id);
+        out.put("status", reg.get("status"));
+        out.put("entries", ENTRIES.readValue(text == null ? "[]" : text, new tools.jackson.core.type.TypeReference<List<Map<String, Object>>>() { }));
+        return out;
     }
 
     private static final tools.jackson.databind.ObjectMapper ENTRIES = new tools.jackson.databind.ObjectMapper();

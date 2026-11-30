@@ -13,7 +13,7 @@ import { DTable } from "@/components/proto/DTable";
 import { Field } from "@/components/proto/blocks";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
-import { arity, cell, definition, opsFor, OP_WORDS, QUERY_PRESETS, type Cond, type Definition, type QSource, type QueryResult } from "@/lib/dbops";
+import { arity, cell, definition, heavyUnnarrowed, NARROW_WORDS, opsFor, orderable, OP_WORDS, QUERY_PRESETS, type Cond, type Definition, type QSource, type QueryResult } from "@/lib/dbops";
 
 export interface SavedQuery { id: string; name: string; description: string | null; kind: string; source: string; definition: Definition; shared_offices: string[]; owner: string | null; mine: boolean; updated_at: string }
 export interface HistoryPage { rows: { at: string; actor: string | null; actor_office: string; action: string; source: string; title: string | null; scope: string | null; row_count: number | null; reference: string | null; format: string | null }[]; total: number; page: number; size: number; everyone: boolean }
@@ -183,7 +183,14 @@ export function QueryBuilder({ sources, period, structure, sessions, types, save
   }
 
   const setCond = (i: number, patch: Partial<Cond>) => setFilters((fs) => fs.map((c, j) => (j === i ? { ...c, ...patch } : c)));
-  const numeric = src.fields.filter((f) => (f.type === "INT" || f.type === "NUM") && !["level", "semester", "reg_level", "course_level", "entry_level", "entry_year"].includes(f.key));
+  // V791 round 2 (Q17): a heavy field (Carry-overs, read registration by registration) is offered to sort, group or add up by only once the
+  // query is narrowed to a programme, a department or a student; used anyhow (a condition, a saved query, an export), the server refuses
+  // QUERY_NARROW and the screen says why before it is run
+  const canOrder = orderable(src, definition(src, { filters }).filters);
+  const numeric = canOrder.filter((f) => (f.type === "INT" || f.type === "NUM") && !["level", "semester", "reg_level", "course_level", "entry_level", "entry_year"].includes(f.key));
+  const heavyRun = heavyUnnarrowed(src, def());
+  const heavyHeld = src.fields.filter((f) => f.heavy && !canOrder.includes(f)).map((f) => f.label);
+  const heavyExport = heavyUnnarrowed(src, def(), true);
 
   return (
     <>
@@ -269,7 +276,7 @@ export function QueryBuilder({ sources, period, structure, sessions, types, save
                 <Field id="qb-sort" label="Order by">
                   <select id="qb-sort" className="ctl" value={sort?.field ?? ""} onChange={(e) => setSort(e.target.value ? { field: e.target.value, dir: sort?.dir ?? "asc" } : null)}>
                     <option value="">{`Default (${src.fields.find((f) => f.key === src.sort)?.label ?? src.sort}${src.sortDir === "desc" ? ", newest first" : ", A to Z"})`}</option>
-                    {src.fields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                    {canOrder.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                   </select>
                 </Field>
                 {sort ? (
@@ -279,7 +286,7 @@ export function QueryBuilder({ sources, period, structure, sessions, types, save
                 <Field id="qb-group" label="Count by (optional)">
                   <select id="qb-group" className="ctl" value={group} onChange={(e) => setGroup(e.target.value)}>
                     <option value="">No grouping — list the rows</option>
-                    {src.fields.filter((f) => !f.money).map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                    {canOrder.filter((f) => !f.money).map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                   </select>
                 </Field>
                 {group && numeric.length ? (
@@ -290,6 +297,8 @@ export function QueryBuilder({ sources, period, structure, sessions, types, save
                   <Btn kind="primary" disabled={busy} onClick={() => void run(1)}>RUN QUERY</Btn>
                 </span>
               </div>
+              {heavyRun.length ? <Note kind="info" title={`${heavyRun.join(", ")}: narrow the query first`}>{NARROW_WORDS}</Note>
+                : heavyHeld.length ? <div className="sub2" style={{ marginTop: "var(--s-1)" }}>{`${heavyHeld.join(", ")}: offered to order, count or add up by once a condition names the programme, the department or the student.`}</div> : null}
             </PBody>
           </Panel>
 
@@ -302,10 +311,11 @@ export function QueryBuilder({ sources, period, structure, sessions, types, save
                     <span>Issue an official reference (DBO/…/YYYY/NNNNNN) for the export</span>
                   </label>
                   <span className="ml-auto row row--tight">
-                    <Btn kind="ghost" size="sm" disabled={busy || !result.total} onClick={() => void exportAll("XLSX")}>Excel</Btn>
-                    <Btn kind="ghost" size="sm" disabled={busy || !result.total} onClick={() => void exportAll("PDF")}>PDF</Btn>
+                    <Btn kind="ghost" size="sm" disabled={busy || !result.total || heavyExport.length > 0} onClick={() => void exportAll("XLSX")}>Excel</Btn>
+                    <Btn kind="ghost" size="sm" disabled={busy || !result.total || heavyExport.length > 0} onClick={() => void exportAll("PDF")}>PDF</Btn>
                   </span>
                 </div>
+                {heavyExport.length && !heavyRun.length ? <div className="sub2" style={{ marginTop: "var(--s-1)" }}>{`${heavyExport.join(", ")} is exported only for a narrowed query. ${NARROW_WORDS}`}</div> : null}
               </PBody>
               {result.rows.length ? (
                 <DTable pageSize={0} noPrint cols={["S/N|num", ...result.columns.map((c) => c.label + (c.type === "INT" || c.type === "NUM" ? "|num" : ""))]}

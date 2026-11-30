@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dimensionLabel, dimensionRows, drill, eligibilityWord, filterLines, manualLines, readFilters, regQuery, totalRow, NO_FILTERS, type SummaryRow } from "./course-registration-report.ts";
+import { dimensionLabel, dimensionRows, drill, eligibilityWord, filterLines, manualLines, readFilters, regQuery, rowFilterType, rowType, totalRow, NO_FILTERS, ROW_COLUMNS, TYPE_FILTERS, type RegRow, type SummaryRow } from "./course-registration-report.ts";
 
 test("the filters read only what is well formed", () => {
   const f = readFilters({ category: "gst", curriculum: "bmas", sex: "x", reg: "approved", eligible: "no", course: "csc 401", offering: "not-a-uuid",
@@ -67,4 +67,44 @@ test("a dimension's rows, the largest first; labels and the filter each opens", 
   assert.deepEqual(drill("SEX", ""), { sex: "U" });
   assert.deepEqual(drill("FACULTY", "SCI"), { fac: "SCI", dept: "", prog: "" });
   assert.deepEqual(drill("COURSE", rows[4].key), { offering: rows[4].key });
+});
+
+test("P8: a row's type follows the carry-over's state — a stale one is never a plain carry-over, nor called current", () => {
+  assert.equal(rowType({ entry_type: "CARRYOVER", carry_over: true, carry_state: "OWED" }), "CARRY-OVER");
+  assert.equal(rowType({ entry_type: "CARRYOVER", carry_over: true, carry_state: "PASSED_LATER" }), "CARRY-OVER");
+  assert.equal(rowType({ entry_type: "CARRYOVER", carry_over: false, carry_state: "CLEARED_BY_PASS" }), "CARRY-OVER, NOT REQUIRED");
+  assert.equal(rowType({ entry_type: "CARRYOVER", carry_over: false, carry_state: "NOT_OWED" }), "CARRY-OVER, NOT OWED NOW");
+  assert.equal(rowType({ entry_type: "CARRYOVER", carry_over: false, carry_state: "SUMMER" }), "SUMMER COURSE");
+  assert.equal(rowType({ entry_type: "CURRENT", carry_over: false, carry_state: null }), "CURRENT");
+  // an older answer: the flag alone, as before
+  assert.equal(rowType({ entry_type: "CARRYOVER", carry_over: true }), "CARRY-OVER");
+  const type = ROW_COLUMNS.find(([h]) => h === "Type")![1];
+  assert.equal(type({ entry_type: "CARRYOVER", carry_over: false, carry_state: "CLEARED_BY_TRANSFER" } as RegRow), "CARRY-OVER, NOT REQUIRED");
+});
+
+test("V791 round 2 (Q15): the Type filter is three-way, and a row it returns as Current is never typed otherwise", () => {
+  // the address carries the new value; the three words, on the select and in an export's facts
+  assert.equal(readFilters({ type: "not-required" }).type, "NOT_REQUIRED");
+  assert.equal(readFilters({ type: "NOT_REQUIRED" }).type, "NOT_REQUIRED");
+  assert.equal(regQuery({ session: "2025/2026", sem: "1", fac: "", dept: "", prog: "", level: "" }, { ...NO_FILTERS, type: "NOT_REQUIRED" }).get("type"), "NOT_REQUIRED");
+  assert.deepEqual(filterLines({ ...NO_FILTERS, type: "CARRY_OVER" }), [["Type", "Carry-over"]]);
+  assert.deepEqual(filterLines({ ...NO_FILTERS, type: "CURRENT" }), [["Type", "Current"]]);
+  assert.deepEqual(filterLines({ ...NO_FILTERS, type: "NOT_REQUIRED" }), [["Type", "Carry-over not required, Summer or spillover"]]);
+  assert.deepEqual(TYPE_FILTERS.map(([k]) => k), ["CURRENT", "CARRY_OVER", "NOT_REQUIRED"]);
+  // every shape of row: the filter it falls under agrees with its type — Current is "CURRENT", Carry-over "CARRY-OVER", Not required neither
+  const states = [null, "OWED", "PASSED_HERE", "PASSED_LATER", "CLEARED_LATER_BY_TRANSFER", "DECLARED", "CLEARED_BY_PASS", "CLEARED_BY_TRANSFER", "NOT_OWED", "SPILLOVER", "SUMMER"];
+  const counted = ["OWED", "PASSED_HERE", "PASSED_LATER", "CLEARED_LATER_BY_TRANSFER", "DECLARED"];
+  for (const entry_type of ["CURRENT", "ELECTIVE", "GST", "DEFERRED", "CARRYOVER"]) for (const carry_state of states) {
+    const carry_over = entry_type === "CARRYOVER" && counted.includes(carry_state ?? "");
+    const r = { entry_type, carry_over, carry_state };
+    const f = rowFilterType(r);
+    const t = rowType(r);
+    if (f === "CURRENT") assert.equal(t, "CURRENT", `${entry_type} ${carry_state}`);
+    if (f === "CARRY_OVER") assert.equal(t, "CARRY-OVER", `${entry_type} ${carry_state}`);
+    if (f === "NOT_REQUIRED" && carry_state) assert.ok(t !== "CURRENT" && t !== "CARRY-OVER", `${entry_type} ${carry_state}: ${t}`);
+  }
+  // the review's shapes: ZPC 701 passed before (not required), ZPC 703 owed, a plain entry
+  assert.equal(rowFilterType({ entry_type: "CARRYOVER", carry_over: false }), "NOT_REQUIRED");
+  assert.equal(rowFilterType({ entry_type: "CARRYOVER", carry_over: true }), "CARRY_OVER");
+  assert.equal(rowFilterType({ entry_type: "CURRENT", carry_over: false }), "CURRENT");
 });

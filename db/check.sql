@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 972
+\set EXPECTED 1010
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -25223,8 +25223,9 @@ BEGIN
         INSERT INTO catalogue.offering (id, course_code, session, semester) VALUES (oz, 'ZZA 652', S, 1), (og, 'GST 652', S, 1);
         INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at) VALUES
             (ra, a, S, 1, 300, 'SUBMITTED', now()), (rb, b, S, 1, 300, 'SUBMITTED', now()), (rc, c, S, 1, 300, 'SUBMITTED', now());
-        INSERT INTO registration.entry (registration_id, offering_id, units, entry_type) VALUES
-            (ra, oz, 3, 'CURRENT'), (ra, og, 2, 'CURRENT'), (rb, oz, 3, 'CARRYOVER'), (rb, og, 2, 'CURRENT'), (rc, og, 2, 'CURRENT');
+        -- V791: the report counts a carry-over the student owes or sits; Bola's has no result on the portal, so it is one she declared
+        INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, added_as) VALUES
+            (ra, oz, 3, 'CURRENT', NULL), (ra, og, 2, 'CURRENT', NULL), (rb, oz, 3, 'CARRYOVER', 'CARRY_OVER_DECLARED'), (rb, og, 2, 'CURRENT', NULL), (rc, og, 2, 'CURRENT', NULL);
         INSERT INTO registration.exam_card_issue (student_id, session, semester, times) VALUES (a, S, 1, 1);
         INSERT INTO registration.gst_eps_permit (reference, student_id, session, semester, printed) VALUES ('GST-EPS/2652/000652', c, S, 1, 1);
 
@@ -26584,8 +26585,9 @@ BEGIN
                             || 'ZDV 104=1:2666/2667 semester 2<2666/2667 semester 2,ZDV 105=1:2666/2667 semester 1<2666/2667 semester 1,'
                             || 'ZDV 106=1:2666/2667 semester 1<2666/2667 semester 1,ZDV 106 BMAS=1:2666/2667 semester 1<2666/2667 semester 1'
                  AND attempts_101 = 2
+                 -- V791: owed is the attempt's own, so an awaited sitting of a course still owed is not owed
                  AND hist = 'ZDV 101@2666/2667:1=F/FAILED/true,ZDV 101@2667/2668:1=F/FAILED/true,ZDV 102@2666/2667:1=F/FAILED/false,'
-                         || 'ZDV 102@2667/2668:1=B/PASSED/false,ZDV 103@2666/2667:1=F/FAILED/true,ZDV 103@2667/2668:1=-/AWAITED/true'
+                         || 'ZDV 102@2667/2668:1=B/PASSED/false,ZDV 103@2666/2667:1=F/FAILED/true,ZDV 103@2667/2668:1=-/AWAITED/false'
                  AND owed_103_unpublished = 1 AND owed_103_published = 0 AND hist_103 = 'FAILED/false,PASSED/false'
                  AND owed_105_pass = 0 AND owed_105_fail = 'ZDV 105=1'
                  AND menu_101 = 1 AND completion = 5 AND owed_after = 'ZDV 101,ZDV 104,ZDV 105,ZDV 106,ZDV 106 BMAS', false),
@@ -46440,7 +46442,7 @@ BEGIN
     PERFORM set_config('moaum.actor_office', 'ict', true); PERFORM set_config('moaum.actor_id', who::text, true);
     PERFORM pg_temp.v779_result(z, 'ZZV 101', SP2, 1, 10, 15);   -- fail then pass: not owed
     PERFORM pg_temp.v779_result(z, 'ZZV 101', SP, 1, 30, 40);
-    PERFORM pg_temp.v779_result(z, 'ZZV 102', SP2, 2, 30, 40);   -- pass then fail: owed
+    PERFORM pg_temp.v779_result(z, 'ZZV 102', SP2, 2, 30, 40);   -- pass then fail: not owed (V791)
     PERFORM pg_temp.v779_result(z, 'ZZV 102', SP, 2, 10, 15);
     PERFORM pg_temp.v779_result(z, 'ZZV 201', SP, 1, NULL, NULL, 'ABSENT');    -- an absence: a failure
     PERFORM pg_temp.v779_result(z, 'ZZV 202', SP, 2, 10, 15, 'GRADED', false); -- an unpublished sheet: neither
@@ -46457,7 +46459,8 @@ BEGIN
         PERFORM set_config('moaum.maintenance', '', true);
     END;
     m_owed_set := (SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.summer_results_of(S, ARRAY[z]) x
-                    WHERE x.fails > 0 AND (x.passes = 0 OR (x.last_pass_session, x.last_pass_semester) <= (x.last_fail_session, x.last_fail_semester)) AND NOT registration.is_elective_for(z, x.course_code));
+                    -- V791: a pass at any sitting clears the course, so the set reader owes a course failed and never passed
+                    WHERE x.fails > 0 AND x.passes = 0 AND NOT registration.is_elective_for(z, x.course_code));
     m_owed_ref := (SELECT string_agg(DISTINCT a.course_code, ',' ORDER BY a.course_code) FROM registration.carryover_attempts(z) a);
     m_pass_set := (SELECT string_agg(x.course_code, ',' ORDER BY x.course_code) FROM registration.summer_results_of(S, ARRAY[z]) x WHERE x.passes > 0);
     m_pass_ref := (SELECT string_agg(DISTINCT r.course_code, ',' ORDER BY r.course_code) FROM assessment.student_results(z) r WHERE r.published AND r.outcome = 'GRADED' AND r.points > 0);
@@ -50243,6 +50246,1420 @@ BEGIN
             least(coalesce(policy.session_current_on((now() AT TIME ZONE 'Africa/Lagos')::date), policy.university_current_session()),
                   coalesce(policy.university_current_session(), policy.session_current_on((now() AT TIME ZONE 'Africa/Lagos')::date))),
         'apply and correct read registration.transfer_clearance_late_before() for cleared_session');
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- V791: a passed course is never an outstanding carry-over. A made-up faculty (FZ791), department ZD791, programmes C79101 and C79102,
+-- courses ZPC 7xx (a BSU-/MOAU- twin pair, a code merged into another, an old code as taken, two of one title), past sessions 1791/1792
+-- and 1792/1793 (made up); the current session read from the database. Blocks A and B undo their writes; C reads pg_proc and pg_trigger.
+-- ═══════════════════════════════════════════════════════════════════════════
+CREATE OR REPLACE FUNCTION pg_temp.v791_world() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO ref.faculty (code, name) VALUES ('FZ791', 'Faculty of Passed Carry-over Check 791');
+    INSERT INTO ref.department (code, name, faculty_code) VALUES ('ZD791', 'Passed Carry-over Check Department', 'FZ791');
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level, duration_years) VALUES
+        ('C79101', 'B.Sc. Passed Carry-over Check', 'ZD791', 'FZ791', 'UNDER GRADUATE', 0, 400, 4),
+        ('C79102', 'B.Sc. Passed Carry-over Check Two', 'ZD791', 'FZ791', 'UNDER GRADUATE', 0, 400, 4);
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES
+        (gen_random_uuid(), '1791/1792', date '1791-10-01', date '1792-08-31', 'CLOSED'),
+        (gen_random_uuid(), '1792/1793', date '1792-10-01', date '1793-08-31', 'CLOSED') ON CONFLICT (name) DO NOTHING;
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, general_office) VALUES
+        ('ZPC 701', 'Zz passed check one', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 702', 'Zz passed check two', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 703', 'Zz passed check three', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 704', 'Zz passed check four', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 705', 'Zz passed check five', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 706', 'Zz passed check six', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 707', 'Zz passed check seven', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 708', 'Zz passed check eight', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 709', 'Zz passed check nine', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 710', 'Zz passed check ten', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 711', 'Zz passed check eleven', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 712', 'Zz passed check twelve', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 713', 'Zz passed check thirteen', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 714', 'Zz passed check fourteen', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('BSU-ZPC 731', 'Zz passed check twin', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('MOAU-ZPC 731', 'Zz passed check twin', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 741', 'Zz passed check merged', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 742', 'Zz passed check merged', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 743', 'Zz passed check as taken', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 751', 'Zz passed check same title', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 752', 'Zz passed check same title', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 761', 'Zz passed check general studies', 2, 1, 100, 'ZD791', 'GST', 'LIVE', 'GST'),
+        ('ZPC 762', 'Zz passed check general studies two', 2, 1, 100, 'ZD791', 'GST', 'LIVE', 'GST');
+    -- every course bound at 100 Level in both programmes; ZPC 712 an elective (V689: a failed elective is an F, never a carry-over)
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis)
+    SELECT c.code, p.code, 100, CASE WHEN c.code = 'ZPC 712' THEN 'Elective' ELSE 'Core' END
+      FROM catalogue.course c CROSS JOIN (VALUES ('C79101'), ('C79102')) p(code)
+     WHERE c.dept_code = 'ZD791';
+END $$;
+
+-- a student of a programme at 200 Level
+CREATE OR REPLACE FUNCTION pg_temp.v791_student(p_tag text, p_prog text DEFAULT 'C79101') RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status,
+                                matriculated_at, study_mode)
+    VALUES (v, 'MOAUM/ADM/91/7910' || p_tag, 'MOAU/ZPC/91/7910' || p_tag, 'ZZPASSED', 'Check ' || p_tag, p_prog, 'UTME', '1791/1792', 100, 200, 'ACTIVE',
+            now(), 'FULL_TIME');
+    PERFORM people.refresh_academic_position(v);
+    RETURN v;
+END $$;
+
+-- a course's class in a period (made when there is none)
+CREATE OR REPLACE FUNCTION pg_temp.v791_offering(p_course text, p_session text, p_semester integer) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid;
+BEGIN
+    SELECT o.id INTO v FROM catalogue.offering o WHERE o.course_code = p_course AND o.session = p_session AND o.semester = p_semester AND o.stream = 'REGULAR';
+    IF v IS NULL THEN
+        v := gen_random_uuid();
+        INSERT INTO catalogue.offering (id, course_code, session, semester) VALUES (v, p_course, p_session, p_semester);
+    END IF;
+    RETURN v;
+END $$;
+
+-- a class's main sheet at a stage (made when there is none)
+CREATE OR REPLACE FUNCTION pg_temp.v791_sheet(p_offering uuid, p_stage text DEFAULT 'PUBLISHED') RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid;
+BEGIN
+    SELECT sh.id INTO v FROM assessment.score_sheet sh WHERE sh.offering_id = p_offering AND sh.exam_session_id IS NULL;
+    IF v IS NULL THEN
+        v := gen_random_uuid();
+        INSERT INTO assessment.score_sheet (id, offering_id, stage, senate_minute, published_at, submitted_at)
+        VALUES (v, p_offering, p_stage, CASE WHEN p_stage = 'PUBLISHED' THEN 'CHECK V791' END, CASE WHEN p_stage = 'PUBLISHED' THEN now() END, now());
+    END IF;
+    RETURN v;
+END $$;
+
+-- a sitting of a student in a class: the registration (approved unless said), the entry, the sheet (published unless said) and, when a
+-- mark is given, the next version of the student's score on it (a later call is a correction); returns the class
+CREATE OR REPLACE FUNCTION pg_temp.v791_result(p_student uuid, p_course text, p_session text, p_semester integer, p_ca integer, p_exam integer,
+        p_stage text DEFAULT 'PUBLISHED', p_imported boolean DEFAULT false, p_entry_type text DEFAULT 'CURRENT') RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v_off uuid := pg_temp.v791_offering(p_course, p_session, p_semester); v_reg uuid; v_sheet uuid; v_ver int;
+BEGIN
+    SELECT r.id INTO v_reg FROM registration.course_registration r WHERE r.student_id = p_student AND r.session = p_session AND r.semester = p_semester;
+    IF v_reg IS NULL THEN
+        v_reg := gen_random_uuid();
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at, approved_at)
+        VALUES (v_reg, p_student, p_session, p_semester, 200, 'APPROVED', now() - interval '400 days', now() - interval '400 days');
+    END IF;
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (v_reg, v_off, 3, p_entry_type, 'APPROVED')
+    ON CONFLICT (registration_id, offering_id) DO NOTHING;
+    v_sheet := pg_temp.v791_sheet(v_off, p_stage);
+    IF p_ca IS NOT NULL THEN
+        v_ver := coalesce((SELECT max(s.version) FROM assessment.score s WHERE s.sheet_id = v_sheet AND s.student_id = p_student), 0) + 1;
+        INSERT INTO assessment.score (sheet_id, student_id, version, ca, exam, imported, reason)
+        VALUES (v_sheet, p_student, v_ver, p_ca, p_exam, p_imported, CASE WHEN v_ver > 1 THEN 'check V791: the mark corrected' END);
+    END IF;
+    RETURN v_off;
+END $$;
+
+-- a registration of a period holding carry-overs the results placed (no added_as); returns it
+CREATE OR REPLACE FUNCTION pg_temp.v791_holding(p_student uuid, p_session text, p_semester integer, p_status text, p_courses text[]) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid; k text;
+BEGIN
+    SELECT r.id INTO v FROM registration.course_registration r WHERE r.student_id = p_student AND r.session = p_session AND r.semester = p_semester;
+    IF v IS NULL THEN
+        v := gen_random_uuid();
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at, approved_at)
+        VALUES (v, p_student, p_session, p_semester, 200, p_status, CASE WHEN p_status <> 'DRAFT' THEN now() END,
+                CASE WHEN p_status IN ('APPROVED', 'LOCKED') THEN now() END);
+    END IF;
+    FOREACH k IN ARRAY p_courses LOOP
+        INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status)
+        VALUES (v, pg_temp.v791_offering(k, p_session, p_semester), 3, 'CARRYOVER', CASE WHEN p_status IN ('APPROVED', 'LOCKED') THEN 'APPROVED' ELSE 'REGISTERED' END);
+    END LOOP;
+    RETURN v;
+END $$;
+
+-- a statement run in its own subtransaction: OK, or its SQLSTATE and code
+CREATE OR REPLACE FUNCTION pg_temp.v791_try(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE st text; msg text;
+BEGIN
+    EXECUTE p_sql;
+    RETURN 'OK';
+EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+    RETURN st || ' ' || split_part(msg, ':', 1);
+END $$;
+
+-- the codes a reader lists for a student, comma-joined
+CREATE OR REPLACE FUNCTION pg_temp.v791_codes(p text[]) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+    SELECT coalesce(string_agg(DISTINCT x, ',' ORDER BY x), '') FROM unnest(p) x
+$$;
+
+-- ── V791 (A): the owner's ten scenarios on one student of every shape and four more, then the doors and the review. The block undoes
+--          its writes. ──
+DO $$
+DECLARE
+    cur text := policy.university_current_session(); p1 text := '1791/1792'; p2 text := '1792/1793';
+    who uuid := gen_random_uuid();
+    sa uuid; sb uuid; sc uuid; se uuid; sg uuid; sz uuid; sy uuid;
+    da uuid; db uuid; dc uuid; de uuid; dg1 uuid; dg2 uuid; r706 uuid;
+    o4 uuid; o743 uuid; v_at uuid := gen_random_uuid(); v_sheet uuid; v_sheet8 uuid; q0 int; q1 int; j jsonb; v_err text; n int; k text; s uuid;
+    a1 text; a2 text; a3 text; a4 text; a5 text; a6 text; a7 text; a8 text; a9 text; a10 text; a11 text; a12 text; a13 text; a6m text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V791', true);
+    PERFORM pg_temp.v791_world();
+    -- the current session's two semesters open (an earlier block may have closed them): the reset and the add/drop are judged by the calendar
+    INSERT INTO policy.semester (id, session, number, state, registration_opens, registration_closes)
+    SELECT gen_random_uuid(), cur, k.n, 'OPEN', current_date - 1, current_date + 10 FROM (VALUES (1), (2)) k(n)
+    ON CONFLICT (session, number) DO UPDATE SET state = 'OPEN', registration_opens = current_date - 1, registration_closes = current_date + 10;
+
+    -- A: every shape
+    sa := pg_temp.v791_student('01');
+    PERFORM pg_temp.v791_result(sa, 'ZPC 701', p1, 1, 10, 15);                       -- (1) F in the first semester
+    PERFORM pg_temp.v791_result(sa, 'ZPC 701', p1, 2, 30, 40);                       --     a pass in the second, same level
+    PERFORM pg_temp.v791_result(sa, 'ZPC 702', p1, 1, 20, 30);                       -- (2) a pass
+    PERFORM pg_temp.v791_result(sa, 'ZPC 702', p2, 1, 5, 5, 'PUBLISHED', true);      --     then the old portal's 5 + 5
+    PERFORM pg_temp.v791_result(sa, 'ZPC 703', p1, 1, 10, 15);                       -- (3) F, never passed
+    PERFORM pg_temp.v791_result(sa, 'ZPC 704', p1, 1, 10, 15);                       -- (4) F; its retake passed at SENATE, not published
+    o4 := pg_temp.v791_result(sa, 'ZPC 704', p2, 1, 30, 40, 'SENATE');
+    PERFORM pg_temp.v791_result(sa, 'ZPC 705', p1, 1, 10, 15);                       --     F; its retake's sheet published without the student
+    PERFORM pg_temp.v791_result(sa, 'ZPC 705', p2, 1, NULL, NULL);
+    PERFORM pg_temp.v791_result(sa, 'ZPC 706', p1, 1, 10, 15);                       -- (5) F, F, then a pass (registered as a carry-over)
+    PERFORM pg_temp.v791_result(sa, 'ZPC 706', p1, 2, 10, 20, 'PUBLISHED', false, 'CARRYOVER');   -- (the middle sitting a carry-over: PASSED_LATER)
+    PERFORM pg_temp.v791_result(sa, 'ZPC 706', p2, 1, 25, 30, 'PUBLISHED', false, 'CARRYOVER');
+    PERFORM pg_temp.v791_result(sa, 'BSU-ZPC 731', p1, 1, 10, 15);                   -- (6) F under the BSU- code, a pass under its MOAU- twin
+    PERFORM pg_temp.v791_result(sa, 'MOAU-ZPC 731', p2, 1, 30, 40);
+    INSERT INTO catalogue.course_twin (bsu_code, moau_code, linked_by, linked_office) VALUES ('BSU-ZPC 731', 'MOAU-ZPC 731', who, 'academic');
+    PERFORM pg_temp.v791_result(sa, 'ZPC 741', p1, 1, 10, 15);                       --     F, a pass under a code then merged into it
+    PERFORM pg_temp.v791_result(sa, 'ZPC 742', p2, 1, 30, 40);
+    -- (11)'s students sat the two codes too (sz's class of ZPC 742 in a period ZPC 741 has none, so the two merge)
+    sz := pg_temp.v791_student('09');
+    PERFORM pg_temp.v791_result(sz, 'ZPC 742', p1, 2, 30, 40);
+    sy := pg_temp.v791_student('08');
+    PERFORM pg_temp.v791_result(sy, 'ZPC 741', p1, 1, 10, 15); PERFORM pg_temp.v791_result(sy, 'ZPC 742', p2, 1, 30, 40);
+    -- the Academic Office merges ZPC 742 into ZPC 741 (V592): its classes move to ZPC 741, the code stays an alias of it
+    PERFORM catalogue.merge_course('ZPC 741', 'ZPC 742', 'check V791: one course', false);
+    a6m := (SELECT count(*) FROM catalogue.course c WHERE c.code = 'ZPC 742') || ':' || (SELECT count(*) FROM catalogue.offering o WHERE o.course_code = 'ZPC 742')
+           || ':' || (SELECT o.course_code FROM registration.course_registration r JOIN registration.entry e ON e.registration_id = r.id
+                       JOIN catalogue.offering o ON o.id = e.offering_id WHERE r.student_id = sa AND r.session = p2 AND r.semester = 1
+                        AND o.course_code IN ('ZPC 741', 'ZPC 742'));
+    -- and registered again since with no result (a sitting the student might declare, were the course not passed under its merged code)
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status)
+    VALUES (pg_temp.v791_holding(sa, p2, 2, 'APPROVED', '{}'::text[]), pg_temp.v791_offering('ZPC 741', p2, 2), 3, 'CURRENT', 'APPROVED');
+    PERFORM pg_temp.v791_result(sa, 'ZPC 743', p1, 1, 10, 15);                       --     F, a pass uploaded under its old code (V771)
+    o743 := pg_temp.v791_result(sa, 'ZPC 743', p2, 1, 30, 40);
+    INSERT INTO catalogue.course_as_taken (id, offering_id, course_id, code_as_taken, title, units, source)
+    VALUES (v_at, o743, (SELECT c.id FROM catalogue.course c WHERE c.code = 'ZPC 743'), 'ZPC 7431', 'Zz passed check old title', 3, 'UPLOAD');
+    UPDATE registration.entry e SET as_taken_id = v_at FROM registration.course_registration r
+     WHERE r.id = e.registration_id AND r.student_id = sa AND e.offering_id = o743;
+    PERFORM pg_temp.v791_result(sa, 'ZPC 751', p1, 1, 10, 15);                       --     F, a pass of a course of the same title, not linked
+    PERFORM pg_temp.v791_result(sa, 'ZPC 752', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_result(sa, 'ZPC 761', p1, 1, 20, 30);                       -- (9) a GST course passed, then a 5 + 5
+    PERFORM pg_temp.v791_result(sa, 'ZPC 761', p2, 1, 5, 5, 'PUBLISHED', true);
+    PERFORM pg_temp.v791_result(sa, 'ZPC 762', p1, 1, 10, 15);                       --     a GST course failed, never passed
+    PERFORM pg_temp.v791_result(sa, 'ZPC 709', p1, 1, 5, 5, 'PUBLISHED', true);      -- the review: an imported 5 + 5
+    PERFORM pg_temp.v791_result(sa, 'ZPC 710', p1, 1, 19, 20, 'PUBLISHED', true);    --     an imported 39
+    PERFORM pg_temp.v791_result(sa, 'ZPC 711', p1, 1, 30, 25, 'PUBLISHED', true);    --     a pass, re-imported as a 5 + 5
+    PERFORM pg_temp.v791_result(sa, 'ZPC 711', p1, 1, 5, 5, 'PUBLISHED', true);
+    PERFORM pg_temp.v791_result(sa, 'ZPC 712', p1, 1, 10, 15);                       --     an elective failed (V689: not owed), and
+    PERFORM pg_temp.v791_result(sa, 'ZPC 712', p2, 1, 30, 40, 'SENATE');             --     its retake's pass at SENATE (never read as a pass)
+    r706 := (SELECT r.id FROM registration.course_registration r WHERE r.student_id = sa AND r.session = p2 AND r.semester = 1);
+    -- A's draft of (cur, 1): what the results placed before (a passed course among them, an elective now) and a carry-over declared
+    da := pg_temp.v791_holding(sa, cur, 1, 'DRAFT', ARRAY['ZPC 701', 'ZPC 703', 'ZPC 712']);
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status, student_added_at, added_as)
+    VALUES (da, pg_temp.v791_offering('ZPC 713', cur, 1), 3, 'CARRYOVER', 'REGISTERED', now(), 'CARRY_OVER_DECLARED');
+    PERFORM pg_temp.v791_offering('ZPC 704', cur, 1);
+
+    -- (1)
+    a1 := (EXISTS (SELECT 1 FROM registration.carryovers(sa) x WHERE x.course_code = 'ZPC 701'))::text
+          || '/' || (SELECT count(*) FROM registration.student_menu(sa, cur, 1) m WHERE m.carryover AND m.course_code = 'ZPC 701')
+          || '/' || (SELECT count(*) FROM registration.student_menu(sa, cur, 1) m WHERE m.carryover AND m.course_code = 'ZPC 703')
+          || '/' || coalesce((SELECT x.status FROM registration.carry_over_candidates(sa, cur, 1) x WHERE x.course_code = 'ZPC 701'), '-')
+          || '/' || coalesce((SELECT x.status FROM registration.carry_over_candidates(sa, cur, 1) x WHERE x.course_code = 'ZPC 709'), '-');
+    -- (2)
+    a2 := (EXISTS (SELECT 1 FROM registration.carryovers(sa) x WHERE x.course_code = 'ZPC 702'))::text
+          || '/' || (SELECT string_agg(h.result || ':' || h.owed, ',' ORDER BY h.session, h.semester) FROM registration.carryover_history(sa) h WHERE h.course_code = 'ZPC 702')
+          || '/' || coalesce((SELECT x.status FROM registration.carry_over_candidates(sa, cur, 1) x WHERE x.course_code = 'ZPC 702'), '-')
+          || '/' || coalesce((SELECT v.review_kind || ':' || (v.result ->> 'session') || ':' || v.session FROM registration.carryover_review_of(sa) v WHERE v.course_code = 'ZPC 702'), '-');
+    -- (3)
+    a3 := (EXISTS (SELECT 1 FROM registration.carryovers(sa) x WHERE x.course_code = 'ZPC 703'))::text
+          || '/' || (sa IN (SELECT x.student_id FROM registration.carryover_students('ZD791') x))::text
+          || '/' || (sa IN (SELECT x.student_id FROM registration.summer_carry_students(ARRAY[sa]) x))::text
+          || '/' || (EXISTS (SELECT 1 FROM registration.carryovers_at(sa, cur, 1, false) x WHERE x.course_code = 'ZPC 703'))::text
+          || '/' || (SELECT string_agg(h.result || ':' || h.owed, ',') FROM registration.carryover_history(sa) h WHERE h.course_code = 'ZPC 703')
+          || '/' || (SELECT ('ZPC 703' = ANY (c.carry))::text || ':' || ('ZPC 703' = ANY (c.passed))::text FROM registration.course_context(sa, cur, 1, false) c)
+          || '/' || (SELECT count(*) FROM registration.outstanding_courses(sa, cur, 1) x WHERE x.course_code = 'ZPC 703')
+          || '/' || (SELECT x.state || ':' || x.sitting_session || '.' || x.sitting_semester FROM registration.carryover_states(sa) x WHERE x.course_code = 'ZPC 703')
+          || '/' || (SELECT x.carry_state || ':' || x.note FROM registration.registration_carry_states(da) x WHERE x.course_code = 'ZPC 703');
+    -- (4): pending, then published
+    a4 := (EXISTS (SELECT 1 FROM registration.carryovers(sa) x WHERE x.course_code = 'ZPC 704'))::text
+          || '/' || (SELECT x.state || ':' || x.stage || ':' || x.sitting_session || '.' || x.sitting_semester || ':' || x.failed_session FROM registration.carryover_states(sa) x WHERE x.course_code = 'ZPC 704')
+          || '/' || (SELECT x.state || ':' || x.stage FROM registration.carryover_states(sa) x WHERE x.course_code = 'ZPC 705')
+          || '/' || (SELECT string_agg(h.result || ':' || h.owed, ',' ORDER BY h.session, h.semester) FROM registration.carryover_history(sa) h WHERE h.course_code = 'ZPC 705')
+          || '/' || (SELECT count(*) FROM registration.carryover_pass_of(sa, 'ZPC 704')) || ':' || pg_temp.v791_codes(registration.passed_codes(sa, ARRAY['ZPC 704', 'ZPC 712']))
+          || ':' || coalesce((SELECT x.status FROM registration.carry_over_candidates(sa, cur, 1) x WHERE x.course_code = 'ZPC 704'), '-');
+    q0 := (SELECT count(*) FROM registration.carryover_recheck);
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    UPDATE assessment.score_sheet SET stage = 'PUBLISHED', published_at = now(), senate_minute = 'CHECK V791' WHERE offering_id = o4 AND exam_session_id IS NULL;
+    PERFORM set_config('moaum.maintenance', '', true);
+    a4 := a4 || '/' || (EXISTS (SELECT 1 FROM registration.carryovers(sa) x WHERE x.course_code = 'ZPC 704'))::text
+          || ':' || (SELECT count(*) FROM registration.carryover_pass_of(sa, 'ZPC 704'))
+          || '/' || (EXISTS (SELECT 1 FROM registration.carryovers(sa) x WHERE x.course_code = 'ZPC 705'))::text;
+    -- (8, the publication): the sheet held A's mark alone, so A alone is queued
+    a8 := ((SELECT count(*) FROM registration.carryover_recheck) - q0) || ':' || (SELECT string_agg(q.reason, ',') FROM registration.carryover_recheck q WHERE q.student_id = sa);
+    -- (5)
+    a5 := (EXISTS (SELECT 1 FROM registration.carryovers(sa) x WHERE x.course_code = 'ZPC 706'))::text
+          || '/' || (SELECT count(*) || ':' || string_agg(h.result || ':' || h.owed, ',' ORDER BY h.session, h.semester) FROM registration.carryover_history(sa) h WHERE h.course_code = 'ZPC 706')
+          || '/' || (SELECT x.carry_state || ':' || x.cleared_session || '.' || x.cleared_semester || ':' || x.note FROM registration.registration_carry_states(r706) x WHERE x.course_code = 'ZPC 706')
+          || '/' || (SELECT x.carry_state || ':' || x.cleared_session || '.' || x.cleared_semester || ':' || x.note
+                       FROM registration.registration_carry_states((SELECT r.id FROM registration.course_registration r WHERE r.student_id = sa AND r.session = p1 AND r.semester = 2)) x
+                      WHERE x.course_code = 'ZPC 706');
+    -- (6)
+    a6 := (SELECT pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(sa) x
+                                            WHERE x.course_code IN ('BSU-ZPC 731', 'MOAU-ZPC 731', 'ZPC 741', 'ZPC 742', 'ZPC 743', 'ZPC 751', 'ZPC 752'))))
+          || '/' || array_to_string(catalogue.course_identity_codes('MOAU-ZPC 731'), ',') || ';' || array_to_string(catalogue.course_identity_codes('ZPC 742'), ',')
+          || ';' || array_to_string(catalogue.course_identity_codes('ZPC 751'), ',')
+          || '/' || (SELECT h.code_as_taken FROM registration.carryover_history(sa) h WHERE h.course_code = 'ZPC 743' AND h.result = 'PASSED')
+          || '/' || pg_temp.v791_codes(registration.passed_codes(sa, ARRAY['BSU-ZPC 731', 'ZPC 741', 'ZPC 751', 'ZPC 743']))
+          || '/' || (SELECT ('BSU-ZPC 731' = ANY (c.passed) AND 'ZPC 741' = ANY (c.passed) AND NOT 'ZPC 751' = ANY (c.passed))::text FROM registration.course_context(sa, cur, 1, false) c)
+          || '/' || registration.summer_passed(sa, 'BSU-ZPC 731', cur)::text || ':' || registration.summer_passed(sa, 'ZPC 741', cur)::text || ':' || registration.summer_passed(sa, 'ZPC 751', cur)::text
+          || '/' || coalesce((SELECT v.review_kind || ':' || v.reason FROM registration.carryover_review_of(sa) v WHERE v.course_code = 'ZPC 751'), '-')
+          || '/' || (SELECT ('ZPC 741' = ANY (c.carry))::text FROM registration.course_context(sa, cur, 1, true) c);
+    UPDATE catalogue.course_twin SET unlinked_at = now(), unlinked_by = who, unlink_reason = 'check V791: not one course after all' WHERE bsu_code = 'BSU-ZPC 731';
+    a6 := a6 || '/' || (EXISTS (SELECT 1 FROM registration.carryovers(sa) x WHERE x.course_code = 'BSU-ZPC 731'))::text;
+    -- (9)
+    INSERT INTO registration.summer_selection (id, student_id, session, course_code, basis, state, verified_via, units, original_session, original_semester, original_source, created_by)
+    VALUES (gen_random_uuid(), sa, cur, 'ZPC 702', 'CARRY_OVER', 'CONFIRMED_OUTSTANDING', 'RESULTS', 3, p2, 1, 'RESULTS', who),
+           (gen_random_uuid(), sa, cur, 'ZPC 741', 'CARRY_OVER', 'CONFIRMED_OUTSTANDING', 'RESULTS', 3, p1, 1, 'RESULTS', who),
+           (gen_random_uuid(), sa, cur, 'ZPC 703', 'CARRY_OVER', 'CONFIRMED_OUTSTANDING', 'RESULTS', 3, p1, 1, 'RESULTS', who);
+    a9 := (SELECT count(*) FROM finance.gst_eps_rows(cur, sa) x WHERE x.course_code = 'ZPC 761' AND x.source = 'CARRYOVER')
+          || '/' || coalesce((SELECT x.source || ':' || x.failed_in FROM finance.gst_eps_rows(cur, sa) x WHERE x.course_code = 'ZPC 762'), '-')
+          || '/' || registration.summer_passed(sa, 'ZPC 702', cur)::text || ':' || registration.summer_passed(sa, 'ZPC 703', cur)::text
+          || '/' || (SELECT string_agg(e.course_code || '=' || e.evidence, ',' ORDER BY e.course_code) FROM registration.summer_evidence(cur, ARRAY[sa]) e);
+    -- (10): the labels of A's draft
+    a10 := (SELECT string_agg(x.course_code || '=' || x.carry_state || coalesce('@' || x.cleared_session || '.' || x.cleared_semester, '') || ':' || x.note, ',' ORDER BY x.course_code)
+              FROM registration.registration_carry_states(da) x);
+    -- (13) the review
+    a13 := (SELECT string_agg(v.course_code || ':' || v.review_kind, ',' ORDER BY v.course_code, v.review_kind) FROM registration.carryover_review_of(sa) v);
+
+    -- B and C: one course failed each, a draft holding it; B's mark is corrected to a pass (one statement for two of B's marks)
+    sb := pg_temp.v791_student('02'); sc := pg_temp.v791_student('03');
+    PERFORM pg_temp.v791_result(sb, 'ZPC 707', p1, 1, 10, 15); PERFORM pg_temp.v791_result(sb, 'ZPC 708', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_result(sc, 'ZPC 707', p1, 1, 10, 15);
+    db := pg_temp.v791_holding(sb, cur, 1, 'DRAFT', ARRAY['ZPC 707', 'ZPC 708']);
+    dc := pg_temp.v791_holding(sc, cur, 1, 'DRAFT', ARRAY['ZPC 707']);
+    a8 := a8 || '/' || (SELECT count(*) FROM registration.carryover_recheck q WHERE q.student_id IN (sb, sc));
+    -- a mark entered on a class whose sheet is not published queues nobody
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (pg_temp.v791_sheet(pg_temp.v791_offering('ZPC 708', cur, 1), 'ENTRY'), sb, 10, 10);
+    a8 := a8 || ':' || (SELECT count(*) FROM registration.carryover_recheck q WHERE q.student_id = sb);
+    q0 := (SELECT count(*) FROM registration.carryover_recheck);
+    v_sheet := (SELECT sh.id FROM assessment.score_sheet sh JOIN catalogue.offering o ON o.id = sh.offering_id WHERE o.course_code = 'ZPC 707' AND o.session = p1 AND o.semester = 1);
+    v_sheet8 := (SELECT sh.id FROM assessment.score_sheet sh JOIN catalogue.offering o ON o.id = sh.offering_id WHERE o.course_code = 'ZPC 708' AND o.session = p1 AND o.semester = 1);
+    INSERT INTO assessment.score (sheet_id, student_id, version, ca, exam, reason)
+    VALUES (v_sheet, sb, 2, 30, 40, 'check V791: the mark corrected (an amendment)'), (v_sheet8, sb, 2, 10, 12, 'check V791: the mark corrected (an amendment)');
+    a8 := a8 || '/' || ((SELECT count(*) FROM registration.carryover_recheck) - q0) || ':' || (SELECT string_agg(q.reason, ',') FROM registration.carryover_recheck q WHERE q.student_id = sb)
+          || ':' || (SELECT count(*) FROM registration.carryover_recheck q WHERE q.student_id = sc);
+    -- (7): cleared, labelled, queued; the re-check takes it off the draft, once
+    a7 := pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(sb) x))
+          || '/' || (SELECT x.carry_state || ':' || x.note FROM registration.registration_carry_states(db) x WHERE x.course_code = 'ZPC 707');
+    j := registration.carryover_recheck_run(500);
+    a7 := a7 || '/' || (SELECT pg_temp.v791_codes(ARRAY(SELECT o.course_code FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = db)))
+          || '/' || (SELECT string_agg(ev.course_code || ':' || ev.action || ':' || ev.via || ':' || ev.reason, ',') FROM registration.carryover_event ev WHERE ev.student_id = sb)
+          || '/' || (SELECT count(*) FROM assessment.score s WHERE s.sheet_id = v_sheet AND s.student_id = sb)
+          || '/' || (SELECT count(*) FROM registration.carryover_recheck q WHERE q.student_id IN (sa, sb, sc))
+          || '/' || ((registration.carryover_recheck_run(500) ->> 'takenOff'));
+    a7 := a7 || '/' || (SELECT count(*) FROM registration.carryover_event ev WHERE ev.student_id IN (sa, sb, sc));
+    -- (8): C is as it was; A's passed course came off A's draft, its owed, elective and declared ones stayed
+    a8 := a8 || '/' || pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(sc) x))
+          || '/' || (SELECT pg_temp.v791_codes(ARRAY(SELECT o.course_code FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = dc)))
+          || '/' || (SELECT pg_temp.v791_codes(ARRAY(SELECT o.course_code FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = da)));
+
+    -- (11): every copy of the rule agrees with registration.carryovers, student by student (A, B, C and one with nothing)
+    -- (sz and sy were made before the merge, with their sittings of ZPC 742)
+    PERFORM pg_temp.v791_result(sz, 'ZPC 701', p1, 1, 30, 40);
+    PERFORM pg_temp.v791_result(sy, 'ZPC 702', p1, 1, 20, 30); PERFORM pg_temp.v791_result(sy, 'ZPC 702', p2, 1, 5, 5, 'PUBLISHED', true);
+    PERFORM pg_temp.v791_result(sy, 'ZPC 761', p1, 1, 20, 30); PERFORM pg_temp.v791_result(sy, 'ZPC 761', p2, 1, 5, 5, 'PUBLISHED', true);
+    a11 := '';
+    FOREACH s IN ARRAY ARRAY[sa, sb, sc, sz, sy] LOOP
+        k := pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(s) x));
+        a11 := a11 || CASE WHEN (s IN (SELECT x.student_id FROM registration.carryover_students('ZD791') x)) <> (k <> '') THEN ' students' ELSE '' END
+                   || CASE WHEN pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryover_pairs('ZD791') x WHERE x.student_id = s)) <> k THEN ' pairs' ELSE '' END
+                   || CASE WHEN pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryover_pairs() x WHERE x.student_id = s)) <> k THEN ' all_pairs' ELSE '' END
+                   || CASE WHEN pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryover_pairs_of(ARRAY[s, sc]) x WHERE x.student_id = s))
+                                <> pg_temp.v791_codes(ARRAY(SELECT DISTINCT a.course_code FROM registration.carryover_attempts(s) a)) THEN ' pairs_of' ELSE '' END
+                   || CASE WHEN (s IN (SELECT x.student_id FROM registration.summer_carry_students(ARRAY[s]) x)) <> (k <> '') THEN ' summer' ELSE '' END
+                   || CASE WHEN pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers_at(s, '9999/9999', 1, false) x)) <> k THEN ' at' ELSE '' END
+                   || CASE WHEN pg_temp.v791_codes(ARRAY(SELECT h.course_code FROM registration.carryover_history(s) h WHERE h.owed)) <> k THEN ' history' ELSE '' END
+                   || CASE WHEN pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.outstanding_courses(s, cur, 1) x)) <> k THEN ' outstanding' ELSE '' END
+                   || CASE WHEN pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryover_states(s) x)) <> k THEN ' states' ELSE '' END
+                   || CASE WHEN (SELECT NOT (string_to_array(nullif(k, ''), ',') <@ c.carry) OR string_to_array(nullif(k, ''), ',') && c.passed
+                                   FROM registration.course_context(s, cur, 1, false) c) THEN ' context' ELSE '' END
+                   || CASE WHEN pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM finance.gst_eps_rows(cur, s) x WHERE x.source = 'CARRYOVER'))
+                                <> pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(s) x JOIN catalogue.course c ON c.code = x.course_code AND c.kind = 'GST'))
+                           THEN ' gst' ELSE '' END;
+    END LOOP;
+    a11 := coalesce(nullif(btrim(a11), ''), 'agree') || '/' || pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(sy) x))
+           || '/' || (SELECT ('ZPC 741' = ANY (c.carry))::text || ':' || ('ZPC 703' = ANY (c.carry))::text FROM registration.course_context(sz, cur, 1, true) c);
+
+    -- (12): the doors. E: a passed course and an owed one on a draft, a declared one chosen; the save takes the passed one off though the
+    -- screen sends it back. G: the reset of a submitted registration (cur, 1) and the drop from a submitted one in the add/drop window (cur, 2)
+    se := pg_temp.v791_student('05');
+    PERFORM pg_temp.v791_result(se, 'ZPC 701', p1, 1, 10, 15); PERFORM pg_temp.v791_result(se, 'ZPC 701', p1, 2, 30, 40);
+    PERFORM pg_temp.v791_result(se, 'ZPC 703', p1, 1, 10, 15);
+    de := pg_temp.v791_holding(se, cur, 1, 'DRAFT', ARRAY['ZPC 701', 'ZPC 703']);
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status, student_added_at, added_as)
+    VALUES (de, pg_temp.v791_offering('ZPC 713', cur, 1), 3, 'CARRYOVER', 'REGISTERED', now(), 'CARRY_OVER_DECLARED');
+    a12 := pg_temp.v791_try(format('SELECT registration.student_choose(%L, ARRAY[%L, %L]::uuid[])', de, pg_temp.v791_offering('ZPC 701', cur, 1), pg_temp.v791_offering('ZPC 713', cur, 1)));
+    a12 := a12 || ':' || (SELECT pg_temp.v791_codes(ARRAY(SELECT o.course_code FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = de)))
+           || ':' || coalesce((SELECT string_agg(ev.course_code || '=' || ev.via, ',') FROM registration.carryover_event ev WHERE ev.student_id = se), '-');
+    -- a draft holding nothing but the passed carry-over: the reset takes it off (it is not "already clear")
+    PERFORM pg_temp.v791_holding(se, cur, 2, 'DRAFT', ARRAY['ZPC 701']);
+    j := registration.student_reset(se, cur, 2, 'check V791: the reset of a draft', 'ACADEMIC_OFFICE');
+    a12 := a12 || ':' || (j ->> 'reset') || ':' || (SELECT count(*) FROM registration.entry e JOIN registration.course_registration r ON r.id = e.registration_id
+                                                     WHERE r.student_id = se AND r.session = cur AND r.semester = 2);
+    sg := pg_temp.v791_student('07');
+    PERFORM pg_temp.v791_result(sg, 'ZPC 701', p1, 1, 10, 15); PERFORM pg_temp.v791_result(sg, 'ZPC 701', p1, 2, 30, 40);
+    PERFORM pg_temp.v791_result(sg, 'ZPC 703', p1, 1, 10, 15);
+    dg1 := pg_temp.v791_holding(sg, cur, 1, 'SUBMITTED', ARRAY['ZPC 701', 'ZPC 703']);
+    dg2 := pg_temp.v791_holding(sg, cur, 2, 'SUBMITTED', ARRAY['ZPC 701', 'ZPC 703']);
+    j := registration.student_reset(sg, cur, 1, 'check V791: the reset', 'ACADEMIC_OFFICE');
+    a12 := a12 || '/' || (SELECT r.status FROM registration.course_registration r WHERE r.id = dg1)
+           || ':' || (SELECT pg_temp.v791_codes(ARRAY(SELECT o.course_code FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = dg1)))
+           || ':' || coalesce((SELECT string_agg(ev.course_code || '=' || ev.via, ',') FROM registration.carryover_event ev WHERE ev.student_id = sg), '-');
+    a12 := a12 || '/' || (SELECT c.passed || ':' || c.message FROM registration.support_drop_checks(sg, cur, 2, pg_temp.v791_offering('ZPC 701', cur, 2)) c WHERE c.rule = 'NOT_CARRYOVER')
+           || '/' || (SELECT c.passed::text FROM registration.support_drop_checks(sg, cur, 2, pg_temp.v791_offering('ZPC 703', cur, 2)) c WHERE c.rule = 'NOT_CARRYOVER');
+    PERFORM set_config('moaum.actor_office', 'student', true);
+    PERFORM set_config('moaum.actor_id', sg::text, true);
+    a12 := a12 || '/' || pg_temp.v791_try(format('SELECT registration.student_drop(%L, %L, 2, %L)', sg, cur, pg_temp.v791_offering('ZPC 701', cur, 2)));
+    a12 := a12 || ':' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = dg2 AND e.offering_id = pg_temp.v791_offering('ZPC 701', cur, 2))
+           || ':' || pg_temp.v791_try(format('SELECT registration.student_drop(%L, %L, 2, %L)', sg, cur, pg_temp.v791_offering('ZPC 703', cur, 2)));
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    RAISE EXCEPTION 'the V791 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V791 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V791: owner test 1 — failed in the first semester and passed in the second at the same level: not owed, the menu no longer places it (an owed course it still does) and the picker says CLEARED',
+      coalesce(v_err IS NULL AND a1 = 'false/0/1/CLEARED/OUTSTANDING', false), coalesce(v_err, '') || ' | ' || coalesce(a1, '-'));
+  PERFORM pg_temp.assert('V791: owner test 2 — passed in an earlier session, then an F (the old portal''s 5 + 5): not owed (a pass at any sitting clears), the history owes neither attempt, the picker says CLEARED and the review lists it LATER_FAIL_AFTER_PASS with the pass',
+      coalesce(v_err IS NULL AND a2 = 'false/PASSED:false,FAILED:false/CLEARED/LATER_FAIL_AFTER_PASS:1791/1792:1792/1793', false), coalesce(v_err, '') || ' | ' || coalesce(a2, '-'));
+  PERFORM pg_temp.assert('V791: owner test 3 — failed and never passed: owed by every reader (the carry-overs, the Head of Department''s figure, Summer, the broadsheet, the history on its failure, the record, the outstanding list, the menu''s state FAILED, the draft''s label OWED)',
+      coalesce(v_err IS NULL AND a3 = 'true/true/true/true/FAILED:true/true:false/1/FAILED:1791/1792.1/OWED:Carry-over', false), coalesce(v_err, '') || ' | ' || coalesce(a3, '-'));
+  PERFORM pg_temp.assert('V791: owner test 4 — a retake''s pass at SENATE is never read as a pass: owed, RETAKE_PENDING with its stage and sitting; once published it clears; a retake published without the student is RETAKE_NO_RESULT and owed (the history owes its failure, never the sitting with no result); a pending pass is no pass to any reader (the pass, the passed codes, the picker)',
+      coalesce(v_err IS NULL AND a4 = 'true/RETAKE_PENDING:SENATE:1792/1793.1:1791/1792/RETAKE_NO_RESULT:NO_RESULT/FAILED:true,NO_RESULT:false/0::OUTSTANDING/false:1/true', false), coalesce(v_err, '') || ' | ' || coalesce(a4, '-'));
+  PERFORM pg_temp.assert('V791: owner test 5 — failed twice, then passed: cleared, every attempt still in the history (none owed), the passing carry-over entry reads PASSED_HERE and the failed carry-over sitting before it PASSED_LATER (never "not required")',
+      coalesce(v_err IS NULL AND a5 = 'false/3:FAILED:false,FAILED:false,PASSED:false/PASSED_HERE:1792/1793.1:Carry-over · passed/PASSED_LATER:1792/1793.1:Carry-over · passed later (1792/1793 First Semester)', false), coalesce(v_err, '') || ' | ' || coalesce(a5, '-'));
+  PERFORM pg_temp.assert('V791: owner test 6 — one course under another code: a pass of its live twin, of a code really merged into it (catalogue.merge_course: no course or class left under the merged code, the pass now a class of the kept one, the merged code still of its identity) or under its old code as taken clears it; a course of the same title and level under a code not linked stays owed and is listed IDENTITY_UNCERTAIN with the merge the department''s Duplicate courses panel offers; a course passed under a merged code is not one the student may declare; unlinking the twin owes it again',
+      coalesce(v_err IS NULL AND a6 = 'ZPC 751/BSU-ZPC 731,MOAU-ZPC 731;ZPC 741,ZPC 742;ZPC 751/ZPC 7431/BSU-ZPC 731,ZPC 741,ZPC 743/true/true:true:false/IDENTITY_UNCERTAIN:Passed ZPC 752 (1792/1793 First Semester, A), a course of the same title and level as ZPC 751: if they are one course, merge them on the department''s course page (Duplicate courses, ZD791); the rule follows/false/true'
+                                    AND a6m = '0:0:ZPC 741', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a6, '-') || ' | ' || coalesce(a6m, '-'));
+  PERFORM pg_temp.assert('V791: owner test 7 — a mark corrected from a fail to a pass (a new version on a published sheet): cleared at once, labelled CLEARED_BY_PASS, the student queued; the re-check takes it off the draft (the owed one stays) with one history row, both versions are kept, and a second re-check does nothing',
+      coalesce(v_err IS NULL AND a7 = 'ZPC 708/CLEARED_BY_PASS:Not required — passed 1791/1792 First Semester/ZPC 708/ZPC 707:TAKEN_OFF_DRAFT:RECHECK:Not owed: passed 1791/1792 First Semester (ZPC 707, A)/2/0/0/2', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a7, '-'));
+  PERFORM pg_temp.assert('V791: owner test 8 — a publication and an upload queue only their own students (one row a student a statement: two of B''s marks in one statement, one row), nobody without a draft carry-over, nobody for a mark on a sheet not published; C''s carry-over and draft are as they were; A''s passed course left A''s draft, its owed, elective and declared ones stayed',
+      coalesce(v_err IS NULL AND a8 = '1:SHEET_STAGE/0:0/1:SCORE:0/ZPC 707/ZPC 707/ZPC 703,ZPC 712,ZPC 713', false), coalesce(v_err, '') || ' | ' || coalesce(a8, '-'));
+  PERFORM pg_temp.assert('V791: owner test 9 — no charge for a passed course: the GST carry-over fee does not carry a GST course passed before its later F (one never passed is carried), and the Summer reads a course passed at any sitting, or under a merged code, as passed (its evidence RESULT_PASSED; an owed one RESULT_FAILED)',
+      coalesce(v_err IS NULL AND a9 = '0/CARRYOVER:1791/1792 semester 1/true:false/ZPC 702=RESULT_PASSED,ZPC 703=RESULT_FAILED,ZPC 741=RESULT_PASSED', false), coalesce(v_err, '') || ' | ' || coalesce(a9, '-'));
+  PERFORM pg_temp.assert('V791: owner test 10 — the stored carry-overs of a draft read live: passed since (CLEARED_BY_PASS with the pass''s sitting), owed (OWED), now an elective (NOT_OWED), declared (DECLARED), each with the student''s words',
+      coalesce(v_err IS NULL AND a10 = 'ZPC 701=CLEARED_BY_PASS@1791/1792.2:Not required — passed 1791/1792 Second Semester,ZPC 703=OWED:Carry-over,ZPC 712=NOT_OWED:Not owed now,ZPC 713=DECLARED:Carry-over (declared)', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a10, '-'));
+  PERFORM pg_temp.assert('V791: every copy of the rule agrees with registration.carryovers student by student (one of them owes nothing but a pass then an F and a failure a merged code''s pass cleared, the merge a real one) — the Head of Department''s figure, the owed pairs of the department, of every department and of the students named (the many-registration reader''s one pass), Summer, the broadsheet as of a period, the history, the outstanding list, the states, the record and the GST/EPS carry-over fee; a course with no record whose merged code the student took is not one they may declare',
+      coalesce(v_err IS NULL AND a11 = 'agree//false:true', false), coalesce(v_err, '') || ' | ' || coalesce(a11, '-'));
+  PERFORM pg_temp.assert('V791: the doors — a save takes a passed carry-over off the draft though the screen sends it back (the owed and the declared stay, one CHOOSE row); a reset takes it off with the chosen courses (one RESET row), a draft holding nothing else included; the office''s drop names the pass and the student may drop it, never an owed one',
+      coalesce(v_err IS NULL AND a12 = 'OK:ZPC 703,ZPC 713:ZPC 701=CHOOSE:true:0/DRAFT:ZPC 703:ZPC 701=RESET/true:ZPC 701 is a carry-over the student has passed (1791/1792 Second Semester): not owed, so it may be dropped./false/OK:DROPPED:23514 a carryover cannot be dropped; it must be repeated', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a12, '-'));
+  PERFORM pg_temp.assert('V791: the review lists, never acts on, what a person must look at — an imported 5 + 5, an imported 39, a pass overwritten by a re-import, a retake published without the student, a pass under a same-titled code not linked (the twin just unlinked among them), and a later F on a course already passed (a GST one too)',
+      coalesce(v_err IS NULL AND a13 = 'BSU-ZPC 731:IDENTITY_UNCERTAIN,ZPC 702:LATER_FAIL_AFTER_PASS,ZPC 705:RETAKE_NO_RESULT,ZPC 709:PLACEHOLDER_MARK,ZPC 710:IMPORTED_39,ZPC 711:OVERWRITTEN_PASS,ZPC 711:PLACEHOLDER_MARK,ZPC 751:IDENTITY_UNCERTAIN,ZPC 761:LATER_FAIL_AFTER_PASS', false),
+      coalesce(v_err, '') || ' | ' || coalesce(a13, '-'));
+END $$;
+
+-- ── V791 (B): the reconciliation of the students already on the portal — the preview, two officers, once, never a delete, the offices.
+--          The block undoes its writes. ──
+DO $$
+DECLARE
+    cur text := policy.university_current_session(); p1 text := '1791/1792'; p2 text := '1792/1793';
+    o1 uuid := gen_random_uuid(); o2 uuid := gen_random_uuid(); ictx uuid := gen_random_uuid(); hod uuid := gen_random_uuid();
+    sd uuid; sf uuid; sh uuid; rd uuid; rf uuid; rs uuid; v_fee uuid; b1 uuid; b2 uuid; j jsonb; v_err text;
+    b14 text; b15 text; e14 text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', o1::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V791 (B)', true);
+    PERFORM pg_temp.v791_world();
+    -- the current session's two semesters open (an earlier block may have closed them) and its Summer (a semester-3 course is the Summer's)
+    INSERT INTO policy.semester (id, session, number, state, registration_opens, registration_closes)
+    SELECT gen_random_uuid(), cur, k.n, 'OPEN', current_date - 1, current_date + 10 FROM (VALUES (1), (2)) k(n)
+    ON CONFLICT (session, number) DO UPDATE SET state = 'OPEN', registration_opens = current_date - 1, registration_closes = current_date + 10;
+    INSERT INTO registration.summer_period (session, state, set_by, set_office) VALUES (cur, 'PLANNED', o1, 'academic')
+    ON CONFLICT (session) DO NOTHING;
+    -- D (C79101): on D's submitted registration of (cur, 1), as carry-overs the results placed: ZPC 714 failed and passed since (no mark
+    -- on its class), ZPC 713 the same with a mark of D's on its class, ZPC 712 an elective failed (not owed, never passed), ZPC 703 owed;
+    -- a GST course passed since (no GST fee paid: no fee note); on D's Summer registration (cur, 3) ZPC 706, passed since, its Summer fee
+    -- paid; and an imported 5 + 5 owed (the review)
+    sd := pg_temp.v791_student('11');
+    PERFORM pg_temp.v791_result(sd, 'ZPC 714', p1, 1, 10, 15); PERFORM pg_temp.v791_result(sd, 'ZPC 714', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_result(sd, 'ZPC 713', p1, 1, 10, 15); PERFORM pg_temp.v791_result(sd, 'ZPC 713', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_result(sd, 'ZPC 712', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_result(sd, 'ZPC 703', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_result(sd, 'ZPC 706', p1, 1, 10, 15); PERFORM pg_temp.v791_result(sd, 'ZPC 706', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_result(sd, 'ZPC 709', p1, 1, 5, 5, 'PUBLISHED', true);
+    PERFORM pg_temp.v791_result(sd, 'ZPC 761', p1, 1, 10, 15); PERFORM pg_temp.v791_result(sd, 'ZPC 761', p2, 1, 30, 30);
+    rd := pg_temp.v791_holding(sd, cur, 1, 'SUBMITTED', ARRAY['ZPC 714', 'ZPC 713', 'ZPC 712', 'ZPC 703', 'ZPC 761']);
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (pg_temp.v791_sheet(pg_temp.v791_offering('ZPC 713', cur, 1), 'ENTRY'), sd, 20, 30);
+    rs := pg_temp.v791_holding(sd, cur, 3, 'APPROVED', ARRAY['ZPC 706']);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    v_fee := gen_random_uuid();
+    INSERT INTO finance.summer_fee (id, session, programme_fee, course_fee, effective_from, state, stated_by, stated_office, published_by, published_office, published_at)
+    VALUES (v_fee, cur, 50000, 5000, current_date - 1, 'PUBLISHED', o1, 'bursar', o1, 'bursar', now());
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    INSERT INTO registration.summer_charge (student_id, session, kind, course_code, basis, amount, fee_id, state, paid_at, created_by)
+    VALUES (sd, cur, 'COURSE', 'ZPC 706', 'CARRY_OVER', 5000, v_fee, 'PAID', now(), o1);
+    -- F (C79102, another programme): the same stale ZPC 714 on an approved registration
+    sf := pg_temp.v791_student('12', 'C79102');
+    PERFORM pg_temp.v791_result(sf, 'ZPC 714', p1, 1, 10, 15); PERFORM pg_temp.v791_result(sf, 'ZPC 714', p2, 1, 30, 40);
+    rf := pg_temp.v791_holding(sf, cur, 1, 'APPROVED', ARRAY['ZPC 714']);
+    -- H: an owed carry-over only (nothing to do)
+    sh := pg_temp.v791_student('13');
+    PERFORM pg_temp.v791_result(sh, 'ZPC 703', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_holding(sh, cur, 1, 'SUBMITTED', ARRAY['ZPC 703']);
+
+    -- the preview, read by the Director of ICT, who does not prepare; a Head of Department does not read it
+    PERFORM set_config('moaum.actor_office', 'ict', true); PERFORM set_config('moaum.actor_id', ictx::text, true);
+    b14 := (SELECT string_agg(x.course_code || ':' || x.semester || ':' || x.carry_state || ':' || x.action || coalesce(':' || x.review_kind, '') || ':'
+                              || coalesce(x.result ->> 'kind', '-') || ':' || coalesce(x.failed_in, '-') || ':' || (x.fee_note IS NOT NULL)::text
+                              || ':' || x.registration_status || ':' || x.entry_type || ':' || x.entry_status || ':' || (x.student_name IS NOT NULL AND x.matric_no IS NOT NULL)::text,
+                              ',' ORDER BY x.course_code, x.semester)
+              FROM registration.carryover_reconcile_preview(cur, 'C79101', NULL, NULL, 'ENTRIES') x WHERE x.student_id = sd);
+    b15 := pg_temp.v791_try(format('SELECT registration.carryover_reconcile_prepare(%L, %L)', cur, 'C79101'));
+    PERFORM set_config('moaum.actor_office', 'hod', true); PERFORM set_config('moaum.actor_id', hod::text, true);
+    b15 := b15 || '/' || pg_temp.v791_try(format('SELECT count(*) FROM registration.carryover_reconcile_preview(%L, %L)', cur, 'C79101'));
+    -- officer 1 (the Academic Office): the review needs a scope, a scope with nothing to drop is refused, the programme is prepared
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    b15 := b15 || '/' || pg_temp.v791_try(format('SELECT count(*) FROM registration.carryover_reconcile_preview(NULL, NULL, NULL, NULL, %L)', 'REVIEW'));
+    b15 := b15 || '/' || pg_temp.v791_try(format('SELECT registration.carryover_reconcile_prepare(NULL, NULL, NULL, %L)', sh));
+    j := registration.carryover_reconcile_prepare(cur, 'C79101', NULL, NULL, 'check V791: the programme''s stale carry-overs');
+    b1 := (j ->> 'batchId')::uuid;
+    b14 := b14 || '/' || (j ->> 'rows') || ':' || (j ->> 'drop') || ':' || (j ->> 'keep') || ':' || (j ->> 'review') || ':' || ((j ->> 'ref') ~ '^CRC/[0-9]{4}/[0-9]{6}$')::text;
+    -- a second batch of the same entries waits for the first; officer 1 does not apply what officer 1 prepared
+    b15 := b15 || '/' || pg_temp.v791_try(format('SELECT registration.carryover_reconcile_prepare(%L, %L)', cur, 'C79101'));
+    b15 := b15 || '/' || pg_temp.v791_try(format('SELECT registration.carryover_reconcile_apply(%L)', b1));
+    -- between the preview and the act a mark is recorded on ZPC 714's class: that row is skipped, not acted on
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (pg_temp.v791_sheet(pg_temp.v791_offering('ZPC 714', cur, 1), 'ENTRY'), sd, 20, 30);
+    -- officer 2 (the Registrar) applies
+    PERFORM set_config('moaum.actor_office', 'registrar', true); PERFORM set_config('moaum.actor_id', o2::text, true);
+    j := registration.carryover_reconcile_apply(b1);
+    b14 := b14 || '/' || (j ->> 'alreadyApplied') || ':' || (j ->> 'applied') || ':' || (j ->> 'skipped');
+    b14 := b14 || '/' || (SELECT string_agg(o.course_code || '=' || e.status, ',' ORDER BY o.course_code) FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id IN (rd, rs))
+           || '/' || (SELECT string_agg(y.course_code || ':' || coalesce(y.outcome, '-') || coalesce(':' || y.outcome_reason, ''), ',' ORDER BY y.course_code, y.semester) FROM registration.carryover_reconcile_rows(b1) y)
+           || '/' || (SELECT string_agg(ev.course_code || ':' || ev.action || ':' || ev.via || ':' || (ev.batch_id = b1)::text || ':' || ev.office || ':' || (ev.actor = o2)::text, ',' ORDER BY ev.course_code) FROM registration.carryover_event ev WHERE ev.student_id = sd)
+           || '/' || (SELECT r.status FROM registration.course_registration r WHERE r.id = rd)
+           || '/' || (SELECT b.state || ':' || (b.applied_by = o2)::text || ':' || (b.counts ->> 'applied') FROM registration.carryover_reconcile_batch b WHERE b.id = b1);
+    -- once: applied again, it says so and nothing changes; another programme's student is untouched
+    j := registration.carryover_reconcile_apply(b1);
+    b14 := b14 || '/' || (j ->> 'alreadyApplied') || ':' || (SELECT count(*) FROM registration.carryover_event ev WHERE ev.student_id = sd)
+           || '/' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = rf) || ':' || (SELECT count(*) FROM registration.carryover_event ev WHERE ev.student_id = sf);
+    -- the history, the rows and an applied batch are written once
+    b15 := b15 || '/' || pg_temp.v791_try(format('UPDATE registration.carryover_event SET reason = %L WHERE student_id = %L', 'changed', sd));
+    b15 := b15 || '/' || pg_temp.v791_try(format('DELETE FROM registration.carryover_event WHERE student_id = %L', sd));
+    b15 := b15 || '/' || pg_temp.v791_try(format('UPDATE registration.carryover_reconcile_row SET outcome = NULL, decided_at = NULL WHERE batch_id = %L', b1));
+    b15 := b15 || '/' || pg_temp.v791_try(format('UPDATE registration.carryover_reconcile_batch SET note = %L WHERE id = %L', 'changed', b1));
+    -- a prepared batch is cancelled with a reason (a short one refused), and a cancelled one is not applied
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    j := registration.carryover_reconcile_prepare(cur, 'C79102', NULL, NULL, NULL);
+    b2 := (j ->> 'batchId')::uuid;
+    b15 := b15 || '/' || pg_temp.v791_try(format('SELECT registration.carryover_reconcile_cancel(%L, %L)', b2, 'short'));
+    b15 := b15 || '/' || (registration.carryover_reconcile_cancel(b2, 'check V791: prepared in error') ->> 'alreadyCancelled');
+    PERFORM set_config('moaum.actor_office', 'registrar', true); PERFORM set_config('moaum.actor_id', o2::text, true);
+    b15 := b15 || '/' || pg_temp.v791_try(format('SELECT registration.carryover_reconcile_apply(%L)', b2));
+    b15 := b15 || '/' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = rf)
+           || '/' || (SELECT string_agg(b.state, ',' ORDER BY b.prepared_at) FROM registration.carryover_reconcile_batches(10, 0) b WHERE b.id IN (b1, b2))
+           || '/' || coalesce((SELECT string_agg(x.course_code || ':' || x.action || ':' || x.review_kind, ',' ORDER BY x.course_code) FROM registration.carryover_reconcile_preview(NULL, NULL, NULL, sd, 'REVIEW') x), '-');
+    e14 := 'ZPC 706:3:CLEARED_BY_PASS:REVIEW:SUMMER_DECISION:PASS:1791/1792 semester 1:false:APPROVED:CARRYOVER:APPROVED:true,'
+           'ZPC 712:1:NOT_OWED:REVIEW:NOT_OWED_NO_PASS:FAIL:1791/1792 semester 1:false:SUBMITTED:CARRYOVER:REGISTERED:true,'
+           'ZPC 713:1:CLEARED_BY_PASS:KEEP_CLEARED:PASS:1791/1792 semester 1:false:SUBMITTED:CARRYOVER:REGISTERED:true,'
+           'ZPC 714:1:CLEARED_BY_PASS:DROP_NOT_OWED:PASS:1791/1792 semester 1:false:SUBMITTED:CARRYOVER:REGISTERED:true,'
+           'ZPC 761:1:CLEARED_BY_PASS:DROP_NOT_OWED:PASS:1791/1792 semester 1:false:SUBMITTED:CARRYOVER:REGISTERED:true'
+           '/5:2:1:2:true/false:1:1'
+           '/ZPC 703=REGISTERED,ZPC 706=APPROVED,ZPC 712=REGISTERED,ZPC 713=REGISTERED,ZPC 714=REGISTERED,ZPC 761=DROPPED'
+           '/ZPC 706:-,ZPC 712:-,ZPC 713:-,ZPC 714:SKIPPED_CHANGED:a mark is recorded on its class since,ZPC 761:APPLIED'
+           '/ZPC 761:DROPPED_NOT_OWED:RECONCILE:true:registrar:true/SUBMITTED/APPLIED:true:1/true:1/APPROVED:0';
+    RAISE EXCEPTION 'the V791 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V791 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V791: the reconciliation — the preview lists the stored carry-overs a pass cleared (to drop, or kept as history where a mark is recorded), one not owed and not passed (for review) and a Summer course passed since (the Summer desk''s, for review); prepared by one officer and applied by a second, each row re-checked (one changed since is skipped with why), the entry DROPPED and never deleted with one history row; applied again nothing changes; another programme''s student untouched',
+      coalesce(v_err IS NULL AND b14 = e14, false), coalesce(v_err, '') || ' | ' || coalesce(b14, '-'));
+  PERFORM pg_temp.assert('V791: the reconciliation''s offices and guards — the Director of ICT reads but does not prepare, a Head of Department does not read, the review needs a scope, nothing to drop is refused, a second batch of the same entries waits, the preparer does not apply, the history, the rows and an applied batch are not changed, a cancel needs a reason and a cancelled batch is not applied',
+      coalesce(v_err IS NULL AND b15 = '42501 CRC_OFFICE/42501 CRC_READ_OFFICE/23514 CRC_SCOPE/23514 CRC_NOTHING/23514 CRC_PENDING/42501 CRC_SAME_OFFICER/23514 CRE_KEPT/23514 CRE_KEPT/23514 CRC_ROW_KEPT/23514 CRC_KEPT/23514 CRC_REASON/false/23514 CRC_CANCELLED/APPROVED/APPLIED,CANCELLED/ZPC 709:REVIEW:PLACEHOLDER_MARK', false),
+      coalesce(v_err, '') || ' | ' || coalesce(b15, '-'));
+END $$;
+
+-- ── V791 (C): the rule's root stays inlinable SQL with no SET, every set-based V791 function runs without JIT, the queue's triggers fire
+--          once a statement with a transition table, each restated reader carries its V791 marker as its restatement adds it; the
+--          one-row lookups are planned as one row (a set reader as a few), and the queue is plpgsql with a generic plan. ──
+DO $$
+DECLARE n_root int; n_jit int; v_missing text; v_trg text; v_marks text; v_rows text; v_queue text;
+BEGIN
+    SELECT count(*) INTO n_root FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+     WHERE p.oid IN ('registration.carryover_attempts_all(uuid)'::regprocedure, 'catalogue.course_identity_pairs()'::regprocedure,
+                     'catalogue.course_identity_codes(text)'::regprocedure, 'registration.carryover_passed_now(uuid,text)'::regprocedure,
+                     'registration.carryover_not_owed_now(uuid,text)'::regprocedure)
+       AND l.lanname = 'sql' AND p.provolatile = 's' AND NOT p.proisstrict AND NOT p.prosecdef AND p.proconfig IS NULL;
+    SELECT count(*) FILTER (WHERE 'jit=off' = ANY (coalesce(p.proconfig, '{}'))),
+           string_agg(CASE WHEN NOT ('jit=off' = ANY (coalesce(p.proconfig, '{}'))) THEN x.fn END, ', ') INTO n_jit, v_missing
+      FROM unnest(ARRAY['registration.carryover_pass_of(uuid,text)', 'registration.carryover_failure_of(uuid,text)', 'registration.carryover_states(uuid)',
+                        'registration.carryover_not_owed_reason(uuid,text)', 'registration.registration_carry_states(uuid)',
+                        'registration.carryover_recheck_queue(uuid[],text)', 'registration.carryover_recheck_on_score()', 'registration.carryover_recheck_on_sheet()',
+                        'registration.carryover_recheck_on_registration()', 'registration.carryover_recheck_on_identity()', 'registration.carryover_recheck_run(integer)',
+                        'registration.carryover_reconcile_entries(text,text,text,uuid)', 'registration.carryover_review_of(uuid)',
+                        'registration.carryover_reconcile_review(text,text,uuid)', 'registration.carryover_reconcile_preview(text,text,text,uuid,text)',
+                        'registration.carryover_reconcile_prepare(text,text,text,uuid,text)', 'registration.carryover_reconcile_apply(uuid)',
+                        'registration.carryover_reconcile_cancel(uuid,text)', 'registration.carryover_reconcile_batches(integer,integer)',
+                        'registration.carryover_reconcile_rows(uuid)', 'registration.carryover_pairs(text)',
+                        'registration.carryover_pass_before(uuid,text,text,integer)', 'registration.carryover_first_failed_in(uuid,text)',
+                        'registration.carryover_owed_now(uuid,text)', 'registration.registration_carry_states_many(uuid[])',
+                        'registration.carryover_entry_stale(uuid,text,integer,uuid)', 'registration.carryover_recheck_on_entry()',
+                        'registration.carryover_recheck_sweep()', 'registration.carryover_pairs_of(uuid[])']) x(fn)
+      JOIN pg_proc p ON p.oid = x.fn::regprocedure;
+    SELECT string_agg(t.tgname || ':' || CASE WHEN (t.tgtype & 1) = 0 THEN 'statement' ELSE 'row' END || ':' || (t.tgnewtable IS NOT NULL)::text, ',' ORDER BY t.tgname)
+      INTO v_trg FROM pg_trigger t WHERE t.tgname LIKE 'trg\_carryover\_recheck\_%' AND NOT t.tgisinternal;
+    SELECT string_agg(x.k || '=' || ((length(p.prosrc) - length(replace(p.prosrc, 'V791:', ''))) / 5), ',' ORDER BY x.o) INTO v_marks
+      FROM unnest(ARRAY['registration.carryover_attempts_all(uuid)', 'registration.carryover_students(text)', 'registration.summer_carry_students(uuid[])',
+                        'registration.summer_evidence(text,uuid[])', 'registration.carryovers_at(uuid,text,integer,boolean)', 'finance.gst_eps_rows(text,uuid)',
+                        'registration.carryover_history(uuid)', 'registration.course_context(uuid,text,integer,boolean)', 'registration.passed_codes(uuid,text[])',
+                        'registration.summer_passed(uuid,text,text)', 'registration.student_choose(uuid,uuid[])', 'registration.student_drop(uuid,text,integer,uuid)',
+                        'registration.support_drop_checks(uuid,text,integer,uuid)', 'registration.student_reset(uuid,text,integer,text,text)',
+                        'registration.student_submit(uuid)', 'finance.reg_semesters(uuid,text)', 'finance.fee_profiles(text)', 'registration.siwes_reach(uuid,text)',
+                        'registration.siwes_entries_unpaid(text)', 'reporting.course_registration_rows(text,integer,jsonb)',
+                        'reporting.exam_readiness(text,integer,text,text,text,integer,text,text,text)', 'assessment.attendance_list(uuid,text,text,text)',
+                        'assessment.issue_attendance_sheet(uuid,integer,text,text,text,text)', 'registration.student_timetable(uuid,text,integer)',
+                        'finance.fee_profiles_of(text,uuid[])', 'finance.spillover_panel(uuid,text)'],
+                  ARRAY['root', 'hod', 'summer', 'evidence', 'at', 'gst', 'history', 'context', 'passed', 'summer_passed', 'choose', 'drop', 'office_drop', 'reset',
+                        'submit', 'reg_semesters', 'fee_profiles', 'siwes_reach', 'siwes_unpaid', 'course_rows', 'readiness', 'attendance', 'attendance_sheet', 'timetable',
+                        'fee_profiles_of', 'spillover_panel'])
+           WITH ORDINALITY x(fn, k, o)
+      JOIN pg_proc p ON p.oid = x.fn::regprocedure;
+    PERFORM pg_temp.assert('V791: the rule''s root stays inlinable (five SQL STABLE functions, no SET), the twenty-nine set-based V791 functions run with jit = off, the ten queue triggers fire once a statement with a transition table, and each of the twenty-six restated functions carries its V791 markers',
+        coalesce(n_root = 5 AND n_jit = 29 AND v_missing IS NULL
+                 AND v_trg = 'trg_carryover_recheck_alias_ins:statement:true,trg_carryover_recheck_alias_upd:statement:true,trg_carryover_recheck_entry_ins:statement:true,trg_carryover_recheck_entry_upd:statement:true,trg_carryover_recheck_registration:statement:true,trg_carryover_recheck_score_ins:statement:true,trg_carryover_recheck_score_upd:statement:true,trg_carryover_recheck_sheet:statement:true,trg_carryover_recheck_twin_ins:statement:true,trg_carryover_recheck_twin_upd:statement:true'
+                 AND v_marks = 'root=1,hod=5,summer=1,evidence=1,at=1,gst=3,history=4,context=3,passed=1,summer_passed=1,choose=1,drop=3,office_drop=9,reset=2,submit=2,reg_semesters=1,fee_profiles=1,siwes_reach=1,siwes_unpaid=1,course_rows=2,readiness=2,attendance=2,attendance_sheet=1,timetable=2,fee_profiles_of=1,spillover_panel=1', false),
+        format('root %s of 5 | jit off %s of 29 (missing: %s) | %s | %s', n_root, n_jit, coalesce(v_missing, 'none'), v_trg, v_marks));
+    -- P15: a lookup of one row planned as one (a set reader as a few), so a caller never hashes a whole table for it; P22: the queue
+    -- function every score statement calls is plpgsql with a generic plan
+    SELECT string_agg(x.k || '=' || p.prorows::int, ',' ORDER BY x.o) INTO v_rows
+      FROM unnest(ARRAY['registration.carryover_pass_of(uuid,text)', 'registration.carryover_pass_before(uuid,text,text,integer)',
+                        'registration.carryover_failure_of(uuid,text)', 'registration.registration_carry_states(uuid)',
+                        'registration.registration_carry_states_many(uuid[])', 'registration.carryover_states(uuid)', 'registration.carryover_review_of(uuid)'],
+                  ARRAY['pass_of', 'pass_before', 'failure_of', 'carry_states', 'carry_states_many', 'states', 'review_of']) WITH ORDINALITY x(fn, k, o)
+      JOIN pg_proc p ON p.oid = x.fn::regprocedure;
+    SELECT l.lanname || ':' || array_to_string(p.proconfig, ',') INTO v_queue
+      FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.oid = 'registration.carryover_recheck_queue(uuid[],text)'::regprocedure;
+    -- (review round 2) the stale test is one student's lookup by its indexes whoever calls it (the whole-register GST read runs with
+    -- enable_nestloop = off), and the GST reader tests the session's carry-overs once each by their own entry, never as a join filter
+    v_queue := v_queue || ' | ' || (SELECT array_to_string(p.proconfig, ',') FROM pg_proc p WHERE p.oid = 'registration.carryover_entry_stale(uuid,text,integer,uuid)'::regprocedure)
+               || ' | ' || (SELECT (p.prosrc ~ 'stale AS MATERIALIZED' AND position('WHEN e.entry_type = ''CARRYOVER''' IN p.prosrc) = 0)::text
+                              FROM pg_proc p WHERE p.oid = 'finance.gst_eps_rows(text,uuid)'::regprocedure);
+    PERFORM pg_temp.assert('V791: the one-row lookups are planned as one row and the set readers as a few (no caller hashes a whole table for them), the stale test keeps its own nested loops and the GST register reads it once an entry, and the queue every score statement calls is plpgsql with a generic plan',
+        coalesce(v_rows = 'pass_of=1,pass_before=1,failure_of=1,carry_states=10,carry_states_many=100,states=10,review_of=10'
+                 AND v_queue = 'plpgsql:jit=off,plan_cache_mode=force_generic_plan | jit=off,enable_nestloop=on | true', false),
+        coalesce(v_rows, '-') || ' | ' || coalesce(v_queue, '-'));
+    -- the lock order (review round 2: Q9, Q10, Q11, U2; one session cannot race, so the functions' source says it, as V777's P15 property
+    -- reads its own): the submission, the re-check and the apply hold the registration FOR NO KEY UPDATE (never FOR UPDATE) before they
+    -- touch its entries; the apply waits for the re-check's transaction lock before its loop, drops only an entry still on the
+    -- registration and, when one is gone, says what became of it; a prepare takes its session's lock before it writes a batch
+    SELECT concat_ws('/',
+        (SELECT (position('FOR NO KEY UPDATE' IN z.s) BETWEEN 1 AND position('DELETE FROM registration.entry' IN z.s) AND z.s !~ 'course_registration[^;]*FOR UPDATE')::text
+           FROM (SELECT regexp_replace(p.prosrc, '\s+', ' ', 'g') AS s FROM pg_proc p WHERE p.oid = 'registration.student_submit(uuid)'::regprocedure) z),
+        (SELECT (position('AND r.status IN (''DRAFT'', ''RETURNED'') FOR NO KEY UPDATE;' IN z.s) BETWEEN 1 AND position('DELETE FROM registration.entry e' IN z.s)
+                 AND z.s !~ 'course_registration[^;]*FOR (UPDATE|SHARE)')::text
+           FROM (SELECT regexp_replace(p.prosrc, '\s+', ' ', 'g') AS s FROM pg_proc p WHERE p.oid = 'registration.carryover_recheck_run(integer)'::regprocedure) z),
+        (SELECT (position('PERFORM pg_advisory_xact_lock(hashtext(''registration.carryover_recheck_run''));' IN z.s) BETWEEN 1 AND position('FOR g IN' IN z.s)
+                 AND position('WHERE r.id = g.registration_id FOR NO KEY UPDATE;' IN z.s) BETWEEN 1 AND position('UPDATE registration.entry SET status = ''DROPPED''' IN z.s)
+                 AND z.s !~ 'course_registration[^;]*FOR (UPDATE|SHARE)'
+                 AND z.s ~ 'UPDATE registration\.entry SET status = ''DROPPED''[^;]*AND status NOT IN \(''DROPPED'', ''WITHDRAWN''\); IF NOT FOUND THEN'
+                 AND position('THEN ''the course is already '' || lower(v_now.status)' IN z.s) > position('UPDATE registration.entry SET status = ''DROPPED''' IN z.s))::text
+           FROM (SELECT regexp_replace(p.prosrc, '\s+', ' ', 'g') AS s FROM pg_proc p WHERE p.oid = 'registration.carryover_reconcile_apply(uuid)'::regprocedure) z),
+        (SELECT (position('pg_advisory_xact_lock(hashtext(''registration.carryover_reconcile_prepare:''' IN p.prosrc)
+                     BETWEEN 1 AND position('INSERT INTO registration.carryover_reconcile_batch' IN p.prosrc) - 1)::text
+           FROM pg_proc p WHERE p.oid = 'registration.carryover_reconcile_prepare(text,text,text,uuid,text)'::regprocedure)) INTO v_rows;
+    PERFORM pg_temp.assert('V791 (C3): the submission, the re-check and the reconciliation''s apply hold the registration FOR NO KEY UPDATE before its entries (never FOR UPDATE); the apply waits for the re-check''s lock first, drops only an entry still on the registration and says what became of one gone; a prepare takes its session''s lock before it writes a batch',
+        coalesce(v_rows = 'true/true/true/true', false), coalesce(v_rows, '-'));
+END $$;
+
+-- ── V791 (D): the review's round-1 fixes. A carry-over is judged against the sitting that holds it: one passed or cleared only after its
+--          approved registration reads PASSED_LATER (never "not required"), one on a closed semester or passed after its registration is
+--          kept as history, never dropped; a Summer course is the Summer desk's; a stale carry-over charges no fee and counts in no report;
+--          the queue sees an entry put back and claims students; the doors say what they do. The block undoes its writes. ──
+DO $$
+DECLARE
+    cur text := policy.university_current_session(); p1 text := '1791/1792'; p2 text := '1792/1793';
+    o1 uuid := gen_random_uuid(); o2 uuid := gen_random_uuid(); ictx uuid := gen_random_uuid();
+    s1 uuid; s2 uuid; s3 uuid; s4 uuid; s5 uuid; s6 uuid; s7 uuid; s8 uuid; s9 uuid; s10 uuid; s11 uuid; s12 uuid; s13 uuid; s14 uuid; s15 uuid; s16 uuid; s17 uuid; s18 uuid;
+    r1 uuid; r2 uuid; r3 uuid; r4 uuid; r5 uuid; r6 uuid; r7 uuid; r8 uuid; r9 uuid; r10 uuid; r11 uuid; r12 uuid; r13 uuid; r14 uuid;
+    v_off uuid; v_off2 uuid; v_sheet uuid; b1 uuid; j jsonb; v_err text; n int; q0 int;
+    d1 text; d2 text; d3 text; d4 text; d5 text; d6 text; d7 text; d8 text; d9 text; d10 text; d11 text; d12 text; d13 text; d14 text; d15 text; d16 text;
+    v_es uuid; v_sp uuid;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', o1::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V791 (D)', true);
+    PERFORM pg_temp.v791_world();
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, general_office) VALUES
+        ('ZPC 753', 'Zz passed check duplicate', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('BSU-ZPC 753', 'Zz passed check duplicate', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('ZPC 790', 'Zz passed check SIWES industrial training', 3, 1, 300, 'ZD791', 'Core', 'LIVE', NULL),
+        ('BSU-ZPC 732', 'Zz passed check twin two', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL),
+        ('MOAU-ZPC 732', 'Zz passed check twin two', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL);
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES ('ZPC 753', 'C79101', 100, 'Core'), ('ZPC 790', 'C79101', 300, 'Core');
+    -- the current session's two semesters open, the two past ones closed, and the current session's Summer
+    INSERT INTO policy.semester (id, session, number, state, registration_opens, registration_closes)
+    SELECT gen_random_uuid(), cur, k.n, 'OPEN', current_date - 1, current_date + 10 FROM (VALUES (1), (2)) k(n)
+    ON CONFLICT (session, number) DO UPDATE SET state = 'OPEN', registration_opens = current_date - 1, registration_closes = current_date + 10;
+    INSERT INTO policy.semester (id, session, number, state, registration_opens, registration_closes)
+    SELECT gen_random_uuid(), k.s, k.n, 'CLOSED', date '1790-01-01', date '1790-01-02' FROM (VALUES (p1, 1), (p1, 2), (p2, 1), (p2, 2)) k(s, n)
+    ON CONFLICT (session, number) DO UPDATE SET state = 'CLOSED';
+    INSERT INTO registration.summer_period (session, state, set_by, set_office) VALUES (cur, 'PLANNED', o1, 'academic')
+    ON CONFLICT (session) DO NOTHING;
+
+    -- (1) P1, P2: a carry-over sat while owed and passed later reads PASSED_LATER and is never listed to drop; a stale one (passed before
+    -- its registration) on a closed semester is kept as history; a scope holding only that has nothing to drop
+    s1 := pg_temp.v791_student('21');
+    PERFORM pg_temp.v791_result(s1, 'ZPC 706', p1, 1, 10, 15);
+    r1 := pg_temp.v791_holding(s1, p1, 2, 'APPROVED', ARRAY['ZPC 706']);
+    PERFORM pg_temp.v791_sheet(pg_temp.v791_offering('ZPC 706', p1, 2), 'PUBLISHED');                -- published without the student
+    PERFORM pg_temp.v791_result(s1, 'ZPC 706', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_result(s1, 'ZPC 707', p1, 1, 30, 40);                                       -- passed, then held as a carry-over
+    r2 := pg_temp.v791_holding(s1, p2, 1, 'APPROVED', ARRAY['ZPC 707']);
+    -- and a carry-over failed twice then passed: the middle sitting a carry-over (owner test 5's shape) reads PASSED_LATER too
+    PERFORM pg_temp.v791_result(s1, 'ZPC 702', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_result(s1, 'ZPC 702', p1, 2, 10, 20, 'PUBLISHED', false, 'CARRYOVER');
+    PERFORM pg_temp.v791_result(s1, 'ZPC 702', p2, 1, 25, 30, 'PUBLISHED', false, 'CARRYOVER');
+    PERFORM set_config('moaum.actor_office', 'ict', true); PERFORM set_config('moaum.actor_id', ictx::text, true);
+    d1 := (SELECT string_agg(x.course_code || '=' || x.carry_state || coalesce('@' || x.cleared_session || '.' || x.cleared_semester, '') || ':' || x.note, ',' ORDER BY x.course_code)
+             FROM registration.registration_carry_states(r1) x)
+          || '/' || (SELECT string_agg(x.course_code || '=' || x.carry_state || coalesce('@' || x.cleared_session || '.' || x.cleared_semester, ''), ',' ORDER BY x.course_code)
+                       FROM registration.registration_carry_states(r2) x)
+          || '/' || (SELECT count(*) FROM registration.carryover_reconcile_preview(p1, NULL, NULL, s1))
+          || '/' || coalesce((SELECT string_agg(x.course_code || ':' || x.action || ':' || x.reason, ',') FROM registration.carryover_reconcile_preview(p2, NULL, NULL, s1) x), '-');
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    d1 := d1 || '/' || pg_temp.v791_try(format('SELECT registration.carryover_reconcile_prepare(%L, NULL, NULL, %L)', p2, s1));
+
+    -- (2) P1: an S2 carry-over whose result is awaited, passed at the session's Summer: on the approved registration PASSED_LATER (not
+    -- listed); on a submitted one (read live, CLEARED_BY_PASS) kept as history: passed after its registration
+    s2 := pg_temp.v791_student('22');
+    PERFORM pg_temp.v791_result(s2, 'ZPC 708', cur, 1, 10, 15);
+    r3 := pg_temp.v791_holding(s2, cur, 2, 'APPROVED', ARRAY['ZPC 708']);
+    PERFORM pg_temp.v791_result(s2, 'ZPC 708', cur, 3, 30, 40);
+    s3 := pg_temp.v791_student('23');
+    PERFORM pg_temp.v791_result(s3, 'ZPC 708', cur, 1, 10, 15);
+    r4 := pg_temp.v791_holding(s3, cur, 2, 'SUBMITTED', ARRAY['ZPC 708']);
+    PERFORM pg_temp.v791_result(s3, 'ZPC 708', cur, 3, 30, 40);
+    -- (the Summer comes after the Second Semester's add and drop has closed: the approved registration is then a sitting the record reads)
+    UPDATE policy.semester SET registration_closes = current_date - 1 WHERE session = cur AND number = 2;
+    d2 := (SELECT x.carry_state || '@' || x.cleared_session || '.' || x.cleared_semester FROM registration.registration_carry_states(r3) x)
+          || '/' || (SELECT count(*) FROM registration.carryover_reconcile_entries(cur, NULL, NULL, s2))
+          || '/' || (SELECT x.carry_state || ':' || x.action || ':' || x.reason FROM registration.carryover_reconcile_entries(cur, NULL, NULL, s3) x);
+    -- (review round 2, Q2) while its add and drop is open an approved registration is read as things stand (the student may still drop it)
+    UPDATE policy.semester SET registration_closes = current_date + 10 WHERE session = cur AND number = 2;
+    d2 := d2 || '/' || (SELECT x.carry_state FROM registration.registration_carry_states(r3) x)
+          || ':' || coalesce((SELECT x.action FROM registration.carryover_reconcile_entries(cur, NULL, NULL, s2) x), '-');
+
+    -- (3) P1: a batch prepared while the semester was open, applied after it closed: skipped, the entry as it was
+    s4 := pg_temp.v791_student('24');
+    PERFORM pg_temp.v791_result(s4, 'ZPC 714', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s4, 'ZPC 714', p2, 1, 30, 40);
+    r5 := pg_temp.v791_holding(s4, cur, 1, 'SUBMITTED', ARRAY['ZPC 714']);
+    j := registration.carryover_reconcile_prepare(cur, NULL, NULL, s4, 'check V791 (D): closed before applied');
+    b1 := (j ->> 'batchId')::uuid;
+    d3 := (j ->> 'drop');
+    UPDATE policy.semester SET state = 'CLOSED' WHERE session = cur AND number = 1;
+    PERFORM set_config('moaum.actor_office', 'registrar', true); PERFORM set_config('moaum.actor_id', o2::text, true);
+    j := registration.carryover_reconcile_apply(b1);
+    d3 := d3 || '/' || (j ->> 'applied') || ':' || (j ->> 'skipped')
+          || '/' || (SELECT y.outcome || ':' || y.outcome_reason FROM registration.carryover_reconcile_rows(b1) y)
+          || '/' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = r5) || ':' || (SELECT count(*) FROM registration.carryover_event ev WHERE ev.student_id = s4);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    UPDATE policy.semester SET state = 'OPEN' WHERE session = cur AND number = 1;
+
+    -- (4) P3, P5: Summer courses — one named by the Academic Office and one the student selected, confirmed, paid and placed by the Summer's
+    -- own route (summer_materialize): SUMMER with their words; one passed since is the Summer desk's (REVIEW SUMMER_DECISION), never
+    -- dropped — a batch that holds it skips it — and a later Summer payment changes nothing; a declared carry-over of semester 1 stays
+    -- DECLARED and a spillover student's Summer course reads SPILLOVER
+    s5 := pg_temp.v791_student('25');
+    PERFORM pg_temp.v791_result(s5, 'ZPC 706', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s5, 'ZPC 706', p2, 1, 30, 40);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    INSERT INTO finance.summer_fee (id, session, programme_fee, course_fee, effective_from, state, stated_by, stated_office, published_by, published_office, published_at)
+    VALUES (gen_random_uuid(), cur, 50000, 5000, current_date - 1, 'PUBLISHED', o1, 'bursar', o1, 'bursar', now());
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    INSERT INTO registration.summer_selection (id, student_id, session, course_code, basis, state, verified_via, units, created_by)
+    VALUES (gen_random_uuid(), s5, cur, 'ZPC 704', 'AUTHORISED', 'CONFIRMED_OUTSTANDING', 'AUTHORISATION', 3, o1),
+           (gen_random_uuid(), s5, cur, 'ZPC 705', 'STUDENT_SELECTED', 'CONFIRMED_OUTSTANDING', 'OFFICER', 3, o1),
+           (gen_random_uuid(), s5, cur, 'ZPC 706', 'CARRY_OVER', 'CONFIRMED_OUTSTANDING', 'RESULTS', 3, o1);
+    INSERT INTO registration.summer_charge (student_id, session, kind, course_code, basis, amount, fee_id, state, paid_at, created_by)
+    SELECT s5, cur, 'COURSE', k.c, 'CARRY_OVER', 5000, (SELECT f.id FROM finance.summer_fee f WHERE f.session = cur ORDER BY f.effective_from DESC LIMIT 1), 'PAID', now(), o1
+      FROM (VALUES ('ZPC 704'), ('ZPC 705'), ('ZPC 706')) k(c);
+    r6 := registration.summer_materialize(s5, cur);
+    d4 := (SELECT string_agg(x.course_code || '=' || x.carry_state || ':' || x.note, ',' ORDER BY x.course_code) FROM registration.registration_carry_states(r6) x);
+    d4 := d4 || '/' || (SELECT string_agg(x.course_code || ':' || x.action || ':' || coalesce(x.review_kind, '-') || ':' || (x.fee_note IS NULL)::text, ',')
+                          FROM registration.carryover_reconcile_entries(cur, NULL, NULL, s5) x);
+    -- a batch holding the Summer course (made before the rule, say) skips it
+    b1 := gen_random_uuid();
+    INSERT INTO registration.carryover_reconcile_batch (id, ref, scope, prepared_by, prepared_office) VALUES (b1, 'CRC/1791/791001', '{}'::jsonb, o1, 'academic');
+    INSERT INTO registration.carryover_reconcile_row (batch_id, student_id, registration_id, offering_id, course_code, carry_state, action, reason)
+    VALUES (b1, s5, r6, pg_temp.v791_offering('ZPC 706', cur, 3), 'ZPC 706', 'CLEARED_BY_PASS', 'DROP_NOT_OWED', 'check V791 (D)');
+    PERFORM set_config('moaum.actor_office', 'registrar', true); PERFORM set_config('moaum.actor_id', o2::text, true);
+    j := registration.carryover_reconcile_apply(b1);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    d4 := d4 || '/' || (j ->> 'applied') || ':' || (j ->> 'skipped') || ':' || (SELECT y.outcome_reason FROM registration.carryover_reconcile_rows(b1) y);
+    -- a second Summer payment: the route places it again, and the passed course is as it was
+    INSERT INTO registration.summer_selection (id, student_id, session, course_code, basis, state, verified_via, units, created_by)
+    VALUES (gen_random_uuid(), s5, cur, 'ZPC 703', 'AUTHORISED', 'CONFIRMED_OUTSTANDING', 'AUTHORISATION', 3, o1);
+    INSERT INTO registration.summer_charge (student_id, session, kind, course_code, basis, amount, fee_id, state, paid_at, created_by)
+    VALUES (s5, cur, 'COURSE', 'ZPC 703', 'CARRY_OVER', 5000, (SELECT f.id FROM finance.summer_fee f WHERE f.session = cur ORDER BY f.effective_from DESC LIMIT 1), 'PAID', now(), o1);
+    PERFORM registration.summer_materialize(s5, cur);
+    d4 := d4 || '/' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = r6 AND e.offering_id = pg_temp.v791_offering('ZPC 706', cur, 3))
+          || ':' || (SELECT count(*) FROM registration.carryover_event ev WHERE ev.student_id = s5)
+          || ':' || (SELECT count(*) FROM registration.entry e WHERE e.registration_id = r6);
+    -- a declared carry-over of semester 1 stays DECLARED
+    r7 := pg_temp.v791_holding(s5, cur, 1, 'DRAFT', '{}'::text[]);
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status, student_added_at, added_as)
+    VALUES (r7, pg_temp.v791_offering('ZPC 713', cur, 1), 3, 'CARRYOVER', 'REGISTERED', now(), 'CARRY_OVER_DECLARED');
+    d4 := d4 || '/' || (SELECT x.carry_state FROM registration.registration_carry_states(r7) x);
+    -- a spillover student's Summer course
+    s6 := pg_temp.v791_student('26');
+    UPDATE people.student SET current_level = 500 WHERE id = s6;
+    UPDATE people.academic_position SET spillover_years = 1, spillover_state = 'SPILLOVER_YEAR_1' WHERE student_id = s6;
+    r8 := pg_temp.v791_holding(s6, cur, 3, 'APPROVED', '{}'::text[]);
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (r8, pg_temp.v791_offering('ZPC 704', cur, 3), 3, 'CARRYOVER', 'APPROVED');
+    d4 := d4 || '/' || (SELECT x.carry_state FROM registration.registration_carry_states(r8) x);
+
+    -- (5) P4: no fee for a stale carry-over. A GST course passed before, held unmarked on a submitted registration: not registered for the
+    -- GST fee (one marked is: KEEP_CLEARED stays charged); a spillover student's semester holding only a stale carry-over is not
+    -- registered; a SIWES course passed before is not a SIWES course held (an owed one is)
+    s7 := pg_temp.v791_student('27');
+    PERFORM pg_temp.v791_result(s7, 'ZPC 761', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s7, 'ZPC 761', p2, 1, 30, 30);
+    PERFORM pg_temp.v791_result(s7, 'ZPC 762', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s7, 'ZPC 762', p2, 1, 30, 30);
+    r9 := pg_temp.v791_holding(s7, cur, 1, 'SUBMITTED', ARRAY['ZPC 761', 'ZPC 762']);
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (pg_temp.v791_sheet(pg_temp.v791_offering('ZPC 762', cur, 1), 'ENTRY'), s7, 20, 30);
+    d5 := coalesce((SELECT string_agg(x.course_code || ':' || x.source || ':' || x.counts, ',' ORDER BY x.course_code) FROM finance.gst_eps_rows(cur, s7) x
+                     WHERE x.course_code IN ('ZPC 761', 'ZPC 762')), '-')
+          || '/' || (SELECT x.course_code || ':' || x.action FROM registration.carryover_reconcile_entries(cur, NULL, NULL, s7) x WHERE x.course_code = 'ZPC 762');
+    s8 := pg_temp.v791_student('28');
+    UPDATE people.student SET current_level = 500 WHERE id = s8;
+    UPDATE people.academic_position SET spillover_years = 1, spillover_state = 'SPILLOVER_YEAR_1' WHERE student_id = s8;
+    PERFORM pg_temp.v791_result(s8, 'ZPC 714', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s8, 'ZPC 714', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_result(s8, 'ZPC 703', p1, 1, 10, 15);
+    r10 := pg_temp.v791_holding(s8, cur, 2, 'SUBMITTED', ARRAY['ZPC 714']);
+    r11 := pg_temp.v791_holding(s8, cur, 1, 'SUBMITTED', ARRAY['ZPC 703']);
+    d5 := d5 || '/' || array_to_string(finance.reg_semesters(s8, cur), ',')
+          || ':' || coalesce((SELECT array_to_string(x.reg_sems, ',') FROM finance.fee_profiles(cur) x WHERE x.student_id = s8), '-')
+          || ':' || coalesce((SELECT array_to_string(x.reg_sems, ',') FROM finance.fee_profiles_of(cur, ARRAY[s8]) x), '-')
+          || ':' || coalesce((SELECT array_to_string(x.reg_sems, ',') FROM finance.fee_profiles_of(cur, NULL) x WHERE x.student_id = s8), '-')
+          || ':' || coalesce((SELECT (y ->> 'registered') || ',' || (y ->> 'registeredCourses') || ',' || coalesce(y ->> 'notRequiredCourses', '-') || ',' || (y ->> 'status') || ',' || (y ->> 'owed')
+                                FROM jsonb_array_elements(finance.spillover_panel(s8, cur) -> 'semesters') y WHERE (y ->> 'semester')::int = 2), '-')
+          || '/' || coalesce((SELECT x.fee_note FROM registration.carryover_reconcile_entries(cur, NULL, NULL, s8) x WHERE x.course_code = 'ZPC 714'), '-');
+    -- the SIWES fee judges a student in the session they are at (people.student_current_session): the current session made so
+    UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE state = 'CURRENT' AND name <> cur;
+    UPDATE policy.academic_session SET state = 'CURRENT', made_current_at = now(), senate_minute = 'SEN/' || cur || '/791' WHERE name = cur AND state <> 'CURRENT';
+    s9 := pg_temp.v791_student('29');
+    PERFORM pg_temp.v791_result(s9, 'ZPC 790', p1, 1, 30, 40);
+    s10 := pg_temp.v791_student('30');
+    PERFORM pg_temp.v791_result(s10, 'ZPC 790', p1, 1, 10, 15);
+    -- placed as the results place a carry-over (the SIWES fee's own gate is the registration door's, not this reader's)
+    v_off := pg_temp.v791_offering('ZPC 790', cur, 1);
+    r12 := pg_temp.v791_holding(s9, cur, 1, 'SUBMITTED', '{}'::text[]);
+    r11 := pg_temp.v791_holding(s10, cur, 1, 'SUBMITTED', '{}'::text[]);
+    PERFORM set_config('session_replication_role', 'replica', true);
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (r12, v_off, 3, 'CARRYOVER', 'REGISTERED'), (r11, v_off, 3, 'CARRYOVER', 'REGISTERED');
+    PERFORM set_config('session_replication_role', 'origin', true);
+    d5 := d5 || '/' || coalesce((SELECT string_agg(CASE x.student_id WHEN s9 THEN 'stale' WHEN s10 THEN 'owed' END, ',' ORDER BY 1) FROM registration.siwes_entries_unpaid(cur) x
+                                  WHERE x.student_id IN (s9, s10)), '-')
+          || ':' || coalesce((SELECT x.why FROM registration.siwes_reach(s9, cur) x WHERE x.course_code = 'ZPC 790'), '-')
+          || ':' || coalesce((SELECT x.why FROM registration.siwes_reach(s10, cur) x WHERE x.course_code = 'ZPC 790'), '-');
+
+    -- (6) P7: the elective rule of the Head of Department's figure and the owed pairs is registration.is_elective_for's — the entry's basis
+    -- first (Core on a course the structure calls an elective: owed; Elective on one it calls core: not), then the structure
+    s11 := pg_temp.v791_student('31');
+    PERFORM pg_temp.v791_result(s11, 'ZPC 712', p1, 1, 10, 15);
+    UPDATE registration.entry e SET basis = 'Core' FROM registration.course_registration r, catalogue.offering o
+     WHERE r.id = e.registration_id AND o.id = e.offering_id AND r.student_id = s11 AND o.course_code = 'ZPC 712';
+    s18 := pg_temp.v791_student('42');   -- the mirror: Elective as registered, Core in the structure (its only failure)
+    PERFORM pg_temp.v791_result(s18, 'ZPC 711', p1, 1, 10, 15);
+    UPDATE registration.entry e SET basis = 'Elective' FROM registration.course_registration r, catalogue.offering o
+     WHERE r.id = e.registration_id AND o.id = e.offering_id AND r.student_id = s18 AND o.course_code = 'ZPC 711';
+    d6 := pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(s11) x))
+          || ':' || pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(s18) x))
+          || '/' || (s11 IN (SELECT x.student_id FROM registration.carryover_students('ZD791') x))::text
+          || ':' || (s18 IN (SELECT x.student_id FROM registration.carryover_students('ZD791') x))::text
+          || ':' || (SELECT count(*) FROM registration.carryover_pairs('ZD791') x WHERE x.student_id = s18)
+          || ':' || (SELECT count(*) FROM registration.carryover_pairs() x WHERE x.student_id = s18)
+          || '/' || coalesce((SELECT string_agg(x.course_code || ':' || x.title || ':' || x.units, ',' ORDER BY x.course_code) FROM registration.carryover_pairs('ZD791') x WHERE x.student_id = s11), '-')
+          || '/' || (SELECT string_agg(x.course_code || ':' || x.title || ':' || x.units, ',' ORDER BY x.course_code) FROM registration.carryovers(s11) x)
+          || '/' || ((SELECT string_agg(x.course_code || ':' || x.title || ':' || x.units, ',' ORDER BY x.course_code) FROM registration.carryover_pairs() x WHERE x.student_id = s11)
+                     = (SELECT string_agg(x.course_code || ':' || x.title || ':' || x.units, ',' ORDER BY x.course_code) FROM registration.carryover_pairs('ZD791') x WHERE x.student_id = s11))::text;
+
+    -- (7) P8: the reports, the attendance list and the timetable count a carry-over the student owes or sits, never a stale one; the many
+    -- reader agrees with the one-registration reader row for row
+    s12 := pg_temp.v791_student('32');
+    PERFORM pg_temp.v791_result(s12, 'ZPC 701', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s12, 'ZPC 701', p1, 2, 30, 40);
+    PERFORM pg_temp.v791_result(s12, 'ZPC 703', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_result(s12, 'ZPC 761', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s12, 'ZPC 761', p1, 2, 30, 40);
+    r13 := pg_temp.v791_holding(s12, cur, 1, 'SUBMITTED', ARRAY['ZPC 701', 'ZPC 703', 'ZPC 761']);
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (r13, pg_temp.v791_offering('ZPC 704', cur, 1), 3, 'CURRENT', 'REGISTERED');
+    INSERT INTO catalogue.class_slot (offering_id, weekday, starts_at, ends_at, kind, venue)
+    SELECT pg_temp.v791_offering(k.c, cur, 1), 1, time '08:00', time '10:00', 'LECTURE', 'ZZ HALL' FROM (VALUES ('ZPC 701'), ('ZPC 703')) k(c);
+    d7 := (SELECT string_agg(x.course_code || ':' || x.carry_over || ':' || coalesce(x.carry_state, '-'), ',' ORDER BY x.course_code)
+             FROM reporting.course_registration_rows(cur, 1, jsonb_build_object('prog', 'C79101', 'q', 'ZZPASSED, Check 32')) x)
+          || '/' || (SELECT count(*) FROM reporting.course_registration_rows(cur, 1, jsonb_build_object('prog', 'C79101', 'category', 'CARRY_OVER', 'q', 'ZZPASSED, Check 32')))
+          || '/' || coalesce((SELECT x.carryovers::text FROM reporting.exam_readiness(cur, 1, NULL, 'ZD791', 'C79101', NULL, NULL, NULL, 'CARD') x WHERE x.student_id = s12), '-')
+          || '/' || (SELECT string_agg(o.course_code || ':' || coalesce(l.carry_state, '-'), ',' ORDER BY o.course_code)
+                       FROM (VALUES ('ZPC 701'), ('ZPC 703')) k(c) JOIN catalogue.offering o ON o.course_code = k.c AND o.session = cur AND o.semester = 1 AND o.stream = 'REGULAR'
+                       CROSS JOIN LATERAL assessment.attendance_list(o.id) l WHERE l.student_id = s12)
+          || '/' || (SELECT string_agg(t.course_code || ':' || t.carryover, ',' ORDER BY t.course_code) FROM registration.student_timetable(s12, cur, 1) t)
+          || '/' || ((SELECT string_agg(x.registration_id || x.offering_id::text || x.carry_state || coalesce(x.note, ''), ',' ORDER BY x.registration_id, x.course_code)
+                        FROM registration.registration_carry_states_many(ARRAY[r13, r1, r2, r6, r9, r13, r8, r7, r10, r11]) x)
+                     = (SELECT string_agg(g.id || y.offering_id::text || y.carry_state || coalesce(y.note, ''), ',' ORDER BY g.id, y.course_code)
+                          FROM (SELECT DISTINCT u AS id FROM unnest(ARRAY[r13, r1, r2, r6, r9, r8, r7, r10, r11]) u) g CROSS JOIN LATERAL registration.registration_carry_states(g.id) y))::text
+          -- (review round 2, Q15) the type filter: CURRENT a course not registered as a carry-over, NOT_REQUIRED a carry-over not counted,
+          -- CARRY_OVER one counted; CURRENT with the GST category leaves the stale GST carry-over out
+          || '/' || (SELECT string_agg((SELECT count(*) FROM reporting.course_registration_rows(cur, 1, jsonb_build_object('prog', 'C79101', 'type', k.t, 'q', 'ZZPASSED, Check 32')))::text, ':' ORDER BY k.o)
+                       FROM (VALUES (1, 'CURRENT'), (2, 'NOT_REQUIRED'), (3, 'CARRY_OVER')) k(o, t))
+          || ':' || (SELECT count(*) FROM reporting.course_registration_rows(cur, 1, jsonb_build_object('prog', 'C79101', 'type', 'CURRENT', 'category', 'GST', 'q', 'ZZPASSED, Check 32')))
+          -- (Q16) the readiness course view says a carry-over not counted by its state, a counted one plainly
+          || '/' || (SELECT string_agg(k.c || '=' || coalesce((SELECT x.course_entry_type FROM reporting.exam_readiness(cur, 1, NULL, 'ZD791', 'C79101', NULL, NULL, k.c, 'CARD') x
+                                                               WHERE x.student_id = s12), '-'), ',' ORDER BY k.c)
+                       FROM (VALUES ('ZPC 701'), ('ZPC 703'), ('ZPC 704')) k(c))
+          -- (Q24) the issued attendance sheet marks " C/O" by the state
+          || '/' || (SELECT string_agg(o.course_code || ':' || (i ->> 'carryOver') || ':' || coalesce(i ->> 'carryState', '-'), ',' ORDER BY o.course_code)
+                       FROM (VALUES ('ZPC 701'), ('ZPC 703')) k(c)
+                       JOIN catalogue.offering o ON o.course_code = k.c AND o.session = cur AND o.semester = 1 AND o.stream = 'REGULAR'
+                       CROSS JOIN LATERAL assessment.issue_attendance_sheet(o.id, 0, 'check V791') sh
+                       CROSS JOIN LATERAL jsonb_array_elements(sh.list) i
+                      WHERE (i ->> 'student')::uuid = s12);
+
+    -- (8) P9, P21, P23: an entry put back on an approved registration whose class holds a published pass queues the student (a removal
+    -- undone; a delete and an insert again with the score on record); the sweep queues a draft holder the triggers could not see; one
+    -- call drains several statements' rows of the same students and says how many students
+    s13 := pg_temp.v791_student('33');
+    PERFORM pg_temp.v791_result(s13, 'ZPC 707', p1, 1, 10, 15);
+    v_off := pg_temp.v791_result(s13, 'ZPC 707', p2, 1, 30, 40);
+    r14 := (SELECT r.id FROM registration.course_registration r WHERE r.student_id = s13 AND r.session = p2 AND r.semester = 1);
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    UPDATE registration.entry SET status = 'WITHDRAWN' WHERE registration_id = r14 AND offering_id = v_off;
+    PERFORM set_config('moaum.maintenance', '', true);
+    PERFORM pg_temp.v791_holding(s13, cur, 1, 'DRAFT', ARRAY['ZPC 707']);
+    DELETE FROM registration.carryover_recheck;
+    UPDATE registration.entry SET status = 'APPROVED' WHERE registration_id = r14 AND offering_id = v_off;    -- the removal undone
+    d8 := (SELECT count(*) || ':' || string_agg(DISTINCT q.reason, ',') FROM registration.carryover_recheck q WHERE q.student_id = s13);
+    DELETE FROM registration.carryover_recheck;
+    DELETE FROM registration.entry WHERE registration_id = r14 AND offering_id = v_off;
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (r14, v_off, 3, 'CURRENT', 'APPROVED');   -- loaded again
+    d8 := d8 || '/' || (SELECT count(*) || ':' || string_agg(DISTINCT q.reason, ',') FROM registration.carryover_recheck q WHERE q.student_id = s13);
+    -- a draft entry saved on a draft registration queues nobody
+    DELETE FROM registration.carryover_recheck;
+    PERFORM pg_temp.v791_holding(s13, cur, 2, 'DRAFT', ARRAY['ZPC 707']);
+    d8 := d8 || '/' || (SELECT count(*) FROM registration.carryover_recheck);
+    -- the sweep queues the holders of a draft carry-over not queued already
+    n := registration.carryover_recheck_sweep();
+    d8 := d8 || '/' || (SELECT count(*) || ':' || string_agg(DISTINCT q.reason, ',') FROM registration.carryover_recheck q WHERE q.student_id = s13)
+          || ':' || (registration.carryover_recheck_sweep() >= 0 AND (SELECT count(*) FROM registration.carryover_recheck q WHERE q.student_id = s13) = 1)::text;
+    -- several statements over the same student: one call drains them all and counts one student
+    PERFORM registration.carryover_recheck_queue(ARRAY[s13], 'SCORE'); PERFORM registration.carryover_recheck_queue(ARRAY[s13], 'SCORE');
+    DELETE FROM registration.carryover_recheck WHERE student_id <> s13;   -- the other draft holders the sweep found are not this property's
+    PERFORM set_config('moaum.actor_id', '00000000-0000-0000-0000-000000000000', true);
+    j := registration.carryover_recheck_run(1);
+    PERFORM set_config('moaum.actor_id', o1::text, true);
+    d8 := d8 || '/' || (j ->> 'claimed') || ':' || (j ->> 'students') || ':' || (j ->> 'takenOff')
+          || ':' || (SELECT count(*) FROM registration.carryover_recheck q WHERE q.student_id = s13)
+          || ':' || (SELECT count(*) FROM registration.entry e JOIN registration.course_registration r ON r.id = e.registration_id WHERE r.student_id = s13 AND r.session = cur);
+
+    -- (9) P10, P25, P26 and the submission: the doors say what they do. A not-owed, never-passed carry-over (an elective now) is refused
+    -- with who takes it off; one passed at this sitting is examination history; a dropped carry-over stays dropped through a save; an
+    -- office's submission takes a passed carry-over off as the save does
+    s14 := pg_temp.v791_student('34');
+    PERFORM pg_temp.v791_result(s14, 'ZPC 712', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_result(s14, 'ZPC 701', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s14, 'ZPC 701', p1, 2, 30, 40);
+    PERFORM pg_temp.v791_result(s14, 'ZPC 703', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_holding(s14, cur, 2, 'SUBMITTED', ARRAY['ZPC 712']);
+    d9 := (SELECT c.passed || ':' || c.message FROM registration.support_drop_checks(s14, cur, 2, pg_temp.v791_offering('ZPC 712', cur, 2)) c WHERE c.rule = 'NOT_CARRYOVER');
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', s14::text, true);
+    d9 := d9 || '/' || pg_temp.v791_try(format('SELECT registration.student_drop(%L, %L, 2, %L)', s14, cur, pg_temp.v791_offering('ZPC 712', cur, 2)));
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    -- passed at this sitting: sa's shape (failed, then passed as a carry-over at p2)
+    PERFORM pg_temp.v791_result(s14, 'ZPC 706', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_result(s14, 'ZPC 706', p2, 1, 25, 30, 'PUBLISHED', false, 'CARRYOVER');
+    d9 := d9 || '/' || (SELECT c.passed || ':' || c.message FROM registration.support_drop_checks(s14, p2, 1, pg_temp.v791_offering('ZPC 706', p2, 1)) c WHERE c.rule = 'NOT_CARRYOVER');
+    -- a passed carry-over dropped by the student, the registration returned, saved without it: it stays DROPPED, no history row
+    r9 := pg_temp.v791_holding(s14, cur, 1, 'SUBMITTED', ARRAY['ZPC 701', 'ZPC 703']);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', s14::text, true);
+    PERFORM registration.student_drop(s14, cur, 1, pg_temp.v791_offering('ZPC 701', cur, 1));
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    UPDATE registration.course_registration SET status = 'RETURNED' WHERE id = r9;
+    PERFORM registration.student_choose(r9, ARRAY[pg_temp.v791_offering('ZPC 703', cur, 1)]);
+    d9 := d9 || '/' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = r9 AND e.offering_id = pg_temp.v791_offering('ZPC 701', cur, 1))
+          || ':' || (SELECT count(*) FROM registration.carryover_event ev WHERE ev.student_id = s14);
+    -- the submission (an office's, through student_submit): a passed carry-over placed by the results comes off first, one CHOOSE row
+    s15 := pg_temp.v791_student('35');
+    PERFORM pg_temp.v791_result(s15, 'ZPC 701', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s15, 'ZPC 701', p1, 2, 30, 40);
+    PERFORM pg_temp.v791_result(s15, 'ZPC 703', p1, 1, 10, 15);
+    r10 := pg_temp.v791_holding(s15, cur, 1, 'DRAFT', ARRAY['ZPC 701', 'ZPC 703']);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);   -- the session's school fees stated (nil) for the programme, as V361 asks
+    INSERT INTO finance.fee_schedule (id, session, item, amount, programme_code, kind, ord) VALUES (gen_random_uuid(), cur, 'School Fees', 0, 'C79101', 'FEE', 1);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    d9 := d9 || '/' || pg_temp.v791_try(format('SELECT registration.student_submit(%L)', r10));
+    d9 := d9 || ':' || pg_temp.v791_codes(ARRAY(SELECT o.course_code FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id WHERE e.registration_id = r10))
+          || ':' || coalesce((SELECT string_agg(ev.course_code || '=' || ev.via, ',') FROM registration.carryover_event ev WHERE ev.student_id = s15), '-');
+
+    -- (10) P11: a pass of a same-titled course in the semester the owed one was failed, under one base code: the duplicate results desk's,
+    -- and its remedy (V702, keeping the pass) takes the course off the review; a course of the same title in another department is the
+    -- University's question, never a merge or a link
+    s1 := pg_temp.v791_student('36');
+    PERFORM pg_temp.v791_result(s1, 'ZPC 753', p1, 1, 10, 15);
+    v_off2 := pg_temp.v791_result(s1, 'BSU-ZPC 753', p1, 1, 30, 40);
+    d10 := (SELECT v.reason FROM registration.carryover_review_of(s1) v WHERE v.course_code = 'ZPC 753');
+    PERFORM assessment.resolve_duplicate(s1, v_off2, pg_temp.v791_offering('ZPC 753', p1, 1), 'check V791: the pass is the one that stands');
+    d10 := d10 || '/' || (EXISTS (SELECT 1 FROM registration.carryovers(s1) x WHERE x.course_code = 'ZPC 753'))::text
+           || ':' || (SELECT count(*) FROM registration.carryover_review_of(s1) v WHERE v.course_code = 'ZPC 753');
+    UPDATE catalogue.course SET dept_code = (SELECT d.code FROM ref.department d WHERE d.code <> 'ZD791' ORDER BY d.code LIMIT 1) WHERE code = 'ZPC 752';
+    s2 := pg_temp.v791_student('37');
+    PERFORM pg_temp.v791_result(s2, 'ZPC 751', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s2, 'ZPC 752', p2, 1, 30, 40);
+    d10 := d10 || '/' || (SELECT v.reason FROM registration.carryover_review_of(s2) v WHERE v.course_code = 'ZPC 751');
+
+    -- (11) P27, rule-2(b): a retake published EXEMPTED is RETAKE_EXEMPTED (still owed), one published WITHHELD is held for the Senate
+    -- (RETAKE_PENDING/HELD), and a later sitting under the twin code published as a failure is a failure (FAILED at that sitting)
+    s3 := pg_temp.v791_student('38');
+    PERFORM pg_temp.v791_result(s3, 'ZPC 704', p1, 1, 10, 15); v_off := pg_temp.v791_result(s3, 'ZPC 704', p2, 1, NULL, NULL);
+    INSERT INTO assessment.score (sheet_id, student_id, outcome, reason) VALUES (pg_temp.v791_sheet(v_off), s3, 'EXEMPTED', NULL);
+    PERFORM pg_temp.v791_result(s3, 'ZPC 705', p1, 1, 10, 15); v_off := pg_temp.v791_result(s3, 'ZPC 705', p2, 1, NULL, NULL);
+    INSERT INTO assessment.score (sheet_id, student_id, outcome, reason) VALUES (pg_temp.v791_sheet(v_off), s3, 'WITHHELD', NULL);
+    INSERT INTO catalogue.course_twin (bsu_code, moau_code, linked_by, linked_office) VALUES ('BSU-ZPC 731', 'MOAU-ZPC 731', o1, 'academic');
+    PERFORM pg_temp.v791_result(s3, 'BSU-ZPC 731', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s3, 'MOAU-ZPC 731', p2, 2, 10, 12);
+    INSERT INTO catalogue.course_twin (bsu_code, moau_code, linked_by, linked_office) VALUES ('BSU-ZPC 732', 'MOAU-ZPC 732', o1, 'academic');
+    PERFORM pg_temp.v791_result(s3, 'BSU-ZPC 732', p1, 1, 10, 15); v_off := pg_temp.v791_result(s3, 'MOAU-ZPC 732', p2, 2, NULL, NULL);
+    INSERT INTO assessment.score (sheet_id, student_id, outcome, reason) VALUES (pg_temp.v791_sheet(v_off), s3, 'ABSENT', NULL);
+    d11 := (SELECT string_agg(x.course_code || '=' || x.state || ':' || x.stage || ':' || x.sitting_session || '.' || x.sitting_semester, ',' ORDER BY x.course_code)
+              FROM registration.carryover_states(s3) x WHERE x.course_code IN ('ZPC 704', 'ZPC 705', 'BSU-ZPC 731', 'BSU-ZPC 732'))
+           || '/' || (SELECT string_agg(h.course_code || ':' || h.result || ':' || h.owed, ',' ORDER BY h.course_code, h.session, h.semester)
+                        FROM registration.carryover_history(s3) h WHERE h.course_code IN ('ZPC 704', 'ZPC 705', 'MOAU-ZPC 732'));
+
+    -- (12) P28: a course failed twice, then passed and held stale on a registration: the row names the first failure and the last
+    s4 := pg_temp.v791_student('39');
+    PERFORM pg_temp.v791_result(s4, 'ZPC 701', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s4, 'ZPC 701', p1, 2, 10, 12);
+    PERFORM pg_temp.v791_result(s4, 'ZPC 701', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_holding(s4, cur, 1, 'SUBMITTED', ARRAY['ZPC 701']);
+    d12 := (SELECT x.first_failed_in || ':' || x.failed_in || ':' || x.action FROM registration.carryover_reconcile_entries(cur, NULL, NULL, s4) x);
+
+    -- (13) the re-verification's rule-2(a) and rule-4: a retake with no score sheet in a session that has ended is no result on the portal
+    -- (RETAKE_NO_RESULT, NO_SHEET, listed for upload), one in the running session is pending; a re-sit or a special of the failed class
+    -- itself, holding the student's mark and not yet published, is pending at its stage, and once published decides the course
+    s16 := pg_temp.v791_student('40');
+    PERFORM pg_temp.v791_result(s16, 'ZPC 708', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_holding(s16, p2, 1, 'APPROVED', ARRAY['ZPC 708']);
+    PERFORM pg_temp.v791_result(s16, 'ZPC 709', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_holding(s16, cur, 1, 'APPROVED', ARRAY['ZPC 709']);
+    d13 := (SELECT string_agg(x.course_code || '=' || x.state || ':' || x.stage || ':' || (x.sitting_session = p2)::text, ',' ORDER BY x.course_code)
+              FROM registration.carryover_states(s16) x)
+           || '/' || coalesce((SELECT v.review_kind || ':' || v.reason FROM registration.carryover_review_of(s16) v WHERE v.course_code = 'ZPC 708'), '-');
+    s17 := pg_temp.v791_student('41');
+    v_es := gen_random_uuid(); v_sp := gen_random_uuid();
+    INSERT INTO assessment.exam_session (id, session, semester, kind, exams_from, exams_to, sheets_due, state) VALUES
+        (v_es, p1, 1, 'RESIT', date '1792-03-01', date '1792-03-05', date '1792-03-10', 'OPEN'),
+        (v_sp, p1, 1, 'SPECIAL', date '1792-03-01', date '1792-03-05', date '1792-03-10', 'OPEN');
+    v_off := pg_temp.v791_result(s17, 'ZPC 710', p1, 1, 10, 15);
+    v_sheet := gen_random_uuid();
+    INSERT INTO assessment.score_sheet (id, offering_id, exam_session_id, stage, submitted_at) VALUES (v_sheet, v_off, v_es, 'SENATE', now());
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (v_sheet, s17, 30, 40);
+    v_off2 := pg_temp.v791_result(s17, 'ZPC 713', p1, 1, NULL, NULL);
+    INSERT INTO assessment.score (sheet_id, student_id, outcome, reason) VALUES (pg_temp.v791_sheet(v_off2), s17, 'ABSENT', NULL);
+    INSERT INTO assessment.score_sheet (id, offering_id, exam_session_id, stage, submitted_at) VALUES (gen_random_uuid(), v_off2, v_sp, 'ENTRY', now());
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam)
+    SELECT sh.id, s17, 30, 40 FROM assessment.score_sheet sh WHERE sh.offering_id = v_off2 AND sh.exam_session_id = v_sp;
+    d13 := d13 || '/' || (SELECT string_agg(x.course_code || '=' || x.state || ':' || x.stage || ':' || x.sitting_session || '.' || x.sitting_semester, ',' ORDER BY x.course_code)
+                            FROM registration.carryover_states(s17) x);
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    UPDATE assessment.score_sheet SET stage = 'PUBLISHED', published_at = now(), senate_minute = 'CHECK V791' WHERE id = v_sheet;
+    PERFORM set_config('moaum.maintenance', '', true);
+    d13 := d13 || '/' || pg_temp.v791_codes(ARRAY(SELECT x.course_code FROM registration.carryovers(s17) x));
+
+    RAISE EXCEPTION 'the V791 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V791 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V791 (D13): a retake with no score sheet in a session that has ended reads RETAKE_NO_RESULT (no sheet) and is listed for upload, one in the running session RETAKE_PENDING; a re-sit or special of the failed class holding the student''s mark and not yet published reads RETAKE_PENDING at its stage, and once published decides the course',
+      coalesce(v_err IS NULL AND d13 = 'ZPC 708=RETAKE_NO_RESULT:NO_SHEET:true,ZPC 709=RETAKE_PENDING:NO_SHEET:false'
+                                     || '/RETAKE_NO_RESULT:Retaken 1792/1793 First Semester: no score sheet of the class reached the portal and its session has ended; the result is to be uploaded'
+                                     || '/ZPC 710=RETAKE_PENDING:SENATE:1791/1792.1,ZPC 713=RETAKE_PENDING:ENTRY:1791/1792.1/ZPC 713', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d13, '-'));
+  PERFORM pg_temp.assert('V791 (D1): a carry-over sat while owed and passed later reads PASSED_LATER (never "not required") and is never listed to drop, a carry-over failed twice then passed reads PASSED_LATER on its middle sitting, and a stale one on a closed semester is kept as history (a scope holding only it has nothing to drop)',
+      coalesce(v_err IS NULL AND d1 = 'ZPC 702=PASSED_LATER@1792/1793.1:Carry-over · passed later (1792/1793 First Semester),ZPC 706=PASSED_LATER@1792/1793.1:Carry-over · passed later (1792/1793 First Semester)'
+                                    || '/ZPC 702=PASSED_HERE@1792/1793.1,ZPC 707=CLEARED_BY_PASS@1791/1792.1/0'
+                                    || '/ZPC 707:KEEP_CLEARED:Passed 1791/1792 First Semester (ZPC 707, A): not owed; the semester is closed, so its registration is kept as history/23514 CRC_NOTHING', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d1, '-'));
+  PERFORM pg_temp.assert('V791 (D2): a second-semester carry-over whose result is awaited, passed at the Summer: PASSED_LATER on the approved registration once its add and drop has closed (not listed), read as things stand while it is open; on a submitted one kept as history (passed after the registration), never dropped',
+      coalesce(v_err IS NULL AND d2 = 'PASSED_LATER@' || cur || '.3/0/CLEARED_BY_PASS:KEEP_CLEARED:Passed ' || cur || ' Third Semester (ZPC 708, A): not owed; it was owed when registered and passed later, so it is kept as history'
+                                    || '/CLEARED_BY_PASS:KEEP_CLEARED', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d2, '-'));
+  PERFORM pg_temp.assert('V791 (D3): a batch prepared while the semester was open and applied after it closed: the row is skipped (the semester is closed), the entry as it was, no history row',
+      coalesce(v_err IS NULL AND d3 = '1/0:1/SKIPPED_CHANGED:the semester is closed; its registrations are history/REGISTERED:0', false), coalesce(v_err, '') || ' | ' || coalesce(d3, '-'));
+  PERFORM pg_temp.assert('V791 (D4): Summer courses read SUMMER with their words (named by the Academic Office, confirmed outstanding); a Summer course passed since is the Summer desk''s (REVIEW SUMMER_DECISION, no fee note), a batch holding it skips it, a later Summer payment changes nothing; a declared carry-over stays DECLARED and a spillover student''s Summer course reads SPILLOVER',
+      coalesce(v_err IS NULL AND d4 = 'ZPC 704=SUMMER:Summer course — named by the Academic Office,ZPC 705=SUMMER:Summer course — confirmed outstanding by the Academic Office,ZPC 706=CLEARED_BY_PASS:Not required — passed 1792/1793 First Semester'
+                                    || '/ZPC 706:REVIEW:SUMMER_DECISION:true/0:1:a Summer course is decided on the Summer desk/APPROVED:0:4/DECLARED/SPILLOVER', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d4, '-'));
+  PERFORM pg_temp.assert('V791 (D5): a stale carry-over charges nothing — a GST course passed before is not registered for the GST fee (a marked one is), a spillover semester holding only a stale carry-over is registered by no charge reader (finance.reg_semesters, fee_profiles, and V781''s fee_profiles_of for the student and for everyone) and the card counts it as not required (the preview says it moves no money), a SIWES course passed before is neither unpaid nor held (an owed one is both)',
+      coalesce(v_err IS NULL AND d5 = 'ZPC 762:REGISTERED:true/ZPC 762:KEEP_CLEARED/1:1:1:1:false,1,1,NOTHING_OWED,0/This is the only course of the spillover semester; passed before this registration, it registers nothing, so the semester''s spillover school fee is not charged for it; dropping it moves no money/owed:-:HELD', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d5, '-'));
+  PERFORM pg_temp.assert('V791 (D6): the Head of Department''s figure and the owed pairs read the elective rule as registration.is_elective_for (the entry''s basis first: Core on a structure-elective course owed, Elective on a structure-core one not), the pairs with carryovers'' title and units, the department''s and every department''s alike',
+      coalesce(v_err IS NULL AND d6 = 'ZPC 712:/true:false:0:0/ZPC 712:Zz passed check twelve:3/ZPC 712:Zz passed check twelve:3/true', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d6, '-'));
+  PERFORM pg_temp.assert('V791 (D7): the course registration report, its carry-over filter and its type (current, not required, carry-over), the examination readiness and its course view, the attendance list, the issued attendance sheet and the timetable count the owed carry-over and not the stale one, and the many-registration reader agrees with the one-registration reader row for row (owed, cleared, passed later, Summer, spillover and declared registrations)',
+      coalesce(v_err IS NULL AND d7 = 'ZPC 701:false:CLEARED_BY_PASS,ZPC 703:true:OWED,ZPC 704:false:-,ZPC 761:false:CLEARED_BY_PASS/1/1/ZPC 701:CLEARED_BY_PASS,ZPC 703:OWED/ZPC 701:false,ZPC 703:true/true'
+                                    || '/1:2:1:0/ZPC 701=CARRYOVER/CLEARED_BY_PASS,ZPC 703=CARRYOVER,ZPC 704=CURRENT/ZPC 701:false:CLEARED_BY_PASS,ZPC 703:true:OWED', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d7, '-'));
+  PERFORM pg_temp.assert('V791 (D8): an entry put back on an approved registration over a published pass queues the student (ENTRY), as does one inserted again with the mark on record; a draft''s entry queues nobody; the sweep queues a draft holder once; one call drains several statements'' rows of a student and counts one student, taking the passed carry-overs off',
+      coalesce(v_err IS NULL AND d8 = '1:ENTRY/1:ENTRY/0/1:SWEEP:true/3:1:2:0:0', false), coalesce(v_err, '') || ' | ' || coalesce(d8, '-'));
+  PERFORM pg_temp.assert('V791 (D9): a carry-over not owed and never passed is refused with who takes it off (the office''s check and the student''s drop), one passed at this sitting is examination history, a dropped carry-over stays dropped through a save (no history row), and a submission takes a passed carry-over off as the save does',
+      coalesce(v_err IS NULL AND d9 = 'false:ZPC 712 is not owed now but has no pass on record: it is not dropped here; if it should not be on the registration the Director of ICT takes it off on Course Registration Correction.'
+                                    || '/23514 ZPC 712 is not owed now but has no pass on record'
+                                    || '/true:ZPC 706 is a carry-over the student passed at this sitting (1792/1793 First Semester): not owed, and its mark is examination history.'
+                                    || '/DROPPED:0/OK:ZPC 703:ZPC 701=CHOOSE', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d9, '-'));
+  PERFORM pg_temp.assert('V791 (D10): IDENTITY_UNCERTAIN says what can be done — a pass in the failure''s semester under one base code is the duplicate results desk''s, and its remedy keeping the pass takes the course off; a course of the same title in another department is the University''s question',
+      coalesce(v_err IS NULL AND d10 = 'Passed BSU-ZPC 753 (1791/1792 First Semester, A), in the semester ZPC 753 was failed, under one base code: resolve it on the duplicate results desk keeping the pass (V702); the rule follows/false:0'
+                                     || '/Passed ZPC 752 (1792/1793 First Semester, A), a course of the same title as ZPC 751 that the portal does not hold as one course: the University decides whether they are one course', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d10, '-'));
+  PERFORM pg_temp.assert('V791 (D11): a retake published EXEMPTED is RETAKE_EXEMPTED (still owed), one WITHHELD is held for the Senate, and a later sitting under the twin code published as a failure or an absence reads FAILED at that sitting (never pending, held or exempted); the carry-over history says the exempted and the held sittings as they are (never a failure) and an absence FAILED',
+      coalesce(v_err IS NULL AND d11 = 'BSU-ZPC 731=FAILED:PUBLISHED:1792/1793.2,BSU-ZPC 732=FAILED:PUBLISHED:1792/1793.2,ZPC 704=RETAKE_EXEMPTED:EXEMPTED:1792/1793.1,ZPC 705=RETAKE_PENDING:HELD:1792/1793.1'
+                                     || '/MOAU-ZPC 732:FAILED:true,ZPC 704:FAILED:true,ZPC 704:EXEMPTED:false,ZPC 705:FAILED:true,ZPC 705:HELD:false', false),
+      coalesce(v_err, '') || ' | ' || coalesce(d11, '-'));
+  PERFORM pg_temp.assert('V791 (D12): a course failed twice and then passed shows where it was first failed and where last',
+      coalesce(v_err IS NULL AND d12 = '1791/1792 semester 1:1791/1792 semester 2:DROP_NOT_OWED', false), coalesce(v_err, '') || ' | ' || coalesce(d12, '-'));
+END $$;
+
+
+
+-- a merge of two codes catalogue.merge_course allows, one way or the other (a dry run: nothing stays; a refusal or an error is "no")
+CREATE OR REPLACE FUNCTION pg_temp.v791_merge_ok(p_a text, p_b text) RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN coalesce(catalogue.merge_course(p_a, p_b, 'check V791 (E): a dry run', true) ->> 'blocked', '') = ''
+        OR coalesce(catalogue.merge_course(p_b, p_a, 'check V791 (E): a dry run', true) ->> 'blocked', '') = '';
+EXCEPTION WHEN OTHERS THEN
+    RETURN false;
+END $$;
+
+-- a carry-over the results placed on an approved registration of a period, in a class of the student's own stream (a CCE student registers
+-- only on the Centre's classes); returns the registration
+CREATE OR REPLACE FUNCTION pg_temp.v791_stream_holding(p_student uuid, p_course text, p_session text, p_semester integer) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v_off uuid; v_reg uuid; v_stream text := coalesce(people.student_stream(p_student), 'REGULAR');
+BEGIN
+    SELECT o.id INTO v_off FROM catalogue.offering o WHERE o.course_code = p_course AND o.session = p_session AND o.semester = p_semester AND o.stream = v_stream;
+    IF v_off IS NULL THEN
+        v_off := gen_random_uuid();
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (v_off, p_course, p_session, p_semester, v_stream);
+    END IF;
+    SELECT r.id INTO v_reg FROM registration.course_registration r WHERE r.student_id = p_student AND r.session = p_session AND r.semester = p_semester;
+    IF v_reg IS NULL THEN
+        v_reg := gen_random_uuid();
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at, approved_at)
+        VALUES (v_reg, p_student, p_session, p_semester, 200, 'APPROVED', now(), now());
+    END IF;
+    INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (v_reg, v_off, 3, 'CARRYOVER', 'APPROVED');
+    RETURN v_reg;
+END $$;
+
+-- ── V791 (E): the review's round-2 fixes. An approved registration is a sitting the record reads once its add and drop has closed (a
+--          transfer's clearance after it reads "cleared later", and while add and drop is open "not required", the student dropping it);
+--          no drop door takes a Summer course, nor the office's a carry-over sat while owed and passed or cleared later, and a marked one is
+--          examination history; an apply that meets an entry already dropped says so and drops nothing twice; the fee notes say a stale
+--          carry-over moves no money, every fee it touches; a merge is named on merge_course's evidence where a screen offers it; a
+--          retake with no sheet is "no result" only once the student's own session has moved on. The block undoes its writes. ──
+DO $$
+DECLARE
+    cur text := policy.university_current_session(); p1 text := '1791/1792'; p2 text := '1792/1793'; prev text;
+    o1 uuid := gen_random_uuid(); o2 uuid := gen_random_uuid();
+    u uuid; s uuid; s2 uuid; t uuid; ra uuid; r1 uuid; r2 uuid; rp uuid; rs uuid; cid uuid; v_ref text; v_off uuid; v_off2 uuid; b1 uuid; j jsonb;
+    v_err text; n int; k text; x0 text;
+    e1 text; e2 text; e3 text; e4 text; e5 text; e6 text; e7 text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', o1::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V791 (E)', true);
+    PERFORM pg_temp.v791_world();
+    PERFORM pg_temp.v789_world();
+    INSERT INTO policy.semester (id, session, number, state, registration_opens, registration_closes)
+    SELECT gen_random_uuid(), cur, k.n, 'OPEN', current_date - 1, current_date + 10 FROM (VALUES (1), (2)) k(n)
+    ON CONFLICT (session, number) DO UPDATE SET state = 'OPEN', registration_opens = current_date - 1, registration_closes = current_date + 10, late_registration_closes = NULL;
+    DELETE FROM policy.semester WHERE session = cur AND number = 3;
+    INSERT INTO registration.summer_period (session, state, set_by, set_office) VALUES (cur, 'PLANNED', o1, 'academic') ON CONFLICT (session) DO NOTHING;
+
+    -- (1) Q2, Q23: a transfer clears a carry-over after the registration holding it was submitted (V789's default cut: the period after the
+    --     latest submitted registration); the student sat it once before, while owed, with no result on the portal
+    u := pg_temp.v789_student('91', 'C78901', 300);
+    PERFORM pg_temp.v789_result(u, 'ZTC 701', '1784/1785', 1, 10, 15, 'CURRENT', now() - interval '400 days', 200);
+    rp := pg_temp.v791_holding(u, '1785/1786', 1, 'APPROVED', ARRAY['ZTC 701']);
+    r1 := pg_temp.v791_holding(u, cur, 1, 'SUBMITTED', ARRAY['ZTC 701']);
+    UPDATE registration.course_registration SET submitted_at = now() - interval '1 day' WHERE id = r1;   -- submitted before the transfer
+    cid := pg_temp.v789_tcl('SWAP', people.prepare_programme_swap(u, 'C78902', 200, cur, 'ACADEMIC_TRANSFER', 'Transfer check 791: weak results in A', NULL));
+    PERFORM registration.transfer_clearance_classify(cid, 'UNDERPERFORMANCE', 'SEN/791/1', 'Senate minute: weak results');
+    v_ref := (SELECT c.ref FROM registration.transfer_clearance c WHERE c.id = cid);
+    v_off := pg_temp.v791_offering('ZTC 701', cur, 1);
+    e1 := (SELECT c.state || ':' || (c.effective_session = cur)::text || '.' || c.effective_semester FROM registration.transfer_clearance c WHERE c.id = cid)
+          || '/' || (SELECT x.carry_state FROM registration.registration_carry_states(r1) x);
+    -- approved, its add and drop closed: a sitting the record reads — cleared later by the transfer
+    UPDATE registration.course_registration SET status = 'APPROVED', approved_at = now() WHERE id = r1;
+    UPDATE registration.entry SET status = 'APPROVED' WHERE registration_id = r1;
+    UPDATE policy.semester SET registration_closes = current_date - 1 WHERE session = cur AND number = 1;
+    e1 := e1 || '/' || (SELECT x.carry_state || ':' || coalesce(x.clearance_ref = v_ref, false)::text || ':' || replace(x.note, v_ref, '<ref>')
+                          FROM registration.registration_carry_states(r1) x)
+          || '/' || (SELECT x.carry_state FROM registration.registration_carry_states_many(ARRAY[r1]) x)
+          || '/' || (SELECT count(*) FROM registration.carryover_reconcile_entries(cur, NULL, NULL, u))
+          || ':' || registration.carryover_entry_stale(u, cur, 1, v_off)::text
+          || '/' || (SELECT c.passed || ':' || replace(c.message, v_ref, '<ref>') FROM registration.support_drop_checks(u, cur, 1, v_off) c WHERE c.rule = 'NOT_CARRYOVER')
+          || '/' || pg_temp.v791_try(format('SELECT registration.support_drop(%L, %L, 1, %L, true, %L, %L)', u, cur, v_off, o1, 'check V791 (E): override'));
+    e1 := e1 || ':' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = r1 AND e.offering_id = v_off);   -- (a statement of its own: one snapshot a statement)
+    -- locked, the same; a past sitting while owed (no semester of it on the calendar), the same
+    UPDATE registration.course_registration SET status = 'LOCKED' WHERE id = r1;
+    e1 := e1 || '/' || (SELECT x.carry_state FROM registration.registration_carry_states(r1) x)
+          || ':' || (SELECT x.carry_state FROM registration.registration_carry_states(rp) x);
+    -- approved while its add and drop is open: read as things stand — not required; the reconciliation keeps it (owed when registered);
+    -- the student drops it
+    UPDATE registration.course_registration SET status = 'APPROVED' WHERE id = r1;
+    UPDATE policy.semester SET registration_closes = current_date + 10 WHERE session = cur AND number = 1;
+    e1 := e1 || '/' || (SELECT x.carry_state || ':' || replace(x.note, v_ref, '<ref>') FROM registration.registration_carry_states(r1) x)
+          || ':' || coalesce((SELECT x.action FROM registration.carryover_reconcile_entries(cur, NULL, NULL, u) x WHERE x.registration_id = r1), '-');
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', u::text, true);
+    e1 := e1 || '/' || pg_temp.v791_try(format('SELECT registration.student_drop(%L, %L, 1, %L)', u, cur, v_off));
+    e1 := e1 || ':' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = r1 AND e.offering_id = v_off);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    -- the cut's own period: not required, the reconciliation drops it, it charges nothing; a mark of the student's on its class is
+    -- examination history (Q8)
+    r2 := pg_temp.v791_holding(u, cur, 2, 'SUBMITTED', ARRAY['ZTC 701']);
+    v_off2 := pg_temp.v791_offering('ZTC 701', cur, 2);
+    e1 := e1 || '/' || (SELECT x.carry_state || ':' || replace(x.note, v_ref, '<ref>') FROM registration.registration_carry_states(r2) x)
+          || ':' || coalesce((SELECT x.action FROM registration.carryover_reconcile_entries(cur, NULL, NULL, u) x WHERE x.registration_id = r2), '-')
+          || ':' || registration.carryover_entry_stale(u, cur, 2, v_off2)::text;
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (pg_temp.v791_sheet(v_off2, 'ENTRY'), u, 20, 30);
+    e1 := e1 || '/' || (SELECT string_agg(c.rule || '=' || c.passed || CASE WHEN c.rule = 'NOT_CARRYOVER' THEN ':' || c.message ELSE '' END, ',' ORDER BY c.ord)
+                          FROM registration.support_drop_checks(u, cur, 2, v_off2) c WHERE c.rule IN ('NOT_CARRYOVER', 'NO_MARK'));
+
+    -- (2) Q6: a paid Summer carry-over passed since, and one the Academic Office named: every course of a Summer registration is the Summer
+    --     desk's — the office's drop refuses it with or without an override, the student's drop refuses the one the results placed (a
+    --     third semester open on the calendar), and a later Summer payment changes nothing; a First Semester carry-over passed since is
+    --     still the office's to drop
+    s := pg_temp.v791_student('51');
+    PERFORM pg_temp.v791_result(s, 'ZPC 706', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s, 'ZPC 706', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_result(s, 'ZPC 701', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s, 'ZPC 701', p1, 2, 30, 40);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    INSERT INTO finance.summer_fee (id, session, programme_fee, course_fee, effective_from, state, stated_by, stated_office, published_by, published_office, published_at)
+    VALUES (gen_random_uuid(), cur, 50000, 5000, current_date - 1, 'PUBLISHED', o1, 'bursar', o1, 'bursar', now());
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    INSERT INTO registration.summer_selection (id, student_id, session, course_code, basis, state, verified_via, units, created_by)
+    VALUES (gen_random_uuid(), s, cur, 'ZPC 704', 'AUTHORISED', 'CONFIRMED_OUTSTANDING', 'AUTHORISATION', 3, o1),
+           (gen_random_uuid(), s, cur, 'ZPC 706', 'CARRY_OVER', 'CONFIRMED_OUTSTANDING', 'RESULTS', 3, o1);
+    INSERT INTO registration.summer_charge (student_id, session, kind, course_code, basis, amount, fee_id, state, paid_at, created_by)
+    SELECT s, cur, 'COURSE', k.c, 'CARRY_OVER', 5000, (SELECT f.id FROM finance.summer_fee f WHERE f.session = cur ORDER BY f.effective_from DESC LIMIT 1), 'PAID', now(), o1
+      FROM (VALUES ('ZPC 704'), ('ZPC 706')) k(c);
+    rs := registration.summer_materialize(s, cur);
+    v_off := pg_temp.v791_offering('ZPC 706', cur, 3);
+    e2 := (SELECT string_agg(x.course_code || '=' || x.carry_state, ',' ORDER BY x.course_code) FROM registration.registration_carry_states(rs) x)
+          || '/' || (SELECT string_agg(k.c || ':' || c.passed || ':' || c.message, ',' ORDER BY k.c)
+                       FROM (VALUES ('ZPC 704'), ('ZPC 706')) k(c)
+                       CROSS JOIN LATERAL registration.support_drop_checks(s, cur, 3, pg_temp.v791_offering(k.c, cur, 3)) c WHERE c.rule = 'NOT_CARRYOVER')
+          || '/' || pg_temp.v791_try(format('SELECT registration.support_drop(%L, %L, 3, %L, true, %L, %L)', s, cur, v_off, o1, 'check V791 (E): override'));
+    e2 := e2 || ':' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = rs AND e.offering_id = v_off);
+    INSERT INTO policy.semester (id, session, number, state, registration_opens, registration_closes) VALUES (gen_random_uuid(), cur, 3, 'OPEN', current_date - 1, current_date + 10);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', s::text, true);
+    e2 := e2 || '/' || pg_temp.v791_try(format('SELECT registration.student_drop(%L, %L, 3, %L)', s, cur, v_off));
+    e2 := e2 || ':' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = rs AND e.offering_id = v_off);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    DELETE FROM policy.semester WHERE session = cur AND number = 3;
+    n := (SELECT count(*) FROM registration.entry e WHERE e.registration_id = rs);
+    PERFORM registration.summer_materialize(s, cur);
+    e2 := e2 || '/' || n || ':' || (SELECT count(*) FROM registration.entry e WHERE e.registration_id = rs)
+          || ':' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = rs AND e.offering_id = v_off);
+    PERFORM pg_temp.v791_holding(s, cur, 1, 'SUBMITTED', ARRAY['ZPC 701']);
+    e2 := e2 || '/' || (SELECT c.passed || ':' || c.message FROM registration.support_drop_checks(s, cur, 1, pg_temp.v791_offering('ZPC 701', cur, 1)) c WHERE c.rule = 'NOT_CARRYOVER');
+
+    -- (3) Q7, Q8: a carry-over sat while owed (its sheet published without the student) and passed in the next semester, on an approved
+    --     registration whose add and drop has closed: the office does not drop it, override or not, and the student's sitting stays; one
+    --     passed before that sitting it drops (an override setting the window aside); a carry-over the student has passed and holds a mark
+    --     on — a later F on a course passed before, a mark entered and not yet published — is examination history, never "may be dropped"
+    t := pg_temp.v791_student('53');
+    PERFORM pg_temp.v791_result(t, 'ZPC 710', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_result(t, 'ZPC 714', p1, 1, 10, 15); PERFORM pg_temp.v791_result(t, 'ZPC 714', p2, 1, 30, 40);
+    ra := pg_temp.v791_holding(t, cur, 1, 'APPROVED', ARRAY['ZPC 710', 'ZPC 714']);
+    PERFORM pg_temp.v791_sheet(pg_temp.v791_offering('ZPC 710', cur, 1), 'PUBLISHED');
+    PERFORM pg_temp.v791_result(t, 'ZPC 710', cur, 2, 30, 40);
+    UPDATE policy.semester SET registration_closes = current_date - 1 WHERE session = cur AND number = 1;
+    e3 := (SELECT string_agg(x.course_code || '=' || x.carry_state, ',' ORDER BY x.course_code) FROM registration.registration_carry_states(ra) x)
+          || '/' || (SELECT c.passed || ':' || c.message FROM registration.support_drop_checks(t, cur, 1, pg_temp.v791_offering('ZPC 710', cur, 1)) c WHERE c.rule = 'NOT_CARRYOVER')
+          || '/' || pg_temp.v791_try(format('SELECT registration.support_drop(%L, %L, 1, %L, false, NULL, NULL)', t, cur, pg_temp.v791_offering('ZPC 710', cur, 1)));
+    e3 := e3 || ':' || pg_temp.v791_try(format('SELECT registration.support_drop(%L, %L, 1, %L, true, %L, %L)', t, cur, pg_temp.v791_offering('ZPC 710', cur, 1), o1, 'check V791 (E): override'));
+    e3 := e3 || ':' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = ra AND e.offering_id = pg_temp.v791_offering('ZPC 710', cur, 1));
+    e3 := e3 || '/' || pg_temp.v791_try(format('SELECT registration.support_drop(%L, %L, 1, %L, true, %L, %L)', t, cur, pg_temp.v791_offering('ZPC 714', cur, 1), o1, 'check V791 (E): override'));
+    e3 := e3 || ':' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = ra AND e.offering_id = pg_temp.v791_offering('ZPC 714', cur, 1));
+    UPDATE policy.semester SET registration_closes = current_date + 10 WHERE session = cur AND number = 1;
+    PERFORM pg_temp.v791_result(t, 'ZPC 702', p1, 1, 30, 40);
+    PERFORM pg_temp.v791_result(t, 'ZPC 702', p2, 1, 5, 5, 'PUBLISHED', true, 'CARRYOVER');
+    s2 := pg_temp.v791_student('54');
+    PERFORM pg_temp.v791_result(s2, 'ZPC 703', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s2, 'ZPC 703', p1, 2, 30, 40);
+    PERFORM pg_temp.v791_holding(s2, cur, 1, 'SUBMITTED', ARRAY['ZPC 703']);
+    INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (pg_temp.v791_sheet(pg_temp.v791_offering('ZPC 703', cur, 1), 'ENTRY'), s2, 20, 30);
+    e3 := e3 || '/' || (SELECT string_agg(c.rule || '=' || c.passed || CASE WHEN c.rule = 'NOT_CARRYOVER' THEN ':' || c.message ELSE '' END, ',' ORDER BY c.ord)
+                          FROM registration.support_drop_checks(t, p2, 1, pg_temp.v791_offering('ZPC 702', p2, 1)) c WHERE c.rule IN ('NOT_CARRYOVER', 'NO_MARK'))
+          || '/' || (SELECT string_agg(c.rule || '=' || c.passed || CASE WHEN c.rule = 'NOT_CARRYOVER' THEN ':' || c.message ELSE '' END, ',' ORDER BY c.ord)
+                       FROM registration.support_drop_checks(s2, cur, 1, pg_temp.v791_offering('ZPC 703', cur, 1)) c WHERE c.rule IN ('NOT_CARRYOVER', 'NO_MARK'));
+
+    -- (4) Q11, U2: an apply that meets an entry dropped since it read its batch says so ("already dropped"), drops nothing twice and
+    --     writes one history row — a batch holding two rows of one entry, the second under another student who passed the course before
+    s := pg_temp.v791_student('55'); t := pg_temp.v791_student('56');
+    PERFORM pg_temp.v791_result(s, 'ZPC 714', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s, 'ZPC 714', p2, 1, 30, 40);
+    PERFORM pg_temp.v791_result(t, 'ZPC 714', p1, 1, 30, 40);
+    rs := pg_temp.v791_holding(s, cur, 2, 'SUBMITTED', ARRAY['ZPC 714']);
+    j := registration.carryover_reconcile_prepare(cur, NULL, NULL, s, 'check V791 (E): the same entry twice');
+    b1 := (j ->> 'batchId')::uuid;
+    INSERT INTO registration.carryover_reconcile_row (batch_id, student_id, registration_id, offering_id, course_code, carry_state, action, reason)
+    VALUES (b1, t, rs, pg_temp.v791_offering('ZPC 714', cur, 2), 'ZPC 714', 'CLEARED_BY_PASS', 'DROP_NOT_OWED', 'check V791 (E): a second row of the entry');
+    PERFORM set_config('moaum.actor_office', 'registrar', true); PERFORM set_config('moaum.actor_id', o2::text, true);
+    j := registration.carryover_reconcile_apply(b1);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    e4 := (j ->> 'applied') || ':' || (j ->> 'skipped')
+          || '/' || (SELECT string_agg(y.outcome || coalesce(':' || y.outcome_reason, ''), ',' ORDER BY y.outcome) FROM registration.carryover_reconcile_rows(b1) y)
+          || '/' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = rs)
+          || ':' || (SELECT count(*) FROM registration.carryover_event ev WHERE ev.batch_id = b1);
+
+    -- (5) Q14: a spillover student whose Second Semester holds only a GST course passed before, the GST fee paid: the note names both fees
+    --     and says dropping it moves no money, and the readers it names read the same before and after the apply
+    s := pg_temp.v791_student('57');
+    UPDATE people.student SET current_level = 500 WHERE id = s;
+    UPDATE people.academic_position SET spillover_years = 1, spillover_state = 'SPILLOVER_YEAR_1' WHERE student_id = s;
+    PERFORM pg_temp.v791_result(s, 'ZPC 761', p1, 1, 10, 15); PERFORM pg_temp.v791_result(s, 'ZPC 761', p2, 1, 30, 30);
+    rs := pg_temp.v791_holding(s, cur, 2, 'SUBMITTED', ARRAY['ZPC 761']);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, expires_at, confirmed_at, confirmed_by, channel, receipt_no)
+    VALUES (s, cur, 'MOAUM-GST-V791-0001', 'GST fee ' || cur, 8000, now() + interval '1 day', now(), o1, 'Card', 'RCPT-V791-0001');
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    x0 := coalesce((SELECT ge.paid::text || ':' || coalesce(ge.required::text, '-') || ':' || coalesce(ge.review::text, '-') FROM finance.gst_entitlement(s, cur) ge), '-')
+          || ':' || coalesce(array_to_string(finance.reg_semesters(s, cur), ','), '-') || ':' || coalesce(finance.due_for_semester(s, cur, 2)::text, '-')
+          || ':' || coalesce((SELECT x.total::text FROM finance.session_charges_of(cur, ARRAY[s]) x), '-');
+    e5 := (SELECT x.action || ':' || x.fee_note FROM registration.carryover_reconcile_entries(cur, NULL, NULL, s) x);
+    j := registration.carryover_reconcile_prepare(cur, NULL, NULL, s, 'check V791 (E): the fee notes');
+    PERFORM set_config('moaum.actor_office', 'registrar', true); PERFORM set_config('moaum.actor_id', o2::text, true);
+    j := registration.carryover_reconcile_apply((j ->> 'batchId')::uuid);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', o1::text, true);
+    e5 := e5 || '/' || (j ->> 'applied') || '/' || (x0 = coalesce((SELECT ge.paid::text || ':' || coalesce(ge.required::text, '-') || ':' || coalesce(ge.review::text, '-') FROM finance.gst_entitlement(s, cur) ge), '-')
+          || ':' || coalesce(array_to_string(finance.reg_semesters(s, cur), ','), '-') || ':' || coalesce(finance.due_for_semester(s, cur, 2)::text, '-')
+          || ':' || coalesce((SELECT x.total::text FROM finance.session_charges_of(cur, ARRAY[s]) x), '-'))::text || ':' || x0;
+
+    -- (6) Q5: what IDENTITY_UNCERTAIN names: the same code written differently (All Courses), the same title (the department's Duplicate
+    --     courses), a title written differently — a comma, "Intro" — (corrected first), a curriculum set on one code only (the University's);
+    --     a merge named is one catalogue.merge_course allows and the screen it names lists the pair
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, general_office, curriculum) VALUES
+        ('ZPC 781', 'Zz passed check, comma', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, NULL),
+        ('ZPC 782', 'Zz passed check comma', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, NULL),
+        ('ZPC 783', 'Intro to zz passed check', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, NULL),
+        ('ZPC 784', 'Introduction to zz passed check', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, NULL),
+        ('ZPC 785', 'Zz passed check curricula', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, NULL),
+        ('ZPC 786', 'Zz passed check curricula', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, 'CCMAS'),
+        ('ZPC 787', 'Zz passed check code', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, NULL),
+        ('BSU-ZPC 733', 'Zz passed check family', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, NULL),
+        ('MOAU-ZPC 733', 'Zz passed check family', 3, 1, 100, 'ZD791', 'Core', 'LIVE', NULL, NULL);
+    -- the same code written differently, as an old upload left one (the pool's guard refuses such a code now)
+    PERFORM set_config('session_replication_role', 'replica', true);
+    INSERT INTO catalogue.course (id, code, title, units, semester, level, dept_code, kind, state) VALUES (gen_random_uuid(), 'ZPC787', 'Zz passed check code', 3, 1, 100, 'ZD791', 'Core', 'LIVE');
+    PERFORM set_config('session_replication_role', 'origin', true);
+    s := pg_temp.v791_student('58');
+    FOREACH k IN ARRAY ARRAY['ZPC 781', 'ZPC 783', 'ZPC 785', 'ZPC 787', 'ZPC 751', 'BSU-ZPC 733'] LOOP PERFORM pg_temp.v791_result(s, k, p1, 1, 10, 15); END LOOP;
+    FOREACH k IN ARRAY ARRAY['ZPC 782', 'ZPC 784', 'ZPC 786', 'ZPC787', 'ZPC 752', 'MOAU-ZPC 733'] LOOP PERFORM pg_temp.v791_result(s, k, p2, 1, 30, 40); END LOOP;
+    e6 := (SELECT string_agg(v.course_code || '=' || CASE WHEN v.reason LIKE '%merge them on All Courses (its duplicate codes)%' THEN 'ALL_COURSES'
+                                                       WHEN v.reason LIKE '%merge them on the department''s course page (Duplicate courses, ZD791)%' THEN 'DEPARTMENT'
+                                                       WHEN v.reason LIKE '%once one title is corrected (Change code or title, on the course''s page)%' THEN 'TITLE_FIRST'
+                                                       WHEN v.reason LIKE '%the University decides whether they are one course' THEN 'UNIVERSITY'
+                                                       ELSE v.reason END, ',' ORDER BY v.course_code)
+             FROM registration.carryover_review_of(s) v WHERE v.review_kind = 'IDENTITY_UNCERTAIN')
+          || '/' || (SELECT string_agg(k.a || '+' || k.b || ':' || pg_temp.v791_merge_ok(k.a, k.b)::text || ':'
+                                       || CASE k.screen
+                                               WHEN 'ALL' THEN EXISTS (SELECT 1 FROM catalogue.duplicate_codes() d
+                                                                        WHERE (d.keep_code = k.a AND d.merge_code = k.b) OR (d.keep_code = k.b AND d.merge_code = k.a))::text
+                                               -- the department's Duplicate courses panel: its live courses grouped by level, semester, title and curriculum
+                                               ELSE ((SELECT count(*) FROM catalogue.course c JOIN catalogue.course x ON x.code = k.a
+                                                       WHERE c.dept_code = x.dept_code AND c.state <> 'ENDED' AND c.code NOT LIKE 'DMO %' AND c.code IN (k.a, k.b)
+                                                         AND c.level = x.level AND c.semester = x.semester AND coalesce(c.curriculum, '') = coalesce(x.curriculum, '')
+                                                         AND lower(regexp_replace(btrim(c.title), '\s+', ' ', 'g')) = lower(regexp_replace(btrim(x.title), '\s+', ' ', 'g'))) = 2)::text END,
+                                       ',' ORDER BY k.a)
+                       FROM (VALUES ('ZPC 751', 'ZPC 752', 'DEPT'), ('ZPC 787', 'ZPC787', 'ALL')) k(a, b, screen))
+          || '/' || (SELECT string_agg(k.a || '+' || k.b || ':' || pg_temp.v791_merge_ok(k.a, k.b)::text, ',' ORDER BY k.a)
+                       FROM (VALUES ('ZPC 781', 'ZPC 782'), ('ZPC 783', 'ZPC 784')) k(a, b));
+
+    -- (7) U1: a retake with no score sheet is "no result on the portal" only once the student's own session has moved on. The University in
+    --     its current session, the one before closed: a CCE student (the Centre a session behind) and a student with a session of their own,
+    --     each retaking in that closed session, read pending; a regular student's retake there, and a CCE student's a session earlier, read
+    --     no result and are listed for upload
+    prev := policy.session_shift(cur, -1);
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state)
+    VALUES (gen_random_uuid(), prev, make_date(left(prev, 4)::int, 10, 1), make_date(left(prev, 4)::int + 1, 8, 31), 'PLANNED') ON CONFLICT (name) DO NOTHING;
+    UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE state = 'CURRENT';
+    UPDATE policy.academic_session SET state = 'CURRENT', made_current_at = now(), senate_minute = 'SEN/' || prev || '/791' WHERE name = prev;
+    UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE name = prev;
+    UPDATE policy.academic_session SET state = 'CURRENT', made_current_at = now(), senate_minute = 'SEN/' || cur || '/791' WHERE name = cur;
+    s := pg_temp.v791_student('61');
+    UPDATE people.student SET entry_mode = 'CCE', study_mode = 'PART_TIME' WHERE id = s;
+    PERFORM pg_temp.v789_result(s, 'ZPC 701', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_stream_holding(s, 'ZPC 701', prev, 1);
+    s2 := pg_temp.v791_student('62');
+    INSERT INTO people.study_session (student_id, session, level, set_by, set_office, approval) VALUES (s2, prev, 200, o1, 'academic', 'SET_BY_OFFICE');
+    PERFORM pg_temp.v791_result(s2, 'ZPC 702', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_holding(s2, prev, 1, 'APPROVED', ARRAY['ZPC 702']);
+    t := pg_temp.v791_student('63');
+    PERFORM pg_temp.v791_result(t, 'ZPC 703', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_holding(t, prev, 1, 'APPROVED', ARRAY['ZPC 703']);
+    u := pg_temp.v791_student('64');
+    UPDATE people.student SET entry_mode = 'CCE', study_mode = 'PART_TIME' WHERE id = u;
+    PERFORM pg_temp.v789_result(u, 'ZPC 705', p1, 1, 10, 15);
+    PERFORM pg_temp.v791_stream_holding(u, 'ZPC 705', p2, 1);
+    e7 := (SELECT string_agg(k.tag || '=' || (people.student_current_session(k.id) = prev)::text || ':' || x.state || ':' || x.stage
+                             || ':' || (SELECT count(*) FROM registration.carryover_review_of(k.id) v WHERE v.review_kind = 'RETAKE_NO_RESULT'), ',' ORDER BY k.tag)
+             FROM (VALUES ('A_CCE', s), ('B_OWN_SESSION', s2), ('C_REGULAR', t), ('D_CCE_EARLIER', u)) k(tag, id)
+             CROSS JOIN LATERAL registration.carryover_states(k.id) x);
+
+    RAISE EXCEPTION 'the V791 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V791 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V791 (E1): a transfer clearing a carry-over after the registration holding it was submitted: once that registration is approved and its add and drop has closed, or it is locked, the course reads cleared later by the transfer (never listed to drop, charging as sat, the office does not drop it), as a past sitting while owed does; while its add and drop is open it reads not required, kept by the reconciliation, and the student drops it; a registration of the cut''s period reads it not required, the reconciliation drops it, it charges nothing, and a mark on it is examination history',
+      coalesce(v_err IS NULL AND e1 = 'CLEARED:true.2/CLEARED_BY_TRANSFER'
+                                    || '/CLEARED_LATER_BY_TRANSFER:true:Carry-over · cleared later by your transfer (<ref>)/CLEARED_LATER_BY_TRANSFER/0:false'
+                                    || '/false:ZTC 701 was owed when this registration was made and cleared later by the transfer (<ref>): it is this semester''s record and is not dropped.'
+                                    || '/23514 REG_RULE:APPROVED/CLEARED_LATER_BY_TRANSFER:CLEARED_LATER_BY_TRANSFER'
+                                    || '/CLEARED_BY_TRANSFER:Not required — cleared by your transfer (<ref>):KEEP_CLEARED/OK:DROPPED'
+                                    || '/CLEARED_BY_TRANSFER:Not required — cleared by your transfer (<ref>):DROP_NOT_OWED:true'
+                                    || '/NOT_CARRYOVER=true:ZTC 701 is a carry-over the student''s transfer cleared: not owed, and its mark here is examination history.,NO_MARK=false', false),
+      coalesce(v_err, '') || ' | ' || coalesce(e1, '-'));
+  PERFORM pg_temp.assert('V791 (E2): every course of a Summer registration is the Summer desk''s — the office''s drop refuses a Summer carry-over passed since and one the Academic Office named, with or without an override; the student''s drop refuses the one the results placed; a later Summer payment changes nothing; a First Semester carry-over passed since is still the office''s to drop',
+      coalesce(v_err IS NULL AND e2 = 'ZPC 704=SUMMER,ZPC 706=CLEARED_BY_PASS'
+                                    || '/ZPC 704:false:ZPC 704 is a Summer course: it is decided on the Summer Semester desk (Not outstanding there makes a paid fee a Summer credit and withdraws the course); it is not dropped here.'
+                                    || ',ZPC 706:false:ZPC 706 is a Summer course: it is decided on the Summer Semester desk (Not outstanding there makes a paid fee a Summer credit and withdraws the course); it is not dropped here.'
+                                    || '/23514 REG_RULE:APPROVED/23514 ZPC 706 is a Summer course:APPROVED/2:2:APPROVED'
+                                    || '/true:ZPC 701 is a carry-over the student has passed (1791/1792 Second Semester): not owed, so it may be dropped.', false),
+      coalesce(v_err, '') || ' | ' || coalesce(e2, '-'));
+  PERFORM pg_temp.assert('V791 (E3): a carry-over sat while owed and passed in the next semester, on an approved registration whose add and drop has closed, is not dropped by the office with or without an override (one passed before that sitting is, with the override); a carry-over the student has passed with a mark of theirs on its class (a later F on a course passed before; a mark entered, not yet published) is examination history, never "may be dropped"',
+      coalesce(v_err IS NULL AND e3 = 'ZPC 710=PASSED_LATER,ZPC 714=CLEARED_BY_PASS'
+                                    || '/false:ZPC 710 was owed when this registration was made and passed later (' || cur || ' Second Semester): it is this semester''s record and is not dropped.'
+                                    || '/23514 REG_RULE:23514 REG_RULE:APPROVED/OK:DROPPED'
+                                    || '/NOT_CARRYOVER=true:ZPC 702 is a carry-over the student has passed (1791/1792 First Semester): not owed, but a mark of theirs is recorded in this class; it is examination history and is not dropped.,NO_MARK=false'
+                                    || '/NOT_CARRYOVER=true:ZPC 703 is a carry-over the student has passed (1791/1792 Second Semester): not owed, but a mark of theirs is recorded in this class; it is examination history and is not dropped.,NO_MARK=false', false),
+      coalesce(v_err, '') || ' | ' || coalesce(e3, '-'));
+  PERFORM pg_temp.assert('V791 (E4): an apply meeting an entry dropped since it read its batch skips it saying the course is already dropped, drops nothing twice and writes one history row',
+      coalesce(v_err IS NULL AND e4 = '1:1/APPLIED,SKIPPED_CHANGED:the course is already dropped/DROPPED:1', false), coalesce(v_err, '') || ' | ' || coalesce(e4, '-'));
+  PERFORM pg_temp.assert('V791 (E5): the reconciliation''s fee note for a spillover semester''s only course, a GST course passed before with the GST fee paid, names both fees and says dropping it moves no money, and the GST, spillover and session charge readers read the same before and after the apply',
+      coalesce(v_err IS NULL AND e5 LIKE 'DROP_NOT_OWED:The GST fee paid for ' || cur || ' is required by no GST/EPS course of the session (ZPC 761 was passed before this registration and charges nothing on it): the payment is on the GST/EPS desk''s review now, which decides (a refund or a reallocation); dropping it moves no money'
+                                         || '; This is the only course of the spillover semester; passed before this registration, it registers nothing, so the semester''s spillover school fee is not charged for it; dropping it moves no money'
+                                         || '/1/true:%', false),
+      coalesce(v_err, '') || ' | ' || coalesce(e5, '-'));
+  PERFORM pg_temp.assert('V791 (E6): IDENTITY_UNCERTAIN names a merge only on catalogue.merge_course''s evidence and where a screen offers it — the same code written differently on All Courses, the same title on the department''s Duplicate courses — each one merge_course allows and the screen lists; a title written differently (a comma, "Intro") is corrected first; a curriculum set on one code only, and a BSU- and a MOAU- code never linked, are the University''s',
+      coalesce(v_err IS NULL AND e6 = 'BSU-ZPC 733=UNIVERSITY,ZPC 751=DEPARTMENT,ZPC 781=TITLE_FIRST,ZPC 783=TITLE_FIRST,ZPC 785=UNIVERSITY,ZPC 787=ALL_COURSES'
+                                    || '/ZPC 751+ZPC 752:true:true,ZPC 787+ZPC787:true:true/ZPC 781+ZPC 782:false,ZPC 783+ZPC 784:false', false),
+      coalesce(v_err, '') || ' | ' || coalesce(e6, '-'));
+  PERFORM pg_temp.assert('V791 (E7): a retake with no score sheet reads no result on the portal only once the student''s own session has moved on — a CCE student and a student with a session of their own retaking in the University''s closed session read pending (not listed), a regular student''s retake there and a CCE student''s a session earlier read no result and are listed',
+      coalesce(v_err IS NULL AND e7 = 'A_CCE=true:RETAKE_PENDING:NO_SHEET:0,B_OWN_SESSION=true:RETAKE_PENDING:NO_SHEET:0,C_REGULAR=false:RETAKE_NO_RESULT:NO_SHEET:1,D_CCE_EARLIER=true:RETAKE_NO_RESULT:NO_SHEET:1', false),
+      coalesce(v_err, '') || ' | ' || coalesce(e7, '-'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

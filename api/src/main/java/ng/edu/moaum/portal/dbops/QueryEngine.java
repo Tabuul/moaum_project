@@ -61,6 +61,25 @@ final class QueryEngine {
     static final Set<String> OPS = Set.of("eq", "ne", "in", "contains", "starts", "gt", "gte", "lt", "lte", "between", "empty", "notempty", "is");
     static final int MAX_CONDITIONS = 25;
     static final int MAX_COLUMNS = 40;
+    /** the most rows a page on screen holds (DatabaseOperationsController.run); a larger limit is an export */
+    static final int MAX_PAGE = 1000;
+
+    /**
+     * V791 (review Q17): the fields read row by row through a rule — source.field — rather than from a stored column. Shown on a page they
+     * are read for the page's rows only; used as a condition, the sort, the grouping or its sum, or as a column of an export, they are read
+     * for every row of the source before anything is cut, which over a whole session passes the portal's read limit. Such a use needs the
+     * query narrowed ({@link #NARROWING}). The carry-overs a registration carries as carry-overs (registration.registration_carry_states
+     * per registration) is one.
+     */
+    static final Set<String> HEAVY = Set.of("REGISTRATIONS.carryovers");
+    /** the conditions that narrow a query enough for a heavy field: the programme, the department or the student, named (eq) or among at
+     *  most {@link #NARROW_IN} values (in) — or an office bound to a department or a programme */
+    static final Set<String> NARROWING = Set.of("programme", "department", "matric_no", "jamb_no");
+    static final int NARROW_IN = 10;
+
+    static boolean heavy(Source src, Field f) {
+        return f != null && HEAVY.contains(src.key() + "." + f.key());
+    }
 
     private static final List<String> STATUSES = List.of("ADMITTED", "ACTIVE", "PROBATION", "DEFERRED", "SUSPENDED", "RUSTICATED", "DORMANT",
             "GRADUATED", "COMPLETED", "WITHDRAWN", "VOLUNTARY_WITHDRAWAL", "EXPELLED", "TRANSFERRED_OUT", "DECEASED", "PROGRESSED");
@@ -142,12 +161,23 @@ final class QueryEngine {
                 new Field("approved_on", "Approved on", Type.DATE, "(r.approved_at AT TIME ZONE 'Africa/Lagos')::date"),
                 new Field("courses", "Courses", Type.INT, "x.courses"),
                 new Field("units", "Total CU", Type.INT, "x.units"),
-                new Field("carryovers", "Carry-overs", Type.INT, "x.carryovers")));
+                // V791 (review Q17): the carry-over entries standing on the registration as they were registered (not dropped or
+                // withdrawn), whatever they are now — the stored count, cheap to filter, sort, add up and export
+                new Field("carryover_entries", "Carry-over entries (as registered)", Type.INT, "x.carryover_entries"),
+                // V791 (review P8): the carry-overs the registration carries as carry-overs today — standing (not dropped or withdrawn)
+                // and, by the rule (registration.registration_carry_states), still owed, passed at this sitting, passed or cleared by a
+                // transfer after it, or declared (the report readers' own set): a carry-over a pass or a transfer had cleared before it
+                // was placed is not one. Read only for a registration holding a CARRYOVER entry
+                new Field("carryovers", "Carry-overs", Type.INT, "CASE WHEN x.carryover_entries = 0 THEN 0 ELSE "
+                        + "(SELECT count(*)::int FROM registration.registration_carry_states(r.id) cs "
+                        + "JOIN registration.entry ce ON ce.registration_id = r.id AND ce.offering_id = cs.offering_id AND ce.entry_type = 'CARRYOVER' "
+                        + "WHERE ce.status NOT IN ('DROPPED', 'WITHDRAWN') "
+                        + "AND cs.carry_state IN ('OWED', 'PASSED_HERE', 'PASSED_LATER', 'CLEARED_LATER_BY_TRANSFER', 'DECLARED')) END")));
         SOURCES.put("REGISTRATIONS", new Source("REGISTRATIONS", "Course registrations", "Each student's course registration of a session and semester, as the registration engine holds it.",
                 "registration.course_registration r JOIN (" + STUDENT_FROM + ") ON s.id = r.student_id " + """
                   LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE e.status NOT IN ('DROPPED', 'WITHDRAWN'))::int AS courses,
                                             coalesce(sum(e.units) FILTER (WHERE e.status NOT IN ('DROPPED', 'WITHDRAWN')), 0)::int AS units,
-                                            count(*) FILTER (WHERE e.status NOT IN ('DROPPED', 'WITHDRAWN') AND e.entry_type = 'CARRYOVER')::int AS carryovers
+                                            count(*) FILTER (WHERE e.status NOT IN ('DROPPED', 'WITHDRAWN') AND e.entry_type = 'CARRYOVER')::int AS carryover_entries
                                        FROM registration.entry e WHERE e.registration_id = r.id) x ON true
                 """,
                 "s.duplicate_of IS NULL", "p.faculty_code", "p.dept_code", "p.code", regFields,
@@ -400,12 +430,24 @@ final class QueryEngine {
         if (conds.size() > MAX_CONDITIONS) throw refused("QUERY_SIZE", "At most " + MAX_CONDITIONS + " conditions.");
         int n = 0;
         java.util.Set<String> asked = new java.util.HashSet<>();
+        // review Q17: a heavy field filtered, sorted, grouped, added up or exported needs the query narrowed — by an office bound to a
+        // department or programme, or a condition naming the programme, the department or the student
+        boolean narrowed = bound[1] != null || bound[2] != null;
+        boolean heavyFiltered = false;
+        for (Cond c : conds) {
+            if (c != null && c.field() != null && NARROWING.contains(c.field())) {
+                String nop = c.op() == null ? "eq" : c.op().trim().toLowerCase();
+                if (("eq".equals(nop) || "is".equals(nop)) && c.value() != null && !c.value().isBlank()) narrowed = true;
+                if ("in".equals(nop) && c.values() != null && !c.values().isEmpty() && c.values().size() <= NARROW_IN) narrowed = true;
+            }
+        }
         for (Cond c : conds) {
             Field f = c == null ? null : src.field(c.field());
             if (f == null) throw refused("QUERY_FIELD", (src.label() + " has no field " + (c == null ? "" : c.field())).trim() + ".");
             if (f.money() && !amounts) throw refused("QUERY_FIELD", "Your office does not read amounts.");
             String op = c.op() == null ? "eq" : c.op().trim().toLowerCase();
             if (!OPS.contains(op)) throw refused("QUERY_OPERATOR", "There is no operator " + op + ".");
+            if (heavy(src, f)) heavyFiltered = true;
             String e = f.expr();
             String p = "q" + n++;
             switch (op) {
@@ -466,6 +508,7 @@ final class QueryEngine {
                         new DomainRuleViolation.Remedy("Add a condition on the programme, the department and the level, or the student.", "You"));
             }
         }
+        if (heavyFiltered && !narrowed) throw notNarrowed();
 
         if (def.group() != null && def.group().field() != null && !def.group().field().isBlank()) {
             Field g = src.field(def.group().field());
@@ -473,6 +516,7 @@ final class QueryEngine {
             Field sum = def.group().sum() == null || def.group().sum().isBlank() ? null : src.field(def.group().sum());
             if (sum != null && (sum.type() != Type.NUM && sum.type() != Type.INT)) throw refused("QUERY_FIELD", sum.label() + " is not a number to add up.");
             if (sum != null && sum.money() && !amounts) throw refused("QUERY_FIELD", "Your office does not read amounts.");
+            if ((heavy(src, g) || heavy(src, sum)) && !narrowed) throw notNarrowed();
             String sql = "SELECT " + g.expr() + " AS \"key\", count(*) AS \"count\"" + (sum == null ? "" : ", sum(" + sum.expr() + ") AS \"sum\"")
                     + " FROM " + src.from() + " WHERE " + where + " GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 2000";
             List<Field> cols = new ArrayList<>(List.of(new Field("key", g.label(), g.type(), g.expr()), new Field("count", "Number", Type.INT, "")));
@@ -495,6 +539,8 @@ final class QueryEngine {
         if (cols.isEmpty()) throw refused("QUERY_FIELD", "Choose a column.");
         Field sortField = def.sort() == null || def.sort().field() == null ? src.field(src.sort()) : src.field(def.sort().field());
         if (sortField == null || (sortField.money() && !amounts)) throw refused("QUERY_FIELD", "There is no field to sort by " + (def.sort() == null ? "" : def.sort().field()) + ".");
+        // a heavy field sorted on, or a column of an export (more rows than a page on screen), is read for every row before the cut
+        if (!narrowed && (heavy(src, sortField) || limit > MAX_PAGE && cols.stream().anyMatch(f -> heavy(src, f)))) throw notNarrowed();
         String dir = def.sort() == null || def.sort().dir() == null ? src.sortDir() : "desc".equalsIgnoreCase(def.sort().dir()) ? "desc" : "asc";
         // the person's name breaks a tie, A to Z, then the source's own order, so a page never shuffles
         Field name = src.field("name");
@@ -504,6 +550,14 @@ final class QueryEngine {
         String sql = "SELECT " + select + "count(*) OVER () AS \"__total\" FROM " + src.from() + " WHERE " + where
                 + " ORDER BY " + order + " LIMIT CAST(:qlimit AS int) OFFSET CAST(:qoffset AS int)";
         return new Built(sql, params, cols, false);
+    }
+
+    /** review Q17: the refusal of a heavy field used over a query not narrowed */
+    static DomainRuleViolation notNarrowed() {
+        return new DomainRuleViolation("QUERY_NARROW",
+                "Carry-overs are read registration by registration: add a condition on the programme, the department or the student to filter, sort, add up or export them.",
+                new DomainRuleViolation.Remedy("Add a condition on the programme, the department or the student (matriculation or JAMB number), "
+                        + "or use Carry-over entries (as registered).", "You"));
     }
 
     /** what the query builder offers an office: its sources, each with its fields (amounts left out where they are not read) */
@@ -520,6 +574,8 @@ final class QueryEngine {
                 m.put("type", f.type().name());
                 if (f.options() != null) m.put("options", f.options());
                 m.put("money", f.money());
+                // review Q17: read row by row through a rule — filtering, sorting, adding up or exporting it needs the query narrowed
+                if (heavy(s, f)) m.put("heavy", true);
                 fields.add(m);
             }
             Map<String, Object> m = new LinkedHashMap<>();

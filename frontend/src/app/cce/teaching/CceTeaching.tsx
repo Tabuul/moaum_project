@@ -12,13 +12,17 @@ import { Btn, KvGrid, Note, PageHead, Panel, PBody, Pil, Tiles } from "@/compone
 import { Field } from "@/components/proto/blocks";
 import { DTable } from "@/components/proto/DTable";
 import { ATT_LABEL, WEEKDAYS, ccall, day, labelOf, semesterWord, when, type Slot } from "@/lib/cce";
+import { carryMark } from "@/lib/carry-state";
 
 interface MyClass { id: string; course_code: string; title: string; units: number; level: number; session: string; semester: number; department: string | null; role: string | null;
   lecturer: string | null; students: number; registers: number; last_held: string | null; slots: Slot[] }
 interface Mine { session: string; all: boolean; classes: MyClass[] }
 interface ClassView { id: string; course_code: string; title: string; units: number; level: number; session: string; semester: number; lecturer: string | null;
   slots: Slot[]; policy: { min_percent: number | null; warn_band: number | null; min_classes: number; show_students: boolean } | null;
-  students: { id: string; number: string; name: string; programme_code: string; programme: string; level: number; registration: string; entry_type: string; counted: number; attended: number; late: number; excused: number }[];
+  students: { id: string; number: string; name: string; programme_code: string; programme: string; level: number; registration: string; entry_type: string; counted: number; attended: number; late: number; excused: number;
+    /** V791 round 1 (P8): a carry-over's state on the record now (the class roll reads registration_carry_states_many once for the class;
+     *  null for any other course); missing on an older answer, the entry type alone, as before — read with lib/carry-state carryMark */
+    carry_state?: string | null }[];
   registers: { id: string; held_on: string; topic: string | null; saved_at: string | null; locked_at: string | null; starts_at: string | null; venue: string | null; marked: number; present: number; late: number; absent: number; excused: number }[] }
 interface Sheet { id: string; class_id: string; session: string; semester: number; held_on: string; topic: string | null; saved_at: string | null; locked_at: string | null; locked_by: string | null;
   opened_by: string | null; starts_at: string | null; ends_at: string | null; venue: string | null;
@@ -107,7 +111,7 @@ function ClassPage({ id, back, open }: { id: string; back: () => void; open: (re
       <Panel title="The class list">
         {v.students.length ? (
           <DTable cols={["Student", "Programme", "Level|num", "Attended|num", "Late|num", "Excused|num", "Rate|num"]} texts={v.students.map((s) => `${s.name} ${s.number}`)} rows={v.students.map((s) => [
-            <span key="n">{s.name}<div className="sub2 tnum">{s.number}{s.entry_type === "CARRYOVER" ? " · carry-over" : ""}{s.registration === "SUBMITTED" ? " · awaiting approval" : ""}</div></span>,
+            <span key="n">{s.name}<div className="sub2 tnum">{s.number}{carryMark(s) ? ` · ${carryMark(s)}` : ""}{s.registration === "SUBMITTED" ? " · awaiting approval" : ""}</div></span>,
             s.programme, s.level, `${s.attended} of ${s.counted}`, s.late, s.excused, Number(s.counted) ? `${Math.round((100 * Number(s.attended)) / Number(s.counted))}%` : "—",
           ])} />
         ) : <PBody><div className="sub2">No student is registered on this class yet.</div></PBody>}

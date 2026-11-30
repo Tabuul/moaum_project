@@ -102,3 +102,17 @@ test("the print escapes what the record holds and says when a section has nothin
   assert.equal(words("DIRECT_ENTRY"), "Direct entry");
   assert.equal(words("PART_PAYMENT"), "Part payment");
 });
+
+test("V791 round 2 (Q12): the carry-over history export — a held retake of a course still owed is 'Held for the Senate', and the course reads 'Carry-over'", () => {
+  const t = sectionTables("results", { results: [], semesters: [], owed: [], carryHistory: [
+    { course_code: "ZHL 701", title: "Held", session: "1791/1792", semester: 1, grade: "F", result: "FAILED", owed: true },
+    { course_code: "ZHL 701", title: "Held", session: "1792/1793", semester: 1, grade: null, result: "HELD", owed: false },
+    { course_code: "ZHL 705", title: "Exempted", session: "1791/1792", semester: 1, grade: "F", result: "FAILED", owed: true },
+    { course_code: "ZHL 705", title: "Exempted", session: "1792/1793", semester: 1, grade: null, result: "EXEMPTED", owed: false },
+    { course_code: "ZHL 703", title: "Passed", session: "1792/1793", semester: 1, grade: "C", result: "PASSED", owed: false },
+  ] });
+  const hist = t.find((x) => x.title === "Carry-over history")!;
+  assert.deepEqual(hist.rows.map((r) => [r[1], r[6], r[7]]), [
+    ["ZHL 701", "Failed", "Carry-over"], ["ZHL 701", "Held for the Senate, result pending", "Carry-over"],
+    ["ZHL 705", "Failed", "Carry-over"], ["ZHL 705", "Exempted, not a pass", "Carry-over"], ["ZHL 703", "Passed", "Cleared"]]);
+});

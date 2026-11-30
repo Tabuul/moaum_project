@@ -16,6 +16,7 @@ import jakarta.validation.constraints.Size;
 
 import ng.edu.moaum.portal.shared.AuditContext;
 import ng.edu.moaum.portal.shared.AuditContextHolder;
+import ng.edu.moaum.portal.shared.DeadlockRetry;
 import ng.edu.moaum.portal.shared.DomainRuleViolation;
 import ng.edu.moaum.portal.shared.NotFound;
 import ng.edu.moaum.portal.studentportal.StudentPortalService;
@@ -23,7 +24,9 @@ import ng.edu.moaum.portal.studentportal.StudentPortalService;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -63,8 +66,11 @@ class StudentEditController {
     private final JdbcClient jdbc;
     private final StudentReach reach;
     private final StudentPortalService portal;
+    /** the registration doors' own transaction, run again whole on a passing clash (DeadlockRetry) */
+    private final TransactionTemplate tx;
 
-    StudentEditController(JdbcClient jdbc, StudentReach reach, StudentPortalService portal) {
+    StudentEditController(JdbcClient jdbc, StudentReach reach, StudentPortalService portal, PlatformTransactionManager transactions) {
+        this.tx = new TransactionTemplate(transactions);
         this.jdbc = jdbc;
         this.reach = reach;
         this.portal = portal;
@@ -427,9 +433,15 @@ class StudentEditController {
                   FROM registration.course_registration r WHERE r.student_id = :s AND r.session = :ses AND r.semester = :sem
                 """).param("s", id).param("ses", session).param("sem", semester).query().listOfRows().stream().findFirst().orElse(null);
         out.put("registration", reg);
+        // V791 (review Q6): each course says whether it is a Summer course (summer: every course of a Summer registration — semester 3 of a
+        // Summer the student takes, registration.is_summer_for), which only the Summer Semester desk decides: the database refuses its drop
+        // here (support_drop_checks), so the page draws no Remove for it
         out.put("courses", reg == null ? List.of() : jdbc.sql("""
+                WITH sm AS MATERIALIZED (
+                        SELECT (sr.semester = 3 AND coalesce(registration.is_summer_for(sr.student_id, sr.session, 3), false)) AS summer
+                          FROM registration.course_registration sr WHERE sr.id = :r)
                 SELECT e.offering_id, o.course_code, c.title, e.units, e.entry_type, coalesce(e.basis, c.kind) AS basis, c.level, o.semester, e.status,
-                       e.support_override_at, e.support_override_reason
+                       e.support_override_at, e.support_override_reason, coalesce((SELECT sm.summer FROM sm), false) AS summer
                   FROM registration.entry e
                   JOIN catalogue.offering o ON o.id = e.offering_id
                   JOIN catalogue.course c ON c.code = o.course_code
@@ -489,10 +501,16 @@ class StudentEditController {
                         Boolean override, @Size(max = 4000) String description) {
     }
 
+    /** V791 (review Q9): an act on the registration runs in a transaction of its own that a passing clash — a deadlock, a serialization
+     *  failure, a lock not had in time — runs again whole (DeadlockRetry), as the student's own doors are: the officer sees the answer,
+     *  not "deadlock detected" */
     @PostMapping("/students/{id}/edit/registration/{verb}")
     @PreAuthorize(HOLDERS)
-    @Transactional
     Map<String, Object> registrationAct(@PathVariable UUID id, @PathVariable String verb, @Valid @RequestBody RegIn body) {
+        return DeadlockRetry.inTransaction(tx, () -> registrationActOnce(id, verb, body));
+    }
+
+    private Map<String, Object> registrationActOnce(UUID id, String verb, RegIn body) {
         need("EDIT_STUDENT_REGISTRATION", id);
         reach.check(id);
         String v = verb.toLowerCase();

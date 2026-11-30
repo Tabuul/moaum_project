@@ -1,6 +1,7 @@
 import { api } from "@/lib/api";
 import { semesterName } from "@/lib/student-portal";
 import { printVerificationWord } from "@/lib/summer";
+import { carryTypeWord, carryVerifyLine } from "@/lib/carry-state";
 import { Note } from "@/components/proto/ui";
 import { LegacyNote } from "../LegacyNote";
 
@@ -11,7 +12,10 @@ interface Course { course_code: string; title: string; units: number; entry_type
   codeAsTaken?: string | null;
   /** V779: a Summer course's verification by the Academic Office (the state), null for any other course; the public page says whether a
    *  Summer course is verified yet, and never calls a pending one a carry-over */
-  verification?: string | null }
+  verification?: string | null;
+  /** V791: a carry-over's state on the record today (registration.registration_carry_states: OWED, PASSED_HERE, PASSED_LATER,
+   *  CLEARED_BY_PASS, …), the state alone; missing on an older answer, which reads as before */
+  carryState?: string | null }
 interface RegVerify {
   genuine: boolean; limited?: boolean; legacy?: boolean; number?: string; name?: string; matricNo?: string | null; programme?: string | null; level?: number;
   session?: string; semester?: number; status?: string; approvedOn?: string | null; units?: number; courses?: Course[];
@@ -20,12 +24,15 @@ interface RegVerify {
 }
 
 /** the academic type shown: GST, Elective or Core (Core/Required → Core), Carryover flagged; V779: a Summer course shows whether the Academic Office
- *  has verified it (Pending verification, Confirmed outstanding) instead — its type is the verification's, never "carry-over" for a pending one */
+ *  has verified it (Pending verification, Confirmed outstanding) instead — its type is the verification's, never "carry-over" for a pending one.
+ *  V791: a carry-over is typed as the course form types it, whatever its state (lib/carry-state carryTypeWord); the state the record holds
+ *  today is the muted line under it (carryVerifyLine) */
 function courseType(co: Course): string {
   // V793: an elective a Summer student took is an elective whatever its verification says: it is stored confirmed (the pool confirmed it), never "outstanding"
   if ((co.entry_type ?? "").toUpperCase() === "ELECTIVE") return "Elective";
   if (co.verification) return printVerificationWord(co.verification);
-  if ((co.entry_type ?? "").toUpperCase() === "CARRYOVER") return "Carryover";
+  const carry = carryTypeWord(co);
+  if (carry) return carry;
   const k = (co.kind ?? "").toLowerCase();
   if (k === "gst") return "GST";
   if (k === "elective") return "Elective";
@@ -87,7 +94,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
                       {(v.courses ?? []).map((co, i) => (
                         <tr key={i}>
                           <td className="b600" style={{ whiteSpace: "nowrap" }}>{co.codeAsTaken ?? co.course_code}</td>
-                          <td>{co.title}</td>
+                          <td>{co.title}{!co.verification && carryVerifyLine(co) ? <div className="sub2 ink-muted">{carryVerifyLine(co)}</div> : null}</td>
                           <td className="ink-muted" style={{ textAlign: "right", whiteSpace: "nowrap" }}>{co.units}u</td>
                           <td className="ink-muted" style={{ textAlign: "right", whiteSpace: "nowrap" }}>{courseType(co)}</td>
                         </tr>

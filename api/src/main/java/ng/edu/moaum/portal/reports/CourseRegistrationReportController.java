@@ -38,6 +38,8 @@ class CourseRegistrationReportController {
 
     /** V752: SIWES — a SIWES registration (the SIWES course registered on the SIWES page), never listed as an ordinary course */
     private static final Set<String> CATEGORIES = Set.of("GST", "EPS", "DEPARTMENTAL", "FACULTY", "OTHER", "CARRY_OVER", "OTHER_COURSES", "SIWES");
+    /** the registration types a report filters on (V663; V791 review Q15: NOT_REQUIRED) */
+    static final Set<String> TYPES = Set.of("CURRENT", "CARRY_OVER", "NOT_REQUIRED");
     private static final int PAGE_MAX = 500;
     private static final int EXPORT_MAX = 50_000;
 
@@ -107,10 +109,15 @@ class CourseRegistrationReportController {
             if (!rs.toUpperCase().matches("^[A-Z_]{3,20}$")) throw new DomainRuleViolation("REPORT_STATUS", "A registration status is named in capitals, e.g. APPROVED.");
             f.put("reg", rs.toUpperCase());
         }
-        // V663: the registration type — CURRENT or CARRY_OVER — beside the category, so CARRY-OVER + GST reads
+        // V663: the registration type — CURRENT or CARRY_OVER — beside the category, so CARRY-OVER + GST reads. V791 (review Q15): and
+        // NOT_REQUIRED, a carry-over entry the rule no longer counts (cleared by a pass or a transfer, not owed, a Summer or a spillover
+        // course): CARRY_OVER is a counted carry-over, CURRENT an entry not registered as a carry-over — the three partition the rows
+        // (reporting.course_registration_rows), so "Current" no longer lists a carry-over the same screen types otherwise
         String ty = blank(type);
         if (ty != null) {
-            if (!Set.of("CURRENT", "CARRY_OVER").contains(ty.toUpperCase().replace('-', '_'))) throw new DomainRuleViolation("REPORT_TYPE", "A type is CURRENT or CARRY_OVER.");
+            if (!TYPES.contains(ty.toUpperCase().replace('-', '_'))) {
+                throw new DomainRuleViolation("REPORT_TYPE", "A type is CURRENT, CARRY_OVER or NOT_REQUIRED (a carry-over no longer required, a Summer or a spillover course).");
+            }
             f.put("type", ty.toUpperCase().replace('-', '_'));
         }
         String el = blank(eligible);

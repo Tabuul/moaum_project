@@ -8,7 +8,7 @@ A carry-over is not stored. `registration.carryovers` reads it from the publishe
 
 - a failure on a published sheet (a graded F, or a recorded absence, V422);
 - of a course the programme does not hold as an elective;
-- with no pass published after it.
+- with no pass published after it (since V791, no pass published at any sitting, under any code of the course's identity: below).
 
 It returned one row per failed attempt. A course failed in 2024/2025 and again in 2025/2026 was therefore owed twice. It showed twice on:
 
@@ -51,7 +51,7 @@ Nothing is deleted or rewritten. Registrations, sheets and scores stay as they a
 
 ## The screens
 
-- **Carryover page (student).** Each course carried shows once, with "Failed 2 times: first …, last …" and every previous attempt. A "Cleared since" panel lists the courses failed before and passed since. The data comes from `GET /api/v1/me/carryovers/history`.
+- **Carryover page (student).** Each course carried shows once, with "Failed 2 times: first …, last …" and every previous attempt. A "Cleared since" panel lists the courses failed on a published result and passed at a sitting; since V791 a pass before the fail counts too ("Passed at a sitting: no longer a carry-over"), and a course whose last result is a fail after its pass says "Passed {session} semester {n}; a later fail does not make it a carry-over again (the Academic Office reviews it)". With nothing owed the page says "No published result has a fail against you in a course you have not passed. A pass at any sitting, before or after the fail, settles it." The data comes from `GET /api/v1/me/carryovers/history`.
 - **Dashboard.** Shows "CSC 301 (2025/2026 semester 1, failed 2 times)".
 - **Student full record (staff).** "Courses still owed" gains Attempts. A new "Carry-over history" panel shows every attempt of each course, CARRY-OVER or CLEARED. Both are in the Excel download.
 - **Carry-over report.** It counted the latest graded attempt of each student and course. It now reads the same rule as the engine: a recorded absence is a failure, and an elective is not owed.
@@ -81,6 +81,30 @@ carry-overs once the ground and the step-down are recorded ([transfer-carry-over
 - **The carry-over report** (`/reports/carryovers`) leaves a cleared course out, by the same test.
 
 Nothing is deleted or rewritten: the registrations, sheets and scores stay as they are.
+
+## A pass at any sitting clears (V791)
+
+*29 Nov 2026.* A carry-over is still not stored. V791 changes the rule's root only, `registration.carryover_attempts_all`
+([passed-carry-over.md](passed-carry-over.md)):
+
+- **A pass at any sitting.** A published graded pass of the course clears every failure and absence of it, before or after it. Before
+  V791 only a pass strictly later did, so a course passed in one session and failed again in a later one (almost always the old
+  portal's 5 + 5) was owed although the course check refused it as already passed. Such a later failure is listed on the
+  reconciliation's review (`LATER_FAIL_AFTER_PASS`).
+- **The course's identity.** A pass is matched by `catalogue.course_identity_codes(code)`: the course's code, its linked twin and its
+  aliases. A code shared by separate courses (V646) still keeps them apart, and a same-title course under a code that is not linked is
+  never cleared by the portal (`IDENTITY_UNCERTAIN`, for the Academic Office).
+- **Kept:** published only, the latest version, a failed elective never owed, an absence a failure.
+- **`registration.carryover_history(student)`**: `owed` is now true only on a failed or absent attempt of a course still owed; a passed
+  attempt is never owed. Every attempt stays in the history, and a sitting held for the Senate (`HELD`: withheld, incomplete,
+  malpractice) or exempted (`EXEMPTED`) is said as it is, never `FAILED` ("Held for the Senate, result pending", "Exempted, not a
+  pass"). Since `owed` is the attempt's own, the staff full record's Excel download says in its *Now* column what the course is now
+  ("Carry-over" while any attempt of it is owed, "Cleared by transfer TCL/…", or "Cleared"), never what the attempt is.
+- **The stored label.** The `CARRYOVER` entry a registration already holds is not re-typed: its label is read
+  (`registration.registration_carry_states`; on a locked registration, or an approved one whose add and drop has closed, against its
+  own sitting, so one owed when sat and passed later stays a carry-over of that record), a passed one comes off a draft by itself, and one cleared before its registration
+  is reconciled on the new desk *Carry-over reconciliation* while its semester is open (the "No reconciliation desk" above concerned
+  duplicate carry-overs, which still cannot exist).
 
 ## Tests
 

@@ -6,6 +6,8 @@
  * student's level with no record here, and, under All previous courses, those cleared or already registered. Grouped by level and
  * semester, searched and filtered here (the student's own list, never the whole catalogue), ticked, and added at once: each course is
  * judged again and added on the server, by its id, and each is answered.
+ * V791: "Only outstanding (N)" counts the courses the record owes; those with no result on the portal are listed apart, under their own
+ * heading, in either view — the student may declare one, but it is never counted as owed.
  */
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -16,9 +18,9 @@ import { Btn, LinkBtn, Note, Pil, Tabs } from "@/components/proto/ui";
 import { Field, Modal } from "@/components/proto/blocks";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import {
-  NO_FILTER, OWED, STATUS_KIND, STATUS_WORD, filterRows, groupRows, gstHeld, levelsOf, openingView, outcomeWords, selection, semesterWord, siwesHeld,
-  siwesRefused, siwesRowWords, siwesWaitNotes, tickable,
-  type CarryFilter, type CarryList, type CarryResult,
+  IN_OUTSTANDING_VIEW, NO_FILTER, NO_RESULT_HEADING, filterRows, gstHeld, levelsOf, openingView, outcomeWords, owedCount as countOwed, pickerSections, selection,
+  semesterWord, siwesHeld, siwesRefused, siwesRowWords, siwesWaitNotes, statusKind, statusWord, tickable,
+  type CarryFilter, type CarryList, type CarryResult, type CarryRow,
 } from "@/lib/carry-over";
 import { quoteWords } from "@/lib/spillover";
 import { naira } from "./common";
@@ -39,7 +41,7 @@ export function CarryOverPicker({ session, semester, onAdded, onClose, onViewReg
   const [problem, setProblem] = useState<Problem | null>(null);
   const [f, setF] = useState<CarryFilter>(NO_FILTER);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [closed, setClosed] = useState<Set<number>>(new Set());
+  const [closed, setClosed] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<CarryResult[] | null>(null);
 
@@ -60,9 +62,11 @@ export function CarryOverPicker({ session, semester, onAdded, onClose, onViewReg
 
   const rows = useMemo(() => list?.rows ?? [], [list]);
   const shown = useMemo(() => filterRows(rows, f), [rows, f]);
-  const groups = useMemo(() => groupRows(shown), [shown]);
+  // V791: the courses with no result on the portal apart, under their own heading
+  const sections = useMemo(() => pickerSections(shown), [shown]);
   const sel = selection(rows, picked);
-  const owedCount = rows.filter((r) => OWED.includes(r.status)).length;
+  const owedCount = countOwed(rows);
+  const noResultCount = pickerSections(rows).noResultCount;
   // V691: the GST/EPS courses the GST fee holds, flagged before they are ticked
   const gstWait = useMemo(() => gstHeld(rows), [rows]);
   // V777: and the SIWES courses the SIWES fee holds (every SIWES course carries it): counted, with the SIWES page that takes the fee
@@ -99,6 +103,51 @@ export function CarryOverPicker({ session, semester, onAdded, onClose, onViewReg
       setBusy(false);
     }
   }
+
+  // one level's courses, by semester, folded open or closed (the two sections fold apart: "m" the main list, "n" no result on the portal)
+  const levelBlock = (g: { level: number; semesters: { semester: number; rows: CarryRow[] }[] }, section: "m" | "n") => {
+    const key = `${section}${g.level}`;
+    const open = !closed.has(key);
+    const owed = g.semesters.reduce((n, s) => n + s.rows.filter(tickable).length, 0);
+    return (
+      <div key={key} className="mt-2" style={{ border: "1px solid var(--line)", borderRadius: 8 }}>
+        <button type="button" className="row" aria-expanded={open}
+          style={{ width: "100%", padding: "10px 12px", background: "var(--bg)", border: 0, borderRadius: 8, cursor: "pointer", justifyContent: "space-between" }}
+          onClick={() => setClosed((c) => { const x = new Set(c); if (x.has(key)) x.delete(key); else x.add(key); return x; })}>
+          <b>{g.level} LEVEL</b>
+          <span className="sub2">{owed} to add · {g.semesters.reduce((n, s) => n + s.rows.length, 0)} listed {open ? "▲" : "▼"}</span>
+        </button>
+        {open ? g.semesters.map((s) => (
+          <div key={s.semester} style={{ padding: "4px 12px 8px" }}>
+            <div className="t-xs b700 sub2 mt-1">{semesterWord(s.semester).toUpperCase()} SEMESTER</div>
+            {s.rows.map((r) => {
+              const on = picked.has(r.course_id);
+              const can = tickable(r);
+              const siwes = siwesRowWords(r);
+              return (
+                <label key={r.course_id} className="row" style={{ gap: 10, padding: "8px 0", borderBottom: "1px solid var(--line)", alignItems: "flex-start", flexWrap: "wrap",
+                  cursor: can ? "pointer" : "default", opacity: can || r.gst_held || siwes ? 1 : 0.75 }}>
+                  <input type="checkbox" checked={on && can} disabled={!can || busy} onChange={() => toggle(r.course_id)}
+                    aria-label={`Select ${r.shown_code} ${r.title}`} style={{ marginTop: 3, width: 18, height: 18 }} />
+                  <div className="grow" style={{ minWidth: 200 }}>
+                    <div><b className="tnum">{r.shown_code}</b> — {r.title}</div>
+                    <div className="sub2">{r.level} Level · {semesterWord(r.course_semester)} Semester{r.both_semesters ? " (both semesters)" : ""}
+                      {r.origin_session ? ` · last registered ${r.origin_session}` : ""}{r.last_grade ? ` · grade ${r.last_grade}` : ""}</div>
+                    {r.reason ? <div className="sub2" style={!r.selectable && IN_OUTSTANDING_VIEW.includes(r.status) ? { color: "var(--red-deep)" } : undefined}>{r.reason}</div> : null}
+                    {r.gst_held ? <div className="sub2 b600" style={{ color: "var(--red-deep)" }}>GST fee first{r.gst_to_pay ? ` — ${naira(Number(r.gst_to_pay))}` : ""}: pay it, then add this course.</div> : null}
+                    {siwes ? <div className="sub2 b600" style={{ color: "var(--red-deep)" }}>{siwes.line}</div> : null}
+                  </div>
+                  {siwes ? <Pil kind="bad">{siwes.pill}</Pil> : null}
+                  <Pil kind={statusKind(r.status)}>{statusWord(r.status)}</Pil>
+                  <span className="tnum b600" style={{ minWidth: 44, textAlign: "right" }}>{r.units} CU</span>
+                </label>
+              );
+            })}
+          </div>
+        )) : null}
+      </div>
+    );
+  };
 
   const sub = list ? `${list.student.name} · ${list.student.matricNo ?? ""} · ${list.student.programme ?? ""} · ${list.student.level} Level · ${list.session} · ${semesterWord(list.semester)} Semester` : undefined;
 
@@ -194,56 +243,23 @@ export function CarryOverPicker({ session, semester, onAdded, onClose, onViewReg
               </select>
             </Field>
           </div>
-          {f.view === "OUTSTANDING" && !rows.some((r) => r.status === "OUTSTANDING") && owedCount ? (
+          {f.view === "OUTSTANDING" && !owedCount && noResultCount ? (
             <div className="sub2 mt-2">No published result on the portal shows a course you failed. Your earlier results may be on the old portal: tick a course only if you did not pass it.</div>
           ) : null}
-          {groups.length ? groups.map((g) => {
-            const open = !closed.has(g.level);
-            const owed = g.semesters.reduce((n, s) => n + s.rows.filter(tickable).length, 0);
-            return (
-              <div key={g.level} className="mt-2" style={{ border: "1px solid var(--line)", borderRadius: 8 }}>
-                <button type="button" className="row" aria-expanded={open}
-                  style={{ width: "100%", padding: "10px 12px", background: "var(--bg)", border: 0, borderRadius: 8, cursor: "pointer", justifyContent: "space-between" }}
-                  onClick={() => setClosed((c) => { const x = new Set(c); if (x.has(g.level)) x.delete(g.level); else x.add(g.level); return x; })}>
-                  <b>{g.level} LEVEL</b>
-                  <span className="sub2">{owed} to add · {g.semesters.reduce((n, s) => n + s.rows.length, 0)} listed {open ? "▲" : "▼"}</span>
-                </button>
-                {open ? g.semesters.map((s) => (
-                  <div key={s.semester} style={{ padding: "4px 12px 8px" }}>
-                    <div className="t-xs b700 sub2 mt-1">{semesterWord(s.semester).toUpperCase()} SEMESTER</div>
-                    {s.rows.map((r) => {
-                      const on = picked.has(r.course_id);
-                      const can = tickable(r);
-                      const siwes = siwesRowWords(r);
-                      return (
-                        <label key={r.course_id} className="row" style={{ gap: 10, padding: "8px 0", borderBottom: "1px solid var(--line)", alignItems: "flex-start", flexWrap: "wrap",
-                          cursor: can ? "pointer" : "default", opacity: can || r.gst_held || siwes ? 1 : 0.75 }}>
-                          <input type="checkbox" checked={on && can} disabled={!can || busy} onChange={() => toggle(r.course_id)}
-                            aria-label={`Select ${r.shown_code} ${r.title}`} style={{ marginTop: 3, width: 18, height: 18 }} />
-                          <div className="grow" style={{ minWidth: 200 }}>
-                            <div><b className="tnum">{r.shown_code}</b> — {r.title}</div>
-                            <div className="sub2">{r.level} Level · {semesterWord(r.course_semester)} Semester{r.both_semesters ? " (both semesters)" : ""}
-                              {r.origin_session ? ` · last registered ${r.origin_session}` : ""}{r.last_grade ? ` · grade ${r.last_grade}` : ""}</div>
-                            {r.reason ? <div className="sub2" style={!r.selectable && OWED.includes(r.status) ? { color: "var(--red-deep)" } : undefined}>{r.reason}</div> : null}
-                            {r.gst_held ? <div className="sub2 b600" style={{ color: "var(--red-deep)" }}>GST fee first{r.gst_to_pay ? ` — ${naira(Number(r.gst_to_pay))}` : ""}: pay it, then add this course.</div> : null}
-                            {siwes ? <div className="sub2 b600" style={{ color: "var(--red-deep)" }}>{siwes.line}</div> : null}
-                          </div>
-                          {siwes ? <Pil kind="bad">{siwes.pill}</Pil> : null}
-                          <Pil kind={STATUS_KIND[r.status]}>{STATUS_WORD[r.status]}</Pil>
-                          <span className="tnum b600" style={{ minWidth: 44, textAlign: "right" }}>{r.units} CU</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )) : null}
-              </div>
-            );
-          }) : (
+          {sections.main.map((g) => levelBlock(g, "m"))}
+          {sections.noResult.length ? (
+            <>
+              <div className="b700 mt-3" role="heading" aria-level={3}>{NO_RESULT_HEADING}</div>
+              <div className="sub2">Registered before with no result here, or of an earlier level with no record here. They are not counted as outstanding.</div>
+              {sections.noResult.map((g) => levelBlock(g, "n"))}
+            </>
+          ) : null}
+          {!sections.main.length && !sections.noResult.length ? (
             <div className="sub2 mt-2">
               {f.view === "OUTSTANDING" && rows.length ? "No outstanding course. Choose ALL PREVIOUS COURSES to see every earlier course."
                 : rows.length ? "No course matches the search." : "You have no earlier course to carry over."}
             </div>
-          )}
+          ) : null}
         </>
       ) : null}
     </Modal>

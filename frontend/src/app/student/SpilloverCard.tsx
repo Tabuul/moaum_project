@@ -8,7 +8,7 @@
  */
 import { LinkBtn, Note, Panel, PBody, Pil } from "@/components/proto/ui";
 import { DTable } from "@/components/proto/DTable";
-import { SEMESTER_STATUS_WORDS, STATUS_WORDS, semesterLine, semesterWord, spilloverStatus, spilloverTitle, type SpilloverPanel } from "@/lib/spillover";
+import { STATUS_WORDS, registeredCoursesWords, semesterLine, semesterStatusWords, semesterWord, spilloverStatus, spilloverTitle, type SpilloverPanel } from "@/lib/spillover";
 import { naira } from "./common";
 
 export function SpilloverCard({ sp, compact = false }: { sp: SpilloverPanel; compact?: boolean }) {
@@ -30,11 +30,12 @@ export function SpilloverCard({ sp, compact = false }: { sp: SpilloverPanel; com
       {perSemester ? (
         <DTable pageSize={0} cols={["Semester", "Carry-overs on results|num", "Courses registered|num", "Spillover fee|num", "Paid|num", "Outstanding|num", "Status"]}
           rows={sp.semesters.map((s) => {
-            const [word, tone] = SEMESTER_STATUS_WORDS[s.status ?? "NOTHING_OWED"];
+            // V791 round 2 (Q13): a course no longer required is counted and said so; the pill never asks a course saved beside one
+            const [word, tone] = semesterStatusWords(s);
             return [
               <b key="s">{semesterWord(s.semester)}</b>,
               <span key="c" className="tnum">{s.carryovers}</span>,
-              <span key="r" className="tnum">{s.registeredCourses ?? 0}</span>,
+              <span key="r" className="tnum">{registeredCoursesWords(s)}</span>,
               <span key="f" className="tnum">{Number(s.fee) > 0 ? naira(s.fee) : "Not stated"}</span>,
               <span key="p" className="tnum ink-green">{s.registered ? naira(s.paid ?? 0) : "—"}</span>,
               <span key="o" className={`tnum${Number(s.outstanding ?? 0) >= 1 ? " ink-red b600" : ""}`}>{s.registered ? naira(s.outstanding ?? 0) : "—"}</span>,
@@ -46,7 +47,7 @@ export function SpilloverCard({ sp, compact = false }: { sp: SpilloverPanel; com
           rows={sp.semesters.map((s) => [
             <b key="s">{semesterWord(s.semester)}</b>,
             <span key="c" className="tnum">{s.carryovers}</span>,
-            <span key="r" className="tnum">{s.registeredCourses ?? 0}</span>,
+            <span key="r" className="tnum">{registeredCoursesWords(s)}</span>,
             <span key="f" className="tnum">{Number(s.fee) > 0 ? naira(s.fee) : "Not stated"}</span>,
             <span key="w" className="sub2">{s.registered ? <Pil kind="info">{s.paidFor && !Number(s.registeredCourses ?? 0) ? "Paid for" : "Registered"}</Pil> : null} {semesterLine(s)}</span>,
           ])} />

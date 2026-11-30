@@ -53,7 +53,7 @@ The other code family's twin is left out, and so is an elective never taken.
 
 | Status | Meaning | Selectable |
 |---|---|---|
-| `OUTSTANDING` | failed on a published result, not since passed | yes |
+| `OUTSTANDING` | failed on a published result, not since passed (V791: not passed at any sitting, under any code of its identity) | yes |
 | `NO_RESULT` | registered in an earlier session, no result on the portal | yes (declared) |
 | `NO_RECORD` | bound below the level, no record on the portal | yes (declared) |
 | `AWAITED` | a result is on its way here (a sheet not yet published) | no |
@@ -97,7 +97,7 @@ A selectable status can still be refused by the engine. The common case is a cou
 - **Student dashboard.** A CARRY-OVER COURSES section with the outstanding count, the registered count and ADD CARRY-OVER, which opens the picker (`/student/register?carry=1`). The carry-over page points to the same place.
   - The picker opens only where a course can still be added: before submission, or in add and drop. On a registration submitted or approved outside add and drop, the link shows a note saying a carry-over is added when add and drop opens, and offers the reset where it is allowed.
 - **Staff.** The Head's approval desk shows a CARRY-OVER badge.
-- **Course Registration Report.** It reads a Type (CURRENT or CARRY_OVER) beside the category, so CARRY-OVER and GST can be read together (`reporting.course_registration_rows`, restated from V652).
+- **Course Registration Report.** It reads a Type (CURRENT or CARRY_OVER) beside the category, so CARRY-OVER and GST can be read together (`reporting.course_registration_rows`, restated from V652). Since V791 the Type has three values that divide the rows: CARRY_OVER, a carry-over the record counts (owed, passed at that sitting or after it, declared); NOT_REQUIRED, a course registered as a carry-over that the record no longer counts (not required, not owed now, a Summer or a spillover course); CURRENT, a course not registered as a carry-over ([passed-carry-over.md](passed-carry-over.md) §5).
 
 ## Payment
 
@@ -107,6 +107,16 @@ There is no separate carry-over fee. The existing gate applies:
 - the GST fee for a GST/EPS carry-over (V512), whose refusal is answered on that course.
 
 The summary says whether the payment is VERIFIED.
+
+## Only outstanding counts what is owed (V791)
+
+*29 Nov 2026* ([passed-carry-over.md](passed-carry-over.md)). *ONLY OUTSTANDING (N)* counts the `OUTSTANDING` courses alone: a course
+failed on a published result and not passed. The courses with no result on the portal (`NO_RESULT`, `NO_RECORD`) are still listed
+and still declarable, but under their own heading, "No result on the portal — add it only if you did not pass it" ("They are not
+counted as outstanding."), in either view; when no published result shows a course failed, the view says so ("No published result
+on the portal shows a course you failed. Your earlier results may be on the old portal: tick a course only if you did not pass
+it."). A course passed at any sitting, or under its twin or a code merged into it, reads `CLEARED` (`course_context` reads the
+course's identity). `lib/carry-over.ts`: `OWED`, `NO_RESULT_ON_PORTAL`, `NO_RESULT_HEADING`, `pickerSections`, `owedCount`.
 
 ## Tests
 

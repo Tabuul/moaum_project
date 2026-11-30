@@ -60,9 +60,12 @@ class ExamAttendanceIT {
     @Test
     void theReportScopedTheSheetsVersionedTheListMarkedTheHandwrittenRowsMatchedAndReconciled() {
         ItSupport it = new ItSupport(port, jdbc, transactions);
-        int y = it.freeYear(4500, 4590, 0, 1);
+        int y = it.freeYear(4500, 4590, 1, 1);
         String session = y + "/" + (y + 1);
         it.session(session, y);
+        // V791: a carry-over is one the student owes — the session before, where Bola failed the core course
+        String before = (y - 1) + "/" + y;
+        it.session(before, y - 1);
         String yy = String.format("%02d", y % 100);
         int n = 1000 + new Random().nextInt(8999);
         String[] place = it.db(() -> {
@@ -103,6 +106,22 @@ class ExamAttendanceIT {
             jdbc.sql("INSERT INTO registration.exam_card_issue (student_id, session, semester, times) VALUES (:a, :s, 1, 1)").param("a", ada).param("s", session).update();
             jdbc.sql("INSERT INTO registration.gst_eps_permit (reference, student_id, session, semester, printed) VALUES (:r, :c, :s, 1, 1)")
                     .param("r", "GST-EPS/" + y + "/98" + n).param("c", chi).param("s", session).update();
+            // V791: Bola's carry-over is owed — the core course failed on a sheet published the session before (a CARRYOVER entry
+            // with no failure behind it is not a carry-over: the report reads the rule)
+            UUID op = UUID.randomUUID(), rp = UUID.randomUUID(), sp = UUID.randomUUID();
+            jdbc.sql("INSERT INTO catalogue.offering (id, course_code, session, semester) VALUES (:o, :c, :s, 1)").param("o", op).param("c", core).param("s", before).update();
+            jdbc.sql("""
+                    INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at, approved_at)
+                    VALUES (:r, :b, :s, 1, 200, 'APPROVED', now() - interval '400 days', now() - interval '400 days')
+                    """).param("r", rp).param("b", bola).param("s", before).update();
+            jdbc.sql("INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (:r, :o, 3, 'CURRENT', 'APPROVED')")
+                    .param("r", rp).param("o", op).update();
+            jdbc.sql("INSERT INTO assessment.score_sheet (id, offering_id) VALUES (:sh, :o)").param("sh", sp).param("o", op).update();
+            jdbc.sql("INSERT INTO assessment.score (sheet_id, student_id, ca, exam) VALUES (:sh, :b, 10, 15)").param("sh", sp).param("b", bola).update();
+            jdbc.sql("SELECT set_config('moaum.maintenance', 'on', true)").query().singleRow();
+            jdbc.sql("UPDATE assessment.score_sheet SET stage = 'PUBLISHED', published_at = now() - interval '300 days', senate_minute = 'IT exam attendance' WHERE id = :sh")
+                    .param("sh", sp).update();
+            jdbc.sql("SELECT set_config('moaum.maintenance', 'off', true)").query().singleRow();
             return new UUID[] {oc, og};
         });
         UUID oc = off[0], og = off[1];

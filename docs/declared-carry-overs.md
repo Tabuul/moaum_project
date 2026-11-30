@@ -58,7 +58,8 @@ the former department's carry-overs once the ground and the step-down are record
 - **A course a transfer cleared is not declarable.** `registration.course_context`'s declared set leaves out a course the clearance
   covers (the whole course, or a registration before the transfer's effective period of one the new programme requires). It falls into
   the courses awaiting a result, which are unchanged, and the carry-over picker lists it as *CLEARED BY TRANSFER*.
-- **A course with no result is not cleared.** The clearance covers only owed courses: a published F or absence with no pass since. A
+- **A course with no result is not cleared.** The clearance covers only owed courses: a published F or absence with no pass since (since V791, with no pass at any sitting under
+  any code of the course's identity: [passed-carry-over.md](passed-carry-over.md)). A
   course registered before the transfer with no result on the portal is not a registration obligation (the menu never places it), so a
   transfer neither finds nor clears it, and it stays declarable here exactly as before. For graduation it still waits for its result.
 

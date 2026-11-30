@@ -17,9 +17,10 @@ import { DTable } from "@/components/proto/DTable";
 import { Field, Modal } from "@/components/proto/blocks";
 import { statusWord } from "@/lib/cohorts";
 import {
-  ACTION_WORD, MODULE_WORD, OFFICE_WORD, RESULT_WORD, SECTION_WORD, SENSITIVE, capabilityFor,
+  ACTION_WORD, MODULE_WORD, OFFICE_WORD, RESULT_WORD, SECTION_WORD, SENSITIVE, SUMMER_DESK_WORDS, capabilityFor, summerCourse, supportMayDrop,
   type Checks, type CurrentRegistration, type Rule, type SupportProfile as Profile,
 } from "@/lib/support";
+import { carryWords } from "@/lib/carry-state";
 import type { RegistrationView } from "@/lib/student-portal";
 import type { Problem as ApiProblem } from "@/lib/api";
 import { ProblemNotice } from "@/components/ProblemNotice";
@@ -383,7 +384,10 @@ export function SupportProfile({ id, data, tab, clearance }: { id: string; data:
                 <div className="eyebrow">Current course registration</div>
                 {reg.current.courses.length ? <DTable pageSize={0} noPrint cols={["Course code|mid", "Course title", "Units|mid", "Course type|mid", "Core/elective|mid", "Level|mid", "Semester|mid", "Registration status|mid", "Date registered", "|num"]} rows={reg.current.courses.map((c) => [
                   <b key="c" className="tnum">{c.course_code}</b>,
-                  <span key="t">{c.title}{c.support_override_at ? <div><Pil kind="warn">Support override</Pil> <span className="sub2">{c.support_override_reason}</span></div> : null}{c.marked ? <div className="sub2">A mark is recorded — examination history</div> : null}</span>,
+                  <span key="t">{c.title}{c.support_override_at ? <div><Pil kind="warn">Support override</Pil> <span className="sub2">{c.support_override_reason}</span></div> : null}{c.marked ? <div className="sub2">A mark is recorded — examination history</div> : null}
+                    {/* V791 round 1 (P12): what a carry-over is on the record now (not required, passed here, not owed …); nothing for one owed */}
+                    {(() => { const w = c.entry_type === "CARRYOVER" ? carryWords({ entryType: c.entry_type, carry_state: c.carry_state ?? null, added_as: c.added_as ?? null }, "staff") : null;
+                      return w?.state && w.state !== "OWED" ? <div><Pil kind={w.kind}>{w.pill}</Pil>{w.line ? <span className="sub2"> {w.line}</span> : null}</div> : null; })()}</span>,
                   <span key="u" className="tnum">{c.units}</span>, <span key="ty" className="sub2">{c.entry_type.toLowerCase()}</span>, <span key="k" className="sub2">{c.basis}</span>,
                   <span key="l" className="tnum">{c.level}</span>, <span key="s" className="sub2">{sem(c.semester)}</span>,
                   <Pil key="st" kind={!onRecord(c) ? "grey" : c.status === "APPROVED" ? "ok" : "info"}>{c.status.toLowerCase()}</Pil>,
@@ -393,8 +397,10 @@ export function SupportProfile({ id, data, tab, clearance }: { id: string; data:
                     // v4-1: in the SIWES semester the database refuses every restore, override or not (support_add_checks' SIWES rule): why, not Restore
                     ? siwesSem ? <span key="a" className="sub2">{siwesDroppedWords(c.entry_type)}</span>
                     : <Btn key="a" kind="ghost" size="sm" disabled={busy} onClick={() => void openCourse("restore", c.offering_id, c.course_code, c.title, c.units)}>Restore</Btn>
-                    : (siwesSem || (c.entry_type !== "CARRYOVER" && c.entry_type !== "DEFERRED")) && !c.marked
-                      ? <Btn key="a" kind="ghost" size="sm" disabled={busy} onClick={() => void openCourse("drop", c.offering_id, c.course_code, c.title, c.units)}>Drop</Btn> : <span key="a" />) : <span key="a" />,
+                    : supportMayDrop(c, siwesSem)
+                      ? <Btn key="a" kind="ghost" size="sm" disabled={busy} onClick={() => void openCourse("drop", c.offering_id, c.course_code, c.title, c.units)}>Drop</Btn>
+                      // V791 round 2 (Q6): a course of a Summer registration is never dropped here (support_drop_checks refuses it, override or not)
+                      : summerCourse(c) ? <span key="a" className="sub2">{SUMMER_DESK_WORDS}</span> : <span key="a" />) : <span key="a" />,
                 ])} /> : <div className="sub2">Nothing registered yet for this semester.</div>}
                 {siwesSem ? (
                   <div className="sub2 mt-2">The Second Semester is the student&rsquo;s SIWES semester: it holds the SIWES course alone, registered on the student&rsquo;s SIWES page once its fee is paid and approved as it is made; it is not submitted here. Another course on it, a carry-over or deferred course included, is dropped here and waits for a later semester.</div>

@@ -37,6 +37,10 @@ public class AttributedTransactionManager extends JdbcTransactionManager {
     public static final String TRANSACTION_ATTRIBUTE = AttributedTransactionManager.class.getName() + ".transaction";
     /** 11 Nov 2026: the read limit placed on the request's latest transaction, in milliseconds; absent where none was placed */
     public static final String READ_LIMIT_ATTRIBUTE = AttributedTransactionManager.class.getName() + ".readLimitMs";
+    /** V791 (review P17): how a screen whose read can be narrowed tells the officer to narrow it, should the read limit stop it — a
+     *  String a controller sets on its request before the read; the problem's remedy then says it (the office: "You") instead of the
+     *  general "Narrow the list" */
+    public static final String READ_NARROWING_ATTRIBUTE = AttributedTransactionManager.class.getName() + ".readNarrowing";
 
     public AttributedTransactionManager(DataSource dataSource) {
         this(dataSource, 0);

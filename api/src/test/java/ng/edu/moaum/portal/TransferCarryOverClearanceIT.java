@@ -319,7 +319,7 @@ class TransferCarryOverClearanceIT {
         String registrar = officer("registrar", "IT1");
         // the report counts students by programme and course, and other tests' students of programme B may still owe XA1 (a swap with no
         // step-down, one unclassified): each of programme B's rows counts exactly the students the student's own reader says owe it
-        Map<String, Object> report = ok(it.get(registrar, u -> u.path("/api/v1/reports/carryovers").queryParam("session", w.cur()).build()));
+        Map<String, Object> report = ok(it.get(registrar, u -> u.path("/api/v1/reports/carryovers").queryParam("session", w.cur()).queryParam("refresh", true).build()));
         Map<String, Long> reported = new HashMap<>();
         ((List<Map<String, Object>>) report.get("rows")).stream().filter(r -> String.valueOf(r.get("programme")).equals(w.pbName()))
                 .forEach(r -> reported.put(String.valueOf(r.get("course")), ((Number) r.get("students")).longValue()));

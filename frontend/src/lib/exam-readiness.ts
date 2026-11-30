@@ -2,6 +2,8 @@
  * V640: examination readiness — the words, the columns each report carries, the drill-down from a figure to its students (and one
  * grouping down), the six reports of the package, and the quick presets. The server counts and lists; this only says it.
  */
+import { carryMark, carryStateOf } from "./carry-state.ts";
+
 export type Kind = "ok" | "warn" | "bad" | "info" | "grey";
 
 export interface ReadinessFigures {
@@ -93,6 +95,20 @@ export function drill(by: string, key: string, category: string): Record<string,
   return p;
 }
 
+/** V791 round 2 (Q16): the course view's registration, in words — "Registered", "Registered (carry-over)" for a carry-over the record
+ *  counts, "Registered (carry-over, not required)", "(carry-over, not owed now)", "(spillover course)", "(Summer course)" for one it does
+ *  not (reporting.exam_readiness sends 'CARRYOVER/<state>' for those), "Registered (<type>)" for another entry type, "Not registered" */
+export function courseRegistrationWord(r: Pick<ReadinessRow, "course_registered" | "course_entry_type">): string {
+  if (!r.course_registered) return "Not registered";
+  const t = r.course_entry_type ?? "";
+  if (!t || t === "CURRENT") return "Registered";
+  const [type, state] = t.split("/", 2);
+  if (type.toUpperCase() !== "CARRYOVER") return `Registered (${words(t)})`;
+  // a state this screen does not know is said in its own words, never read as a carry-over the record counts
+  const mark = state && !carryStateOf({ carry_state: state }) ? `carry-over, ${words(state).toLowerCase()}` : carryMark({ entry_type: "CARRYOVER", carry_state: state ?? null });
+  return `Registered (${mark ?? "carry-over"})`;
+}
+
 /** the columns of a student report, as the University's reports carry them (S/N comes first from the export itself) */
 export function columnsFor(category: string, course: boolean, amounts: boolean): [string, (r: ReadinessRow, ctx: { session: string; semester: number; course?: string }) => string | number][] {
   const base: [string, (r: ReadinessRow, ctx: { session: string; semester: number; course?: string }) => string | number][] = [
@@ -107,7 +123,7 @@ export function columnsFor(category: string, course: boolean, amounts: boolean):
     return [...base,
       ["Course", (_r, c) => c.course ?? ""],
       ["Fee Status", (r) => words(r.fee_status)],
-      ["Registration Status", (r) => r.course_registered ? `Registered${r.course_entry_type && r.course_entry_type !== "CURRENT" ? ` (${words(r.course_entry_type)})` : ""}` : "Not registered"],
+      ["Registration Status", (r) => courseRegistrationWord(r)],
       ["Examination Status", (r) => CATEGORY[r.readiness]?.[0] ?? words(r.readiness)],
     ];
   }

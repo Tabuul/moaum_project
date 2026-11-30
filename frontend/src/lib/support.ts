@@ -1,5 +1,6 @@
 /** Student record support for the ICT Support Desk (V334): the shapes the support desk's screens share. A CPO sees
  *  students within the scope of their postings and does only what the Head granted the posting. */
+import { mayDropStale } from "./carry-state.ts";
 
 export const CAPABILITIES: Record<string, [string, string]> = {
   VIEW_STUDENT: ["View student records", "The profile, the academic record, the registration, the history and the tickets of students within scope"],
@@ -90,10 +91,44 @@ export interface SupportAction {
 export interface CenterItem { code: string; label: string }
 /** one rule of the registration engine, judged for a course: what blocks, and whether a support override may set it aside */
 export interface Rule { ord: number; rule: string; label: string; passed: boolean; overridable: boolean; advisory: boolean; message: string }
+/** a rule of support_add_checks / support_drop_checks in words: its label (the code where none is sent) and the engine's message — the
+ *  database names the words `message`; a reader that looked for `detail` showed none (V791 round 1, P26: the Student edit page, where the
+ *  "not owed but no pass on record" refusal and the "passed at this sitting" words must reach the officer) */
+export function ruleWords(r: { rule?: string | null; label?: string | null; message?: string | null; detail?: string | null }): { name: string; words: string } {
+  return { name: r.label || r.rule || "", words: r.message ?? r.detail ?? "" };
+}
+
 export interface Checks { rules: Rule[]; course: { course_code: string; title: string; units: number; session: string; semester: number } | null; allowed: boolean; overridable: boolean; mayOverride: boolean }
 export interface CurrentCourse {
   offering_id: string; course_code: string; title: string; units: number; entry_type: string; kind: string; basis: string; level: number; semester: number; session: string;
   status: string; registered_at: string | null; support_override_at: string | null; support_override_reason: string | null; marked: boolean;
+  /** V791 round 1 (P12): a carry-over's state on the record now (registration.registration_carry_states) and how the course came on;
+   *  missing on an older answer, which offers no Drop for a carry-over, as before */
+  carry_state?: string | null; added_as?: string | null;
+  /** V791 round 2 (Q6): a course of a Summer registration (semester 3 of a Summer the student takes, registration.is_summer_for): decided
+   *  on the Summer Semester desk, never dropped by the office's door; missing on an older answer (then the database alone refuses it) */
+  summer?: boolean | null;
+}
+
+/** V791 round 2 (Q6): what ICT Support's profile and the Student edit page show in place of Drop / Remove for a Summer course — every drop
+ *  door refuses it (support_drop_checks' NOT_CARRYOVER, not overridable; student_drop): Not outstanding on the Summer Semester desk makes a
+ *  paid fee a Summer credit and withdraws the course */
+export const SUMMER_DESK_WORDS = "Decided on the Summer Semester desk";
+
+/** a course of a Summer registration, as the API says it (never guessed from the semester number: a third semester is the Summer only for
+ *  a student who takes one) */
+export const summerCourse = (c: { summer?: boolean | null }) => c.summer === true;
+
+/** whether ICT Support's current registration draws Drop for a course (support_drop_checks judges every drop again, and refuses what it
+ *  must): never one with a mark recorded (examination history), never a course of a Summer registration (V791 round 2, Q6: decided on the
+ *  Summer Semester desk); in the SIWES semester any course; otherwise a course that is not a carry-over or deferred course — and, V791
+ *  round 1 (P12), a carry-over the record no longer owes that the office drop takes (cleared by a pass before the registration, or by a
+ *  transfer: lib/carry-state mayDropStale), such as one placed on a ticket and passed since */
+export function supportMayDrop(c: Pick<CurrentCourse, "entry_type" | "marked" | "carry_state" | "added_as" | "summer">, siwesSemester: boolean): boolean {
+  if (c.marked || summerCourse(c)) return false;
+  if (siwesSemester) return true;
+  if (c.entry_type !== "CARRYOVER" && c.entry_type !== "DEFERRED") return true;
+  return c.entry_type === "CARRYOVER" && mayDropStale({ carry_state: c.carry_state ?? null, added_as: c.added_as ?? null });
 }
 export interface CurrentRegistration { registration: { id: string; status: string; level: number; submitted_at: string | null; approved_at: string | null; returned_comment: string | null; units: number } | null; courses: CurrentCourse[] }
 export interface PaymentRow {

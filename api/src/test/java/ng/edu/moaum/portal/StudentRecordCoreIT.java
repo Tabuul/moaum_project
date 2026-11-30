@@ -29,9 +29,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 @SuppressWarnings({"rawtypes", "unchecked"})
 class StudentRecordCoreIT {
 
-    /** the dashboard's panels: in the full record, never in the core */
+    /** the dashboard's panels: in the full record, never in the core (V791: the current semester's owed carry-overs, registeredCarryOvers) */
     static final List<String> PANELS = List.of("fees", "windows", "gpa", "cgpa", "standing", "probation", "carryovers", "registration",
-            "notices", "graduation", "academic");
+            "registeredCarryOvers", "notices", "graduation", "academic");
 
     @Value("${local.server.port}")
     int port;

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NO_FILTER, OWED, STATUS_KIND, STATUS_WORD, attemptCode, attemptWord, attemptsWords, carryOversOffMenu, carrySummary, filterRows, groupRows, historyByCourse, levelsOf, openingView, outcomeWords, RESULT_WORD, selection, tickable, type CarryRow, type HistoryRow } from "./carry-over.ts";
+import { NO_FILTER, NO_RESULT_HEADING, NO_RESULT_ON_PORTAL, OWED, STATUS_KIND, STATUS_WORD, owedCount, pickerSections, statusKind, statusWord, attemptCode, attemptWord, attemptsWords, carryOversOffMenu, carrySummary, filterRows, groupRows, historyByCourse, levelsOf, openingView, outcomeWords, RESULT_WORD, selection, tickable, type CarryRow, type HistoryRow,
+  CLEARED_COURSES_WORDS, NOTHING_CARRIED_WORDS, NO_CARRY_OVER_STAFF, RESULT_KIND, nowWords, passedBeforeLastFail, resultKind, resultWord } from "./carry-over.ts";
 
 const row = (code: string, level: number, sem: number, status: CarryRow["status"], extra: Partial<CarryRow> = {}): CarryRow => ({
   course_id: `id-${code}`, course_code: code, shown_code: code, title: `Title ${code}`, units: 3, level, course_semester: sem, both_semesters: false,
@@ -144,4 +145,94 @@ test("V789 (C10): a carry-over on the draft that today's menu no longer lists is
   ];
   assert.deepEqual(carryOversOffMenu(entries, new Set(["o711", "o770"])).map((x) => x.offeringId), ["o701", "o720"]);
   assert.deepEqual(carryOversOffMenu(null, new Set()), []);
+});
+
+/* ── V791: "Only outstanding (N)" counts the courses the record owes; those with no result on the portal are listed apart ── */
+
+test("V791: only outstanding counts the courses the record owes, never one with no result on the portal", () => {
+  assert.deepEqual(OWED, ["OUTSTANDING"]);
+  assert.deepEqual(NO_RESULT_ON_PORTAL, ["NO_RESULT", "NO_RECORD"]);
+  assert.equal(owedCount(rows), 2);
+  // the view still lists them (under their own heading), so a student whose result is on the old portal finds them
+  assert.deepEqual(filterRows(rows, NO_FILTER).map((r) => r.course_code), ["CSC 101", "MTH 102", "GST 101", "CSC 202", "CSC 302"]);
+  assert.equal(owedCount(rows.filter((r) => r.status !== "OUTSTANDING")), 0);
+  assert.equal(NO_RESULT_HEADING, "No result on the portal — add it only if you did not pass it");
+});
+
+test("V791: the shown rows split into the courses owed and, apart, those with no result on the portal, each grouped by level and semester", () => {
+  const s = pickerSections(filterRows(rows, NO_FILTER));
+  assert.deepEqual(s.main.map((g) => [g.level, g.semesters.map((x) => x.rows.map((r) => r.course_code))]), [[100, [["CSC 101"], ["MTH 102"]]]]);
+  assert.deepEqual(s.noResult.map((g) => [g.level, g.semesters.map((x) => x.rows.map((r) => r.course_code))]), [[100, [["GST 101"]]], [200, [["CSC 202"]]], [300, [["CSC 302"]]]]);
+  assert.equal(s.noResultCount, 3);
+  // every earlier course: the cleared and registered ones stay in the main list, the no-result ones apart
+  const all = pickerSections(filterRows(rows, { ...NO_FILTER, view: "ALL" }));
+  assert.deepEqual(all.main.flatMap((g) => g.semesters.flatMap((x) => x.rows.map((r) => r.course_code))), ["CSC 101", "MTH 102", "CSC 201", "CSC 301"]);
+  assert.equal(all.noResultCount, 3);
+  assert.deepEqual(pickerSections([]), { main: [], noResult: [], noResultCount: 0 });
+});
+
+test("V791: a status the screen does not know is shown in its own words, never as another", () => {
+  assert.equal(statusWord("OUTSTANDING"), "CARRY-OVER");
+  assert.equal(statusWord("RETAKE_PENDING"), "RETAKE PENDING");
+  assert.equal(statusKind("RETAKE_PENDING"), "grey");
+  assert.equal(statusKind("CLEARED"), "ok");
+});
+
+test("V791 round 2 (Q12): a retake held for the Senate or exempted is never 'Failed' — pending is told apart from a failure", () => {
+  const held: HistoryRow = { course_code: "ZHL 701", title: "Held", session: "1792/1793", semester: 1, grade: null, result: "HELD", owed: false };
+  const exempted: HistoryRow = { ...held, result: "EXEMPTED" };
+  assert.equal(attemptWord(held), "1792/1793 semester 1 — Held for the Senate, result pending");
+  assert.equal(attemptWord(exempted), "1792/1793 semester 1 — Exempted, not a pass");
+  assert.equal(resultKind("HELD"), "info");
+  assert.equal(resultKind("EXEMPTED"), "grey");
+  assert.notEqual(RESULT_KIND.HELD, "bad");
+  assert.notEqual(RESULT_KIND.EXEMPTED, "bad");
+  // a published F and an absence stay FAILED, in red
+  assert.equal(resultKind("FAILED"), "bad");
+  // a result this screen does not know: its own words, grey — never "Failed", never red
+  assert.equal(resultWord("SOMETHING_NEW"), "Something new");
+  assert.equal(resultKind("SOMETHING_NEW"), "grey");
+  assert.equal(attemptWord({ ...held, result: "SOMETHING_NEW" as HistoryRow["result"] }), "1792/1793 semester 1 — Something new");
+  assert.equal(resultWord(null), "—");
+});
+
+test("V791 round 2 (Q12): the export's 'Now' is the course's — a held, exempted or awaited retake of a course still owed reads 'Carry-over'", () => {
+  const rows: HistoryRow[] = [
+    // the course failed and owed; its retake held for the Senate (the attempt itself is not owed: carryover_history's owed is per attempt)
+    { course_code: "ZHL 701", title: "Held", session: "1791/1792", semester: 1, grade: "F", result: "FAILED", owed: true },
+    { course_code: "ZHL 701", title: "Held", session: "1792/1793", semester: 1, grade: null, result: "HELD", owed: false },
+    { course_code: "ZHL 702", title: "Awaited", session: "1791/1792", semester: 1, grade: "F", result: "FAILED", owed: true },
+    { course_code: "ZHL 702", title: "Awaited", session: "1792/1793", semester: 1, grade: null, result: "AWAITED", owed: false },
+    // passed since; cleared by a transfer
+    { course_code: "ZHL 703", title: "Passed", session: "1791/1792", semester: 1, grade: "F", result: "FAILED", owed: false },
+    { course_code: "ZHL 703", title: "Passed", session: "1792/1793", semester: 1, grade: "C", result: "PASSED", owed: false },
+    { course_code: "ZHL 704", title: "Transfer", session: "1791/1792", semester: 2, grade: "F", result: "FAILED", owed: false, cleared_by: "TCL/2026/000003" },
+  ];
+  const now = nowWords(rows);
+  assert.deepEqual(rows.map(now), ["Carry-over", "Carry-over", "Carry-over", "Carry-over", "Cleared", "Cleared", "Cleared by transfer TCL/2026/000003"]);
+  assert.deepEqual(nowWords([])(rows[0]), "Cleared");
+});
+
+test("V791 round 2 (Q19): a pass at any sitting clears the course, before or after a fail — the page never says 'a later pass'", () => {
+  // the old portal's 5 + 5: a pass (A), then a fail (F) — cleared by rule A, and the page says so
+  const aThenF = historyByCourse([
+    { course_code: "ZPC 761", title: "Passed then failed", session: "2023/2024", semester: 1, grade: "A", result: "PASSED", owed: false },
+    { course_code: "ZPC 761", title: "Passed then failed", session: "2024/2025", semester: 1, grade: "F", result: "FAILED", owed: false },
+  ])[0];
+  assert.equal(passedBeforeLastFail(aThenF), "Passed 2023/2024 semester 1; a later fail does not make it a carry-over again (the Academic Office reviews it)");
+  // the rows may arrive in any order: the sittings decide
+  assert.equal(passedBeforeLastFail({ owed: false, attempts: [...aThenF.attempts].reverse() }), passedBeforeLastFail(aThenF));
+  // failed, then passed: the usual clearance, nothing more to say; F, pass, F names the pass before the last fail
+  assert.equal(passedBeforeLastFail(historyByCourse(history)[1]), null);
+  assert.equal(passedBeforeLastFail({ owed: false, attempts: [
+    { session: "2023/2024", semester: 1, result: "FAILED" }, { session: "2023/2024", semester: 2, result: "PASSED" }, { session: "2024/2025", semester: 1, result: "FAILED" },
+    { session: "2025/2026", semester: 1, result: "REGISTERED" }] }), "Passed 2023/2024 semester 2; a later fail does not make it a carry-over again (the Academic Office reviews it)");
+  // a course owed, or never passed, says nothing
+  assert.equal(passedBeforeLastFail(historyByCourse(history)[0]), null);
+  assert.equal(passedBeforeLastFail({ owed: false, attempts: [] }), null);
+  // the page's words: a pass at any sitting settles a fail, whichever came first
+  for (const w of [NOTHING_CARRIED_WORDS, CLEARED_COURSES_WORDS, NO_CARRY_OVER_STAFF]) assert.doesNotMatch(w, /later pass|passed since|Failed before/, w);
+  assert.match(NOTHING_CARRIED_WORDS, /A pass at any sitting, before or after the fail, settles it\./);
+  assert.equal(CLEARED_COURSES_WORDS, "Passed at a sitting: no longer a carry-over");
+  assert.equal(NO_CARRY_OVER_STAFF, "No carry-over: no published failure in a course not passed at any sitting.");
 });

@@ -28,6 +28,10 @@ export interface SheetRow {
 export interface MarkRow {
   student_id: string; matric_no: string | null; jamb_no: string | null; full_name: string; sex: string | null; programme_code: string; programme: string;
   dept_code: string; faculty_code: string; level: number | null; registration_status: string; entry_type: string | null; eligible: boolean; eligibility: string;
+  /** V791 round 1 (P8): a carry-over's state on the record now (assessment.attendance_list's carry_state, from
+   *  registration.registration_carry_states; null for any other course); missing on an older answer (the entry type alone is read, as
+   *  before) — read with lib/carry-state carryMark */
+  carry_state?: string | null;
   attendance: string | null; source: string | null; sheet_reference: string | null; invigilator: string | null; reason: string | null;
   recorded_at: string | null; verified_at: string | null;
 }

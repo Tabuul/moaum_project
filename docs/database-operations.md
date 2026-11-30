@@ -139,6 +139,20 @@ to 50,000 rows for an export.
 | Hostel allocations, Clearance, GST and EPS permits | their own tables |
 | Published results | the result system, for a programme, a department and level, or a student |
 
+**Carry-overs, a heavy field (V791).** On *Course registrations*, *Carry-overs* counts the carry-overs a registration carries as the
+record reads them now (owed, passed at that sitting or after it, declared: `registration.registration_carry_states`, read
+registration by registration; [passed-carry-over.md](passed-carry-over.md)). A page on screen reads it for its rows only, so the
+column is shown freely. Used as a condition, the sort, the group or its sum, or a column of an export (more than 1,000 rows), it would
+be read for every registration of the session first, so it needs the query narrowed: a condition on the programme, the department,
+the matriculation or the JAMB number, named (`eq`) or among at most ten (`in`), or an office bound to a department or a programme.
+Otherwise the definition is refused, when it is run, saved or issued (QUERY_NARROW: "Carry-overs are read registration by
+registration: add a condition on the programme, the department or the student to filter, sort, add up or export them."). The
+sources' description marks the field `heavy`, and the query builder offers it to sort, group or add up by only once the query is
+narrowed, and says why before it is run. *Carry-over entries (as registered)* (`carryover_entries`) is the stored count of the
+carry-over entries standing on the registration, whatever their state, free to filter, sort, add up and export. (Over a session it
+was a sub-second stored count before V791; read by the state over a registration season it ran past the portal's 90-second read
+limit.)
+
 Natural-language querying was not built, because the portal had none to integrate.
 
 ## 5. Saved and shared reports, the log, the references

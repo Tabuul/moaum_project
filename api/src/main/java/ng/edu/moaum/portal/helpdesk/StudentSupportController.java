@@ -21,7 +21,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import ng.edu.moaum.portal.auth.PasswordResetService;
+import ng.edu.moaum.portal.shared.DeadlockRetry;
 import ng.edu.moaum.portal.shared.DomainRuleViolation;
 import ng.edu.moaum.portal.shared.FileObjects;
 import ng.edu.moaum.portal.shared.GstEpsExplain;
@@ -68,6 +71,8 @@ class StudentSupportController {
     private static final Set<String> ESCALATE_TO = Set.of("bursar", "ict", "records", "academic", "registrar");
 
     private final JdbcClient jdbc;
+    /** the registration doors' own transaction, run again whole on a passing clash (DeadlockRetry) */
+    private final TransactionTemplate tx;
     private final StudentService students;
     private final StudentPortalService portal;
     private final StudentAuthService studentAuth;
@@ -77,7 +82,8 @@ class StudentSupportController {
     private final TicketNotifier notifier;
 
     StudentSupportController(JdbcClient jdbc, StudentService students, StudentPortalService portal, StudentAuthService studentAuth, PasswordResetService resets,
-                             FileObjects files, SupportAccess support, TicketNotifier notifier) {
+                             FileObjects files, SupportAccess support, TicketNotifier notifier, PlatformTransactionManager transactions) {
+        this.tx = new TransactionTemplate(transactions);
         this.jdbc = jdbc;
         this.students = students;
         this.portal = portal;
@@ -442,15 +448,28 @@ class StudentSupportController {
                   FROM registration.course_registration r WHERE r.student_id = :s AND r.session = :ses AND r.semester = :sem
                 """).param("s", id).param("ses", session).param("sem", semester).query().listOfRows().stream().findFirst().orElse(null);
         out.put("registration", reg);
+        // V791 (review P12): a carry-over with what it is now (carry_state, registration.registration_carry_states read once for the
+        // registration; null for any other entry) and how it came (added_as: null for one the results placed, V611's marker for one the
+        // student declared) — so the desk can offer Drop for a carry-over the student is told to ask ICT Support to take off. V791 (review
+        // Q6): and whether it is a Summer course (summer: every course of a Summer registration — semester 3 of a Summer the student takes,
+        // registration.is_summer_for), which only the Summer Semester desk decides: the database refuses its drop here (support_drop_checks)
         out.put("courses", reg == null ? List.of() : jdbc.sql("""
+                WITH cs AS MATERIALIZED (
+                        SELECT x.offering_id, x.carry_state FROM registration.registration_carry_states(:r) x
+                         WHERE EXISTS (SELECT 1 FROM registration.entry ce WHERE ce.registration_id = :r AND ce.entry_type = 'CARRYOVER')),
+                     sm AS MATERIALIZED (
+                        SELECT (sr.semester = 3 AND coalesce(registration.is_summer_for(sr.student_id, sr.session, 3), false)) AS summer
+                          FROM registration.course_registration sr WHERE sr.id = :r)
                 SELECT e.offering_id, o.course_code, c.title, e.units, e.entry_type, c.kind, coalesce(e.basis, c.kind) AS basis, c.level, o.semester, o.session,
                        e.status, coalesce(r.approved_at, r.submitted_at) AS registered_at, e.support_override_at, e.support_override_reason,
-                       EXISTS (SELECT 1 FROM assessment.score sc JOIN assessment.score_sheet sh ON sh.id = sc.sheet_id WHERE sc.student_id = r.student_id AND sh.offering_id = e.offering_id) AS marked
+                       EXISTS (SELECT 1 FROM assessment.score sc JOIN assessment.score_sheet sh ON sh.id = sc.sheet_id WHERE sc.student_id = r.student_id AND sh.offering_id = e.offering_id) AS marked,
+                       cs.carry_state, e.added_as, coalesce((SELECT sm.summer FROM sm), false) AS summer
                   FROM registration.entry e
                   JOIN registration.course_registration r ON r.id = e.registration_id
                   JOIN catalogue.offering o ON o.id = e.offering_id
                   JOIN catalogue.course c ON c.code = o.course_code
                   LEFT JOIN people.student s ON s.id = r.student_id
+                  LEFT JOIN cs ON e.entry_type = 'CARRYOVER' AND cs.offering_id = e.offering_id
                  WHERE e.registration_id = :r
                  ORDER BY (e.status = 'DROPPED'), o.course_code
                 """).param("r", reg.get("id")).query().listOfRows());
@@ -574,10 +593,17 @@ class StudentSupportController {
         return support.json().readValue(spec.query(String.class).single(), Map.class);
     }
 
+    /** V791 (review Q9): an act on the registration runs in a transaction of its own that a passing clash — a deadlock, a serialization
+     *  failure, a lock not had in time — runs again whole (DeadlockRetry), as the student's own doors are: the officer sees the answer,
+     *  not "deadlock detected". The submission takes the registration before its entries, as the carry-over re-check and the
+     *  reconciliation's apply do (V791), so they no longer meet; this is the door's own guard for any other clash. */
     @PostMapping("/students/{id}/registration/{verb}")
     @PreAuthorize(AGENTS)
-    @Transactional
     Map<String, Object> registrationAct(Authentication auth, @PathVariable UUID id, @PathVariable String verb, @Valid @RequestBody RegIn body) {
+        return DeadlockRetry.inTransaction(tx, () -> registrationActOnce(auth, id, verb, body));
+    }
+
+    private Map<String, Object> registrationActOnce(Authentication auth, UUID id, String verb, RegIn body) {
         SupportAccess.Access a = support.on(auth, id);
         can(a, "MANAGE_REGISTRATION");
         String v = verb.toLowerCase();

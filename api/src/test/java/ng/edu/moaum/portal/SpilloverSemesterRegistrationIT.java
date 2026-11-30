@@ -258,6 +258,8 @@ class SpilloverSemesterRegistrationIT {
         assertThat(types).containsExactly("ZQS 511:CARRYOVER/CARRY_OVER_DECLARED", "ZQS 512:CARRYOVER/CARRY_OVER_DECLARED");
         Map<String, Object> first = semester(token, 1);
         assertThat(num(first.get("registeredCourses"))).isEqualTo(2);
+        // V791 (review Q13): of them, the carry-overs no longer required (none here: both declared) — passed through as the panel says
+        assertThat(num(first.get("notRequiredCourses"))).isZero();
         assertThat(first).containsEntry("registered", true).containsEntry("status", "PAYMENT_REQUIRED");
         assertThat(num(first.get("owed"))).isEqualTo(70000);
     }

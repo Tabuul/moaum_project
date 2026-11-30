@@ -29,7 +29,9 @@ Nothing here creates a student, changes a registration or touches a result.
   - DEPARTMENTAL: the student's own department;
   - FACULTY: another department of the student's faculty;
   - OTHER: a department of another faculty;
-- the curriculum (BMAS or CCMAS) and carry-over;
+- the curriculum (BMAS or CCMAS) and carry-over (since V791, `carry_over` is a carry-over the record counts, read by its state, with
+  the state in a last column `carry_state`: a carry-over no longer required, not owed now, a Summer or a spillover course is not one,
+  [passed-carry-over.md](passed-carry-over.md));
 - whether the student holds what the paper asks: the GST & EPS permit for a GST or EPS course, the examination card for any other.
 
 Dropped and withdrawn courses are left out unless asked for.
@@ -38,6 +40,9 @@ Dropped and withdrawn courses are left out unless asked for.
 - faculty, department, programme and level;
 - course (by its key or the code shown) and class (`offering`);
 - category, including CARRY_OVER and OTHER_COURSES (every course that is not GST or EPS, as the prompt's "other course registration report" asks);
+- type (V663): CURRENT or CARRY_OVER beside the category; since V791 also NOT_REQUIRED, the three dividing the rows: CARRY_OVER a
+  carry-over the record counts, NOT_REQUIRED a course registered as a carry-over that it no longer counts, CURRENT a course not
+  registered as a carry-over (anything else is refused, `REPORT_TYPE`);
 - the GST or EPS office's own courses, and curriculum;
 - sex (M, F, or U for not stated) and registration status;
 - card or permit held;
@@ -93,7 +98,7 @@ The list is kept as it was printed (`assessment.exam_attendance_sheet.list`).
 - the University's letterhead;
 - ATTENDANCE SHEET REFERENCE in a band at the top of every page;
 - the facts: faculty, department, programme, course code, title and unit, level, session, semester, examination date, time and venue, a line for the examiner or invigilator, the students listed;
-- the list: S/N, matriculation number, name, programme, level (C/O for a carry-over), card or permit (NO CARD or NO PERMIT in red), a large signature column, attendance status and invigilator remarks;
+- the list: S/N, matriculation number, name, programme, level (C/O for a carry-over; since V791 only for one the student owes or sits, the issued sheet's `carryOver` read by the state), card or permit (NO CARD or NO PERMIT in red), a large signature column, attendance status and invigilator remarks;
 - the table header repeated on every page;
 - the MANUAL / LATE REGISTRATION ATTENDANCE section with the University's wording and blank rows tall enough for handwriting: S/N, name written by student, matric / JAMB number, programme, level, signature, reason / remark, verified;
 - the totals and the INVIGILATOR SIGNATURE, DATE, EXAM OFFICER and SIGNATURE lines.

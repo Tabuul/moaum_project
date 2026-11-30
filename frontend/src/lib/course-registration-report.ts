@@ -2,6 +2,8 @@
  *  figures, read from /api/v1/reports/course-registrations; the attendance sheets issued from it. Pure helpers: the query a view
  *  sends, the words a code prints as, the columns an export writes. */
 
+import { carryMark } from "./carry-state.ts";
+
 export interface RegRow {
   student_id: string; matric_no: string | null; jamb_no: string | null; full_name: string; sex: string | null;
   faculty_code: string; faculty: string; dept_code: string; department: string; programme_code: string; programme: string;
@@ -11,6 +13,34 @@ export interface RegRow {
   units: number; category: string; course_kind: string | null; curriculum: string | null; course_dept: string | null;
   entry_type: string | null; entry_status: string | null; carry_over: boolean; added_as: string | null;
   holds_card: boolean; holds_permit: boolean; eligible: boolean; fees_paid?: boolean | null;
+  /** V791 round 1 (P8): a carry-over's state on the record now (carry_over then counts only one the student owes or sits); missing on an
+   *  older answer */
+  carry_state?: string | null;
+}
+
+/** the type of a row: "CARRY-OVER" for a carry-over the student owes or sits, the state's words for one on the registration but not
+ *  required ("CARRY-OVER, NOT REQUIRED", "CARRY-OVER, NOT OWED NOW", "SPILLOVER COURSE", "SUMMER COURSE"), else "CURRENT". V791 round 2
+ *  (Q15): a course not registered as a carry-over is "CURRENT" whatever else is sent — the Type filter's CURRENT (reporting.
+ *  course_registration_rows: entry_type <> 'CARRYOVER'), so a row the filter returns as Current is never typed otherwise. */
+export function rowType(r: Pick<RegRow, "entry_type" | "carry_over" | "carry_state">): string {
+  if (r.carry_over) return "CARRY-OVER";
+  if (r.entry_type && r.entry_type.toUpperCase() !== "CARRYOVER") return "CURRENT";
+  return r.carry_state ? (carryMark({ entry_type: r.entry_type, carry_state: r.carry_state }) ?? "current").toUpperCase() : "CURRENT";
+}
+
+/** V791 round 2 (Q15): the Type filter, three ways that partition the rows (contract Revision 4): CARRY_OVER — a carry-over the record
+ *  counts (owed, passed at this sitting, passed or cleared by a transfer after it, declared); NOT_REQUIRED — a course registered as a
+ *  carry-over that is not counted (not required, not owed now, a spillover or a Summer course); CURRENT — a course not registered as a
+ *  carry-over. The words of each, as the select and an export's facts say them. */
+export const TYPE_FILTERS: [string, string][] = [
+  ["CURRENT", "Current"], ["CARRY_OVER", "Carry-over"], ["NOT_REQUIRED", "Carry-over not required, Summer or spillover"],
+];
+export const TYPE_WORD: Record<string, string> = Object.fromEntries(TYPE_FILTERS);
+
+/** the Type filter a row falls under, as the server's filter reads it */
+export function rowFilterType(r: Pick<RegRow, "entry_type" | "carry_over">): "CURRENT" | "CARRY_OVER" | "NOT_REQUIRED" {
+  if (r.carry_over) return "CARRY_OVER";
+  return (r.entry_type ?? "").toUpperCase() === "CARRYOVER" ? "NOT_REQUIRED" : "CURRENT";
 }
 
 export interface RegPage { session: string; semester: number | null; page: number; size: number; total: number; scope: ReportScope; rows: RegRow[] }
@@ -30,7 +60,7 @@ export interface CourseRow {
 
 export interface RegFilters {
   category: string; curriculum: string; sex: string; reg: string; eligible: string; course: string; offering: string; q: string; from: string; to: string; dropped: boolean;
-  /** V663: CURRENT or CARRY_OVER, beside the category (CARRY-OVER + GST) */
+  /** V663: CURRENT or CARRY_OVER, beside the category (CARRY-OVER + GST); V791 round 2 (Q15): or NOT_REQUIRED */
   type: string;
 }
 
@@ -83,7 +113,7 @@ export function readFilters(params: Record<string, string | string[] | undefined
     from: date(s("from")),
     to: date(s("to")),
     dropped: s("dropped") === "1",
-    type: pick(s("type").replace("-", "_"), ["CURRENT", "CARRY_OVER"]),
+    type: pick(s("type").replace(/-/g, "_"), TYPE_FILTERS.map(([k]) => k)),
   };
 }
 
@@ -115,7 +145,7 @@ export function regQuery(scope: { session: string; sem: string; fac: string; dep
 export function filterLines(f: RegFilters): [string, string][] {
   const out: [string, string][] = [];
   if (f.category) out.push(["Category", CATEGORY_WORD[f.category] ?? f.category]);
-  if (f.type) out.push(["Type", f.type === "CARRY_OVER" ? "Carry-over" : "Current"]);
+  if (f.type) out.push(["Type", TYPE_WORD[f.type] ?? words(f.type)]);
   if (f.curriculum) out.push(["Curriculum", f.curriculum]);
   if (f.sex) out.push(["Sex", SEX_WORD[f.sex] ?? f.sex]);
   if (f.reg) out.push(["Registration", words(f.reg)]);
@@ -152,7 +182,7 @@ export const ROW_COLUMNS: [string, (r: RegRow) => string | number][] = [
   ["Course Type", (r) => r.course_kind ?? ""],
   ["Category", (r) => CATEGORY_WORD[r.category] ?? words(r.category)],
   ["Curriculum", (r) => r.curriculum ?? ""],
-  ["Type", (r) => (r.carry_over ? "CARRY-OVER" : "CURRENT")],
+  ["Type", (r) => rowType(r)],
   ["Registration Status", (r) => words(r.registration_status)],
   ["Submitted", (r) => (r.submitted_at ? new Date(r.submitted_at).toLocaleDateString("en-GB") : "")],
   ["Approved", (r) => (r.approved_at ? new Date(r.approved_at).toLocaleDateString("en-GB") : "")],

@@ -4,6 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import ng.edu.moaum.portal.shared.FigureCache;
 import ng.edu.moaum.portal.shared.OfficeScope;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -42,10 +43,12 @@ class ReportsController {
 
     private final JdbcClient jdbc;
     private final OfficeScope scope;
+    private final FigureCache figures;
 
-    ReportsController(JdbcClient jdbc, OfficeScope scope) {
+    ReportsController(JdbcClient jdbc, OfficeScope scope, FigureCache figures) {
         this.jdbc = jdbc;
         this.scope = scope;
+        this.figures = figures;
     }
 
     /* ── a Dean or Head of Department reads the same returns, scoped to their faculty or department ── */
@@ -145,68 +148,137 @@ class ReportsController {
         return withScope(out, sc);
     }
 
-    /** Outstanding carryovers, as at now: for every active student, a course whose LATEST published attempt is
-     *  an F is still carried; grouped by faculty, programme and course so the office sees the re-sit load. Set-based
-     *  (one pass over published sheets), not per-student. V789: nor a course a transfer cleared (registration.cleared_carryover_set:
-     *  the whole course, or a last failure before the transfer's effective period), as registration.carryovers reads it. */
+    /** Outstanding carryovers, as at now: for every active student (ACTIVE or on PROBATION), each course registration.carryovers owes,
+     *  grouped by faculty, programme and course so the office sees the re-sit load. V791: the report reads the rule itself — it once had
+     *  its own copy (a course's latest published attempt an F), which a pass before a later F, a pass under a twin or alias code and a
+     *  transfer clearance each read differently. Review P18: one set read, registration.carryover_pairs — the owed (student, course)
+     *  pairs of a department's (or, with none named, every department's) active students in one pass over the sheets, with the title
+     *  and units of the attempt as registration.carryovers gives them; db/check.sql proves it equal to registration.carryovers course
+     *  by course (the elective test included: the entry's basis first, then the structure, then the course's kind — review P7). The
+     *  University-wide reading takes about half a minute on the live-shaped copy when the machine is quiet and a minute or more under
+     *  load, so the figures are kept (FigureCache: given at once for five minutes, then given while a newer one is worked out behind
+     *  them, within the hour) and the answer says when they were worked out ({@code at}); {@code refresh=true} asks for a new reading.
+     *  Review Q4: every office that is not a department's — the University's offices and every Dean and Faculty Officer — shares ONE
+     *  University-wide reading (a faculty's rows and totals are taken from it: once each faculty read the whole University for itself),
+     *  a department office reads its department alone, and the readings run on FigureCache's pool of slow figures, never the shared one
+     *  the home pages' figures wait on. A request waits at most a minute for a reading being worked out: past it the answer is the
+     *  figures kept, if any are under the hour, with {@code refreshing} true (review Q18: a refresh too), else 503
+     *  CARRYOVER_REPORT_PREPARING with Retry-After; the reading goes on behind and is kept. The response is as it was — rows {faculty,
+     *  programme, course, title, units, students}, totals.students (the course-student pairs carried) and distinctStudents — plus
+     *  {@code at} and {@code refreshing}. */
     @GetMapping("/carryovers")
     @PreAuthorize(ENROLMENT_READERS)
-    @Transactional(readOnly = true)
-    Map<String, Object> carryovers(@RequestParam String session) {
-        String cte = """
-                WITH attempts AS (
-                    SELECT r.student_id, c.code AS course, c.title, e.units, r.session AS ses, r.semester AS sem,
-                           -- V422, V666: a recorded absence is an F, as registration.carryovers reads it
-                           CASE WHEN ls.outcome = 'ABSENT' THEN 0 ELSE ls.points END AS points,
-                           p.name AS programme, f.name AS faculty
-                      FROM registration.course_registration r
-                      JOIN registration.entry e ON e.registration_id = r.id AND e.status IN ('REGISTERED','APPROVED')
-                      JOIN catalogue.offering o ON o.id = e.offering_id
-                      JOIN catalogue.course c ON c.code = o.course_code
-                      JOIN LATERAL assessment.course_final(r.student_id, o.id) ls ON ls.stage = 'PUBLISHED'
-                      JOIN people.student s ON s.id = r.student_id AND s.status IN ('ACTIVE','PROBATION')
-                      JOIN ref.programme p ON p.code = s.programme_code
-                      JOIN ref.faculty f ON f.code = p.faculty_code
-                     WHERE r.status IN ('APPROVED','LOCKED') AND ls.outcome IN ('GRADED', 'ABSENT')
-                ),
-                latest AS (
-                    SELECT DISTINCT ON (student_id, course) student_id, course, title, units, points, programme, faculty, ses, sem
-                      FROM attempts ORDER BY student_id, course, ses DESC, sem DESC
-                )
-                """;
-        OfficeScope.ReportScope sc = scope.reportScope();
-        String scopeWhere = sc == null ? "" : sc.departmentName() != null ? " AND programme = ANY(:progs::text[])" : " AND faculty = :fac";
-        var rowsQ = jdbc.sql(cte + """
-                SELECT faculty, programme, course, title, max(units) AS units, count(*) AS students
-                  FROM latest WHERE points = 0 AND NOT registration.is_elective_for(student_id, course)""" + CLEARED + scopeWhere + """
-
-                 GROUP BY faculty, programme, course, title
-                 ORDER BY faculty, programme, course
-                """);
-        var tallyQ = jdbc.sql(cte + """
-                SELECT count(*) AS carried, count(DISTINCT student_id) AS students
-                  FROM latest WHERE points = 0 AND NOT registration.is_elective_for(student_id, course)""" + CLEARED + scopeWhere);
-        if (sc != null && sc.departmentName() != null) {
-            // a Postgres array literal, each name quoted (a programme name may carry a comma)
-            String progs = sc.programmeNames().stream()
-                    .map(n -> "\"" + n.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
-                    .collect(java.util.stream.Collectors.joining(",", "{", "}"));
-            rowsQ = rowsQ.param("progs", progs); tallyQ = tallyQ.param("progs", progs);
-        } else if (sc != null) {
-            rowsQ = rowsQ.param("fac", sc.facultyName()); tallyQ = tallyQ.param("fac", sc.facultyName());
-        }
-        List<Map<String, Object>> rows = rowsQ.query().listOfRows();
-        Map<String, Object> tally = tallyQ.query().singleRow();
-        Map<String, Object> totals = Map.of("students", tally.getOrDefault("carried", 0L), "units", "");
-        return withScope(Map.of("session", session, "rows", rows, "totals", totals,
-                "distinctStudents", tally.getOrDefault("students", 0L)), sc);
+    Map<String, Object> carryovers(@RequestParam String session, @RequestParam(defaultValue = "false") boolean refresh) {
+        return carryoversFor(session, refresh, scope.reportScope());
     }
 
-    /** V789: a course a transfer cleared is not carried (the coverage predicate of registration.carryover_attempts) */
-    private static final String CLEARED = """
+    /** the carry-over report for a scope (null: the University; a faculty or a department office's own) */
+    Map<String, Object> carryoversFor(String session, boolean refresh, OfficeScope.ReportScope sc) {
+        // a department office reads its department; every other office (a faculty office too) the one University reading, a faculty
+        // office then keeping its faculty's rows and totals; an office bound to nothing (__none__) reads nothing
+        boolean departmentOffice = sc != null && sc.departmentName() != null;
+        String dept = departmentOffice ? sc.departmentCode() : null;
+        String fac = sc == null || departmentOffice ? null : sc.facultyCode();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("session", session);
+        if (NONE.equals(dept) || NONE.equals(fac)) {
+            out.put("rows", List.of());
+            out.put("totals", Map.of("students", 0L, "units", ""));
+            out.put("distinctStudents", 0L);
+            out.put("at", java.time.Instant.now());
+            out.put("refreshing", false);
+            return withScope(out, sc);
+        }
+        // kept a few minutes for the scope; a request waits at most CARRYOVER_WAIT for a new reading, which goes on behind it if longer
+        FigureCache.Answer<CarryOverFigures> a = figures.getWithin(java.util.Arrays.asList("carryover-report", dept), refresh, CARRYOVER_WAIT,
+                () -> carryOverFigures(dept));
+        if (a == null) {
+            throw new FigureCache.Preparing("CARRYOVER_REPORT_PREPARING",
+                    "The carry-over figures are being worked out: reading every department's results takes a minute or more.",
+                    "Open the report again in a few minutes; the figures are kept once worked out, with the time they were read.", 120);
+        }
+        CarryOverFigures f = a.value();
+        List<Map<String, Object>> rows = f.rows().stream().filter(r -> fac == null || fac.equalsIgnoreCase(r.facultyCode())).map(CarryRow::row).toList();
+        Totals t = fac == null ? f.all() : f.faculties().entrySet().stream().filter(e -> fac.equalsIgnoreCase(e.getKey())).map(Map.Entry::getValue)
+                .findFirst().orElse(new Totals(0, 0));
+        out.put("rows", rows);
+        out.put("totals", Map.of("students", t.carried(), "units", ""));
+        out.put("distinctStudents", t.students());
+        out.put("at", a.at());
+        out.put("refreshing", a.refreshing());
+        return withScope(out, sc);
+    }
 
-                   AND NOT EXISTS (SELECT 1 FROM registration.cleared_carryover_set() k WHERE k.student_id = latest.student_id AND k.course_code = latest.course
-                                     AND (k.whole_course OR (latest.ses, latest.sem) < (k.cut_session, k.cut_semester)))""";
+    /** the office scope that resolves to nothing (OfficeScope.reportScope) */
+    private static final String NONE = "__none__";
+
+    /** how long a request waits for the carry-over figures being worked out (below the portal's 90 s read limit and the load
+     *  balancer's 120 s idle limit) */
+    static final java.time.Duration CARRYOVER_WAIT = java.time.Duration.ofSeconds(60);
+
+    /** the longest one carry-over reading may run on its own transaction (no request's read limit is on it): a reading cut is logged
+     *  and the next request starts another */
+    static final String CARRYOVER_READ_LIMIT = "600s";
+
+    /** the course-student pairs carried and the students carrying them, in a scope */
+    record Totals(long carried, long students) {
+    }
+
+    /** a row of the report with the faculty it is of (a faculty office keeps its own) */
+    record CarryRow(String facultyCode, Map<String, Object> row) {
+    }
+
+    /** the carry-over report's figures for a reading: the rows with their faculty, the totals of the whole reading and of each faculty */
+    record CarryOverFigures(List<CarryRow> rows, Totals all, Map<String, Totals> faculties) {
+    }
+
+    /** worked out on FigureCache's own read-only transaction (no request: the screen's read limit is not on it, so the reading's own is
+     *  set here); a department's reading (dept named) or the University's (null), each faculty's subtotal in the same pass */
+    CarryOverFigures carryOverFigures(String dept) {
+        // CI's PostgreSQL has JIT on, and a read over every department's students is planned above its threshold on a database never analysed
+        jdbc.sql("SET LOCAL jit = off").update();
+        jdbc.sql("SELECT set_config('statement_timeout', :t, true)").param("t", CARRYOVER_READ_LIMIT).query().singleRow();
+        List<Map<String, Object>> all = jdbc.sql("""
+                WITH pairs AS MATERIALIZED (SELECT cp.student_id, cp.course_code, cp.title, cp.units
+                                              FROM registration.carryover_pairs(CAST(:dept AS text)) cp),
+                x AS (SELECT f.code AS faculty_code, f.name AS faculty, p.name AS programme, pr.course_code AS course,
+                             coalesce(cc.title, pr.title) AS title, pr.units, pr.student_id
+                        FROM pairs pr
+                        JOIN people.student s ON s.id = pr.student_id
+                        JOIN ref.programme p ON p.code = s.programme_code
+                        JOIN ref.faculty f ON f.code = p.faculty_code
+                        LEFT JOIN catalogue.course cc ON cc.code = pr.course_code
+                       WHERE (CAST(:dept AS text) IS NULL OR p.dept_code = CAST(:dept AS text)))
+                SELECT faculty_code, faculty, programme, course, title, max(units) AS units, count(*) AS students,
+                       count(DISTINCT student_id) AS distinct_students, GROUPING(faculty_code) AS total_row, GROUPING(programme) AS faculty_row
+                  FROM x
+                 GROUP BY GROUPING SETS ((faculty_code, faculty, programme, course, title), (faculty_code, faculty), ())
+                 ORDER BY GROUPING(faculty_code), faculty, programme, course, title
+                """).param("dept", dept, java.sql.Types.VARCHAR).query().listOfRows();
+        List<CarryRow> rows = new java.util.ArrayList<>();
+        Map<String, Totals> faculties = new LinkedHashMap<>();
+        Totals whole = new Totals(0, 0);
+        for (Map<String, Object> r : all) {
+            Totals t = new Totals(((Number) r.get("students")).longValue(), ((Number) r.get("distinct_students")).longValue());
+            if (r.get("total_row") instanceof Number n && n.intValue() == 1) {
+                whole = t;
+                continue;
+            }
+            if (r.get("faculty_row") instanceof Number n && n.intValue() == 1) {
+                faculties.put(String.valueOf(r.get("faculty_code")), t);
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("faculty", r.get("faculty"));
+            row.put("programme", r.get("programme"));
+            row.put("course", r.get("course"));
+            row.put("title", r.get("title"));
+            row.put("units", r.get("units"));
+            row.put("students", r.get("students"));
+            rows.add(new CarryRow(String.valueOf(r.get("faculty_code")), java.util.Collections.unmodifiableMap(row)));
+        }
+        return new CarryOverFigures(List.copyOf(rows), whole, java.util.Collections.unmodifiableMap(faculties));
+    }
 
     /** Revenue confirmed for a session: student fees and applicant fees, by category. */
     @GetMapping("/revenue")

@@ -13,6 +13,7 @@ import { Btn, LinkBtn, Note, Panel, PBody, Pil, Tick, Tiles, Two } from "@/compo
 import { DTable } from "@/components/proto/DTable";
 import { onDay } from "./common";
 import { shownCode } from "@/lib/course-code";
+import { retakeWords, slipCarryOvers } from "@/lib/carry-state";
 import { withSummer, withheldLine, withheldNote, withheldOf } from "@/lib/results-withheld";
 
 /** V422: how an outcome other than a grade reads to the student */
@@ -106,7 +107,7 @@ export function ResultsScreen({ r }: { r: Results }) {
           </Panel>
           {r.carryovers.length ? (
             <Note kind="bad" title={`${r.carryovers.length} carryover${r.carryovers.length === 1 ? "" : "s"}`}>
-              {r.carryovers.map((c) => `${shownCode(c.course_code)} (${c.failed_in})`).join(", ")} will be added to your next registration automatically. You do not need to request {r.carryovers.length === 1 ? "it" : "them"}.
+              {r.carryovers.map((c) => { const t = retakeWords(c); return `${shownCode(c.course_code)} (${c.failed_in}${t ? `; ${t.charAt(0).toLowerCase()}${t.slice(1)}` : ""})`; }).join(", ")} will be added to your next registration automatically. You do not need to request {r.carryovers.length === 1 ? "it" : "them"}.
             </Note>
           ) : null}
         </>
@@ -127,7 +128,9 @@ export function Slip({ r, session, semester }: { r: Results; session: string; se
   const passed = rows.filter((x) => x.outcome === "GRADED" && (x.points ?? 0) > 0).reduce((n, x) => n + x.units, 0);
   const registered = rows.reduce((n, x) => n + x.units, 0);
   const gp = rows.filter((x) => x.outcome === "GRADED").reduce((n, x) => n + x.units * Number(x.points ?? 0), 0);
-  const failed = rows.filter((x) => x.outcome === "GRADED" && (x.points ?? 0) === 0);
+  // V791: the slip names as carry-overs only the courses the record owes now (r.carryovers, registration.carryovers) — never a fail since
+  // passed at another sitting, nor an elective's
+  const carried = slipCarryOvers(rows, r.carryovers);
   return (
     <>
       <div className="card" style={{ background: "var(--chrome)", borderColor: "var(--chrome)" }}><div className="card__body">
@@ -144,8 +147,11 @@ export function Slip({ r, session, semester }: { r: Results; session: string; se
           <tr><td className="b700">Units registered {registered} · passed {passed}</td><td colSpan={3} className="num b700 ink-muted">GP {gp.toFixed(1)}</td></tr>
         </tbody>
       </table></div></div>
-      {failed.length ? (
-        <Note kind="bad" title={`${failed.length} carryover${failed.length === 1 ? "" : "s"}`}>{failed.map((x) => shownCode(x.course_code)).join(", ")} will be added to your next registration automatically. You do not need to request {failed.length === 1 ? "it" : "them"}.</Note>
+      {carried.owed.length ? (
+        <Note kind="bad" title={`${carried.owed.length} carryover${carried.owed.length === 1 ? "" : "s"}`}>{carried.owed.map((x) => shownCode(x.code_as_taken ?? x.course_code)).join(", ")} will be added to your next registration automatically. You do not need to request {carried.owed.length === 1 ? "it" : "them"}.</Note>
+      ) : null}
+      {carried.notOwed.length ? (
+        <div className="sub2">{carried.notOwed.map((x) => shownCode(x.code_as_taken ?? x.course_code)).join(", ")}: failed here, but not a carry-over now — your record does not owe {carried.notOwed.length === 1 ? "it" : "them"}.</div>
       ) : null}
       <div className="row">
         <a href={`/student/results/${encodeURIComponent(session)}/${semester}/pdf`} target="_blank" rel="noopener" className="btn btn--primary">Download result slip</a>

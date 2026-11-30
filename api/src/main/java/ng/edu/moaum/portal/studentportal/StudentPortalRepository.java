@@ -818,9 +818,15 @@ class StudentPortalRepository {
 
     /** V504: the student's carry-overs as the published results state them, each with its class this semester (or the semester
      *  of the session it runs in) and whether it is on the semester's registration */
+    /** V791: each with its state (FAILED, RETAKE_PENDING, RETAKE_NO_RESULT) and the sitting behind it, as carryoversWithStates */
     List<Map<String, Object>> outstanding(UUID student, String session, int semester) {
-        return jdbc.sql("SELECT * FROM registration.outstanding_courses(:s, :ses, :sem)").param("s", student).param("ses", session).param("sem", semester)
-                .query().listOfRows();
+        return jdbc.sql("""
+                SELECT oc.course_code, oc.title, oc.units, oc.failed_in, oc.course_level, oc.course_semester, oc.offering_id, oc.on_registration, oc.runs_in,
+                       st.state, st.sitting_session AS "sittingSession", st.sitting_semester AS "sittingSemester", st.stage AS "sittingStage"
+                  FROM registration.outstanding_courses(:s, :ses, :sem) WITH ORDINALITY oc
+                  LEFT JOIN registration.carryover_states(:s) st ON st.course_code = oc.course_code
+                 ORDER BY oc.ordinality
+                """).param("s", student).param("ses", session).param("sem", semester).query().listOfRows();
     }
 
     /** V504: whether students add courses beside their recommended list, how wide, and whether a higher level's course */
@@ -986,16 +992,28 @@ class StudentPortalRepository {
                                -- V504: the category the University orders by (carry-over, GST, core, elective), and a course the student added
                                -- V620: the basis as the student registered it (registration.entry.basis), never the binding as it is today
                                'category', registration.entry_category(e.entry_type, c.kind, e.basis), 'addedAs', e.added_as,
-                               'studentAdded', e.student_added_at IS NOT NULL)
+                               'studentAdded', e.student_added_at IS NOT NULL,
+                               -- V791: what a carry-over on the registration is now (OWED, PASSED_HERE, CLEARED_BY_PASS, CLEARED_BY_TRANSFER,
+                               -- DECLARED, SPILLOVER, NOT_OWED), the pass or the clearance behind it — the stored entry type alone never says
+                               'carryState', cs.carry_state, 'clearedSession', cs.cleared_session, 'clearedSemester', cs.cleared_semester,
+                               'clearanceRef', cs.clearance_ref, 'carryNote', cs.note)
                                ORDER BY registration.entry_rank(e.entry_type, c.kind, e.basis), e.entry_type = 'DEFERRED', c.code)::text
                           FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id JOIN catalogue.course c ON c.code = o.course_code
                           LEFT JOIN catalogue.course_as_taken at ON at.id = e.as_taken_id
                           LEFT JOIN iam.person lp ON lp.id = o.lecturer_id
+                          LEFT JOIN (""" + CARRY_STATES + """
+                                    ) cs ON cs.offering_id = e.offering_id
                          WHERE e.registration_id = r.id) AS entries
                   FROM registration.course_registration r JOIN people.student st ON st.id = r.student_id
                  WHERE r.student_id = :s AND r.session = :ses AND r.semester = :sem
                 """).param("s", student).param("ses", session).param("sem", semester).query().listOfRows().stream().findFirst();
     }
+
+    /** V791: the carry-over states of registration r's entries (registration.registration_carry_states), read once for the registration
+     *  and only for one that holds a carry-over at all — an old-portal history of CURRENT entries asks the rule nothing */
+    static final String CARRY_STATES = """
+            SELECT x.* FROM registration.registration_carry_states(r.id) x
+                                     WHERE EXISTS (SELECT 1 FROM registration.entry ce WHERE ce.registration_id = r.id AND ce.entry_type = 'CARRYOVER')""";
 
     /* every registration the student has made, newest session first — the registration history */
     List<Map<String, Object>> registrationHistory(UUID student) {
@@ -1017,11 +1035,16 @@ class StudentPortalRepository {
                                -- V504: the category the University orders by (carry-over, GST, core, elective), and a course the student added
                                -- V620: the basis as the student registered it (registration.entry.basis), never the binding as it is today
                                'category', registration.entry_category(e.entry_type, c.kind, e.basis), 'addedAs', e.added_as,
-                               'studentAdded', e.student_added_at IS NOT NULL)
+                               'studentAdded', e.student_added_at IS NOT NULL,
+                               -- V791: what a carry-over on the registration is now, as the registration page reads it
+                               'carryState', cs.carry_state, 'clearedSession', cs.cleared_session, 'clearedSemester', cs.cleared_semester,
+                               'clearanceRef', cs.clearance_ref, 'carryNote', cs.note)
                                ORDER BY registration.entry_rank(e.entry_type, c.kind, e.basis), e.entry_type = 'DEFERRED', c.code)::text
                           FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id JOIN catalogue.course c ON c.code = o.course_code
                           LEFT JOIN catalogue.course_as_taken at ON at.id = e.as_taken_id
                           LEFT JOIN iam.person lp ON lp.id = o.lecturer_id
+                          LEFT JOIN (""" + CARRY_STATES + """
+                                    ) cs ON cs.offering_id = e.offering_id
                          WHERE e.registration_id = r.id) AS entries
                   FROM registration.course_registration r JOIN people.student st ON st.id = r.student_id
                  WHERE r.student_id = :s
@@ -1112,8 +1135,48 @@ class StudentPortalRepository {
         return jdbc.sql("SELECT people.level_in(:s, :n, :m)").param("s", student).param("n", session).param("m", semester).query(Integer.class).optional().orElse(null);
     }
 
-    List<Map<String, Object>> carryovers(UUID student) {
-        return jdbc.sql("SELECT * FROM registration.carryovers(:s)").param("s", student).query().listOfRows();
+    /** V791: the carry-overs owed now (registration.carryovers), each with what its latest sitting since the last failure is
+     *  (registration.carryover_states): state FAILED, RETAKE_PENDING (retaken, the result not yet published), RETAKE_NO_RESULT (the
+     *  retake's sheet published without the student) or RETAKE_EXEMPTED (the retake published EXEMPTED: not a pass), and that sitting's
+     *  session, semester and stage — still owed in every case. The dashboard, the Carry-over page and (review P6) the Results page read it */
+    List<Map<String, Object>> carryoversWithStates(UUID student) {
+        return jdbc.sql("""
+                SELECT c.*, st.state, st.sitting_session AS "sittingSession", st.sitting_semester AS "sittingSemester", st.stage AS "sittingStage"
+                  FROM registration.carryovers(:s) c
+                  LEFT JOIN registration.carryover_states(:s) st ON st.course_code = c.course_code
+                 ORDER BY c.course_code
+                """).param("s", student).query().listOfRows();
+    }
+
+    /** V791: the carry-overs on the student's registration of a semester that are still owed (carryState OWED), DROPPED and WITHDRAWN
+     *  entries never among them — the dashboard's "Registered Carry-Overs" of the current semester. The registration's states are read
+     *  ONCE (review P14): registration_carry_states is not inlinable, and joined beside the entries the planner put it inside the loop
+     *  over them and ran it once per carry-over (loops = entries, 55–600 ms for nine on the live-shaped copy); each step here is
+     *  MATERIALIZED, so it runs once for the registration whatever order the planner chooses (PassedCarryOverIT guards loops = 1). */
+    static final String REGISTERED_CARRY_OVERS = """
+            WITH g AS MATERIALIZED (SELECT r.id FROM registration.course_registration r
+                                     WHERE r.student_id = :s AND r.session = :ses AND r.semester = :sem),
+                 cs AS MATERIALIZED (SELECT x.offering_id, x.carry_state
+                                       FROM g CROSS JOIN LATERAL registration.registration_carry_states(g.id) x
+                                      WHERE x.carry_state = 'OWED')
+            SELECT e.offering_id AS "offeringId", o.course_code AS "courseCode", c.title, e.units, cs.carry_state AS "carryState"
+              FROM g
+              JOIN registration.entry e ON e.registration_id = g.id AND e.entry_type = 'CARRYOVER' AND e.status NOT IN ('DROPPED', 'WITHDRAWN')
+              JOIN cs ON cs.offering_id = e.offering_id
+              JOIN catalogue.offering o ON o.id = e.offering_id
+              JOIN catalogue.course c ON c.code = o.course_code
+             ORDER BY o.course_code
+            """;
+
+    Map<String, Object> registeredCarryOvers(UUID student, String session, int semester) {
+        List<Map<String, Object>> courses = jdbc.sql(REGISTERED_CARRY_OVERS)
+                .param("s", student).param("ses", session).param("sem", semester).query().listOfRows();
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("session", session);
+        out.put("semester", semester);
+        out.put("count", courses.size());
+        out.put("courses", courses);
+        return out;
     }
 
     /** V666: every attempt of each course the student has failed on a published result, and whether it is owed now */

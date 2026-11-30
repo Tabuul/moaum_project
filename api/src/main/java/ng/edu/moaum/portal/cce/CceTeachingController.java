@@ -130,6 +130,33 @@ class CceTeachingController {
         return out;
     }
 
+    /** a class's roll: each student registered on it (submitted, approved or locked registrations), with the attendance counted —
+     *  V791 (review P8): and a carry-over with what it is now (carry_state, as registration.registration_carry_states_many reads the
+     *  class's registrations holding it as a carry-over, once for the class; null for any other entry), so the roll does not call a
+     *  carry-over a pass had cleared before it was placed a carry-over */
+    static final String CLASS_ROLL = """
+                WITH cr AS MATERIALIZED (SELECT DISTINCT e.registration_id FROM registration.entry e
+                                          WHERE e.offering_id = :o AND e.entry_type = 'CARRYOVER' AND e.status IN ('REGISTERED', 'APPROVED')),
+                     cs AS MATERIALIZED (SELECT x.registration_id, x.carry_state
+                                           FROM registration.registration_carry_states_many(ARRAY(SELECT cr.registration_id FROM cr)) x
+                                          WHERE x.offering_id = :o)
+                SELECT st.id, coalesce(st.matric_no, st.admission_no) AS number, st.surname || ', ' || st.other_names AS name, st.programme_code,
+                       p.name AS programme, r.level, r.status AS registration, e.entry_type, cs.carry_state,
+                       count(k.id) FILTER (WHERE k.status <> 'EXCUSED') AS counted, count(k.id) FILTER (WHERE k.status IN ('PRESENT', 'LATE')) AS attended,
+                       count(k.id) FILTER (WHERE k.status = 'LATE') AS late, count(k.id) FILTER (WHERE k.status = 'EXCUSED') AS excused
+                  FROM registration.entry e
+                  JOIN registration.course_registration r ON r.id = e.registration_id AND r.status IN ('SUBMITTED', 'APPROVED', 'LOCKED')
+                  JOIN people.student st ON st.id = r.student_id
+                  JOIN ref.programme p ON p.code = st.programme_code
+                  LEFT JOIN cs ON e.entry_type = 'CARRYOVER' AND cs.registration_id = e.registration_id
+                  LEFT JOIN attendance.register ar ON ar.context = 'COURSE' AND ar.subject_ref = e.offering_id
+                  LEFT JOIN attendance.mark k ON k.register_id = ar.id AND k.member_ref = st.id
+                 WHERE e.offering_id = :o AND e.status IN ('REGISTERED', 'APPROVED')
+                 GROUP BY st.id, st.matric_no, st.admission_no, st.surname, st.other_names, st.programme_code, p.name, r.level, r.status, e.entry_type,
+                          cs.carry_state
+                 ORDER BY st.surname, st.other_names
+            """;
+
     /** one class: its slots, its class list and its registers */
     @GetMapping("/classes/{id}")
     @PreAuthorize(TEACH)
@@ -140,21 +167,7 @@ class CceTeachingController {
                 SELECT id, weekday, to_char(starts_at, 'HH24:MI') AS starts_at, to_char(ends_at, 'HH24:MI') AS ends_at, venue, kind
                   FROM catalogue.class_slot WHERE offering_id = :o AND ended_at IS NULL ORDER BY weekday, starts_at
                 """).param("o", id).query().listOfRows());
-        out.put("students", jdbc.sql("""
-                SELECT st.id, coalesce(st.matric_no, st.admission_no) AS number, st.surname || ', ' || st.other_names AS name, st.programme_code,
-                       p.name AS programme, r.level, r.status AS registration, e.entry_type,
-                       count(k.id) FILTER (WHERE k.status <> 'EXCUSED') AS counted, count(k.id) FILTER (WHERE k.status IN ('PRESENT', 'LATE')) AS attended,
-                       count(k.id) FILTER (WHERE k.status = 'LATE') AS late, count(k.id) FILTER (WHERE k.status = 'EXCUSED') AS excused
-                  FROM registration.entry e
-                  JOIN registration.course_registration r ON r.id = e.registration_id AND r.status IN ('SUBMITTED', 'APPROVED', 'LOCKED')
-                  JOIN people.student st ON st.id = r.student_id
-                  JOIN ref.programme p ON p.code = st.programme_code
-                  LEFT JOIN attendance.register ar ON ar.context = 'COURSE' AND ar.subject_ref = e.offering_id
-                  LEFT JOIN attendance.mark k ON k.register_id = ar.id AND k.member_ref = st.id
-                 WHERE e.offering_id = :o AND e.status IN ('REGISTERED', 'APPROVED')
-                 GROUP BY st.id, st.matric_no, st.admission_no, st.surname, st.other_names, st.programme_code, p.name, r.level, r.status, e.entry_type
-                 ORDER BY st.surname, st.other_names
-                """).param("o", id).query().listOfRows());
+        out.put("students", jdbc.sql(CLASS_ROLL).param("o", id).query().listOfRows());
         out.put("registers", jdbc.sql("""
                 SELECT r.id, r.held_on, r.topic, r.saved_at, r.locked_at, to_char(s.starts_at, 'HH24:MI') AS starts_at, s.venue,
                        count(k.id) AS marked, count(k.id) FILTER (WHERE k.status = 'PRESENT') AS present, count(k.id) FILTER (WHERE k.status = 'LATE') AS late,

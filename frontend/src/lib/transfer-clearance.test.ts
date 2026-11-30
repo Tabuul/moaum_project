@@ -7,7 +7,8 @@ import {
   stateWords, stepDownChoices, studentNote, swapLevelWords, sweepWords, verdictWords,
   DOCUMENT_LEVELS, classifyBody, classifyProblems, classifyStart, lineActs, lineStateWords, refusalParts,
   bulkLevelWords, groundBodyFor, groundValueProblems, stepDownLevels,
-  BULK_NOTE, bulkDoneWords, bulkTickWords, carryForwardOf, clearedCarryOver, clearedNow, clearedOnRegistrationWords, clearedPart, lateSwap,
+  BULK_NOTE, bulkDoneWords, bulkTickWords, carryForwardOf, clearedCarryOver, clearedNow, clearedOnRegistration, clearedOnRegistrationWords, clearedPart, lateSwap,
+  staleCarryDrops, type RegEntry,
   type Act, type ApprovalStatus, type ClearanceState, type Exclusion, type Flag, type LevelBasis, type LineBasis, type LineReview, type ReviewReason,
   type SemesterBasis, type SourceKind, type StudentClearanceRow, type Verdict, type Via,
 } from "./transfer-clearance.ts";
@@ -316,7 +317,44 @@ test("the courses a transfer clears now, and the carry-over the student may drop
   assert.equal(clearedOnRegistrationWords(["XA 101"], "now"), "XA 101 is on this registration from before: not owed. Drop it on this page while add and drop is open.");
   assert.equal(clearedOnRegistrationWords(["XA 101", "XA 205"], "later"),
     "XA 101, XA 205 are on this registration from before: not owed. Drop them when add and drop opens, or ask ICT Support to take them off.");
-  assert.equal(clearedOnRegistrationWords(["XA 101"], "office"), "XA 101 is on this registration from before: not owed. Ask ICT Support to take it off.");
+  // V791 round 1 (P12): a locked registration is the semester's record — no drop door changes it (only the Director of ICT's Course
+  // Registration Correction can take a course off it, with a reason), so no door is promised to the student
+  assert.equal(clearedOnRegistrationWords(["XA 101"], "locked"), "XA 101 is on this registration from before: not owed. The registration is locked: it stays on it as the semester's record, and you are not asked to take it again.");
+  assert.doesNotMatch(clearedOnRegistrationWords(["XA 101", "XA 205"], "locked")!, /ICT Support/);
+});
+
+test("V791 round 2 (Q2): the note follows the server's state — a carry-over the transfer cleared later is kept as the record, never 'Drop it'", () => {
+  const cleared = new Map([["XA 101", "TCL/2026/000014"], ["XA 105", "TCL/2026/000014"], ["XA 205", "TCL/2026/000014"]]);
+  const owed = new Set(["XA 205"]);
+  const e = (courseCode: string, carryState: string | null, extra: Partial<RegEntry> = {}): RegEntry => ({ courseCode, entryType: "CARRYOVER", addedAs: null, status: "APPROVED", carryState, ...extra });
+  // the Head approved the registration: until add and drop closes it reads CLEARED_BY_TRANSFER (the student drops it); after, CLEARED_LATER_BY_TRANSFER
+  assert.deepEqual(clearedOnRegistration([e("XA 101", "CLEARED_BY_TRANSFER")], cleared, owed), { off: ["XA 101"], kept: [] });
+  assert.deepEqual(clearedOnRegistration([e("XA 101", "CLEARED_LATER_BY_TRANSFER")], cleared, owed), { off: [], kept: ["XA 101"] });
+  // a state the server sends decides, whatever V789's client-side reading says; with none sent, V789's reading stands
+  assert.deepEqual(clearedOnRegistration([e("XA 105", "OWED"), e("XA 101", "CLEARED_BY_PASS"), e("XA 205", "CLEARED_BY_TRANSFER")], cleared, owed), { off: ["XA 205"], kept: [] });
+  assert.deepEqual(clearedOnRegistration([e("XA 101", null), e("XA 205", null), e("XB 101", null)], cleared, owed), { off: ["XA 101"], kept: [] });
+  // never one dropped, taken off or declared
+  assert.deepEqual(clearedOnRegistration([e("XA 101", "CLEARED_BY_TRANSFER", { status: "DROPPED" }), e("XA 105", "CLEARED_LATER_BY_TRANSFER", { status: "WITHDRAWN" }),
+    e("XA 101", null, { addedAs: "CARRY_OVER_DECLARED" })], cleared, owed), { off: [], kept: [] });
+  assert.deepEqual(clearedOnRegistration(null, cleared, owed), { off: [], kept: [] });
+  // the words: the kept ones stay as the semester's record, in every window — never told to drop them, no door promised
+  for (const how of ["now", "later", "locked"] as const) {
+    const w = clearedOnRegistrationWords([], how, ["XA 101"])!;
+    assert.equal(w, "XA 101 was owed when this registration was made and cleared later by your transfer: it stays on it as the semester's record, and you are not asked to take it again.");
+    assert.doesNotMatch(w, /Drop|ICT Support/);
+  }
+  assert.equal(clearedOnRegistrationWords(["XA 105"], "now", ["XA 101", "XA 205"]),
+    "XA 105 is on this registration from before: not owed. Drop it on this page while add and drop is open. XA 101, XA 205 were owed when this registration was made and cleared later by your transfer: they stay on it as the semester's record, and you are not asked to take them again.");
+  assert.equal(clearedOnRegistrationWords([], "now", []), null);
+  // whenever add and drop is open, every course the note tells the student to drop is on the panel's drop list (a carry-over drawn with Drop)
+  const states = [null, "OWED", "PASSED_HERE", "PASSED_LATER", "CLEARED_BY_PASS", "CLEARED_BY_TRANSFER", "CLEARED_LATER_BY_TRANSFER", "DECLARED", "SPILLOVER", "SUMMER", "NOT_OWED"];
+  const entries: RegEntry[] = [];
+  for (const code of ["XA 101", "XA 205", "XB 101"]) for (const st of states) for (const addedAs of [null, "CARRY_OVER_DECLARED"]) entries.push(e(code, st, { addedAs }));
+  for (const x of entries) {
+    const { off } = clearedOnRegistration([x], cleared, owed);
+    const droppable = x.addedAs === "CARRY_OVER_DECLARED" || staleCarryDrops(x, cleared, owed);
+    if (off.length) assert.ok(droppable, `${x.courseCode} ${x.carryState} ${x.addedAs}: told to drop it, but no Drop is drawn`);
+  }
 });
 
 test("the bulk record of the ground (C15, C33): a stated step-down kept, nothing cleared unless cleared, the ticks of one page", () => {

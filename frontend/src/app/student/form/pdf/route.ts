@@ -13,6 +13,7 @@ import { loadInstitution } from "@/lib/document/institution-server";
 import { finishPdf } from "@/lib/document/pdf";
 import { shownCode } from "@/lib/course-code";
 import { isSiwesRegistration, siwesCourseOf, siwesFormRows, type MySiwes } from "@/lib/siwes";
+import { carryFormLine, carryTypeWord } from "@/lib/carry-state";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,9 @@ const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd(
 function courseType(e: Entry): string {
   if (e.basis === "Research" || e.basis === "Deficiency") return e.basis;
   if (e.entryType === "DEFERRED") return "Deferred";
-  return categoryWords(e);   // V512: a GST/EPS carry-over "Carry-over · GST"
+  // V791: a carry-over is typed alike whatever its state, as the verification page types it (lib/carry-state carryTypeWord: a form
+  // printed on any date agrees with the record on the type); the state is on the line under the code (carryFormLine)
+  return carryTypeWord(e) ?? categoryWords(e);   // V512: a GST/EPS carry-over "Carry-over · GST"
 }
 
 /** the course registration form as a PDF: what the Head of Department approved, with the student's passport. V752: a Second Semester
@@ -93,14 +96,15 @@ export async function GET(request: NextRequest) {
   y -= 22;
   let sn = 0;
   for (const e of inUniversityOrder(reg.entries.filter((x) => x.status !== "DROPPED" && x.status !== "WITHDRAWN"))) {
-    const co = e.entryType === "CARRYOVER";
+    const cl = carryFormLine(e, "student");
+    const co = !!cl?.red;
     p.text(snX, y, String(++sn), 9, false, [0.35, 0.35, 0.35]);
     p.text(codeX, y, clean(shownCode(e.codeAsTaken ?? e.courseCode)), 9, true, co ? [0.72, 0.11, 0.11] : [0, 0, 0]);
     p.text(titleX, y, cut(clean(e.title), 42), 9, false, [0.2, 0.2, 0.2]);
     p.text(unitX, y, String(e.units), 9);
     p.text(typeX, y, siwesCode && e.courseCode === siwesCode ? "SIWES" : courseType(e), 8.5, true, [0.35, 0.35, 0.35]);
-    if (co) p.text(codeX, y - 8, "carryover", 6.5, false, [0.72, 0.11, 0.11]);
-    y -= co ? 19 : 16;
+    if (cl) p.text(codeX, y - 8, cut(clean(cl.text), 70), 6.5, false, cl.red ? [0.72, 0.11, 0.11] : [0.4, 0.4, 0.4]);
+    y -= cl ? 19 : 16;
   }
   p.rule(L, y + 6, A4.w - L, y + 6);
   p.text(codeX, y - 8, "TOTAL CREDIT UNITS", 10.5, true);

@@ -22,6 +22,7 @@ import { SpilloverCard } from "./SpilloverCard";
 import { gstPayState } from "@/lib/gst-payable";
 import { PasswordInput } from "@/components/PasswordInput";
 import type { OwedCourse } from "@/lib/carry-over";
+import { outstandingLines, registeredCarryCount } from "@/lib/carry-state";
 import { bandWords, creditWords, isLive, isTransferPurpose, overpaidWords, owedNow, payLabel, type TransferFeeView } from "@/lib/transfer-fee";
 import { isSummerPurpose } from "@/lib/summer";
 import { isSiwesPurpose } from "@/lib/siwes";
@@ -375,16 +376,22 @@ export function Dashboard({ s, gst = null, outstanding = null, transfer = null }
 
       {/* V663: the carry-overs — those a published result shows outstanding, those on this registration, and ADD CARRY-OVER */}
       {(() => {
-        const registeredCarry = (reg?.entries ?? []).filter((e) => e.entryType === "CARRYOVER" && e.status !== "DROPPED").length;
+        // V791: the current semester's registration's carry-overs the record owes now (the server counts them: registeredCarryOvers), never
+        // one dropped or taken off; an older API sends no count, and the registration's carry-over entries standing are counted
+        const rc = s.registeredCarryOvers ?? null;
+        const registeredCarry = rc ? rc.count : registeredCarryCount(reg?.entries);
+        const registeredHref = rc ? `/student/register?session=${encodeURIComponent(rc.session)}&semester=${rc.semester}#registered-courses` : "/student/register#registered-courses";
+        // V791: the outstanding ones in their state's words — failed, or retaken with the result pending or not on the portal
+        const owedLines = outstandingLines(s.carryovers as OwedCourse[]);
         return (
           <Panel title={<span className="ink-red">CARRY-OVER COURSES</span>}
             right={<LinkBtn kind="urgent" href="/student/register?carry=1">ADD CARRY-OVER</LinkBtn>}>
             <PBody>
               <div className="row" style={{ flexWrap: "wrap", gap: "var(--s-4)" }}>
                 <span>Outstanding Carry-Overs: <b className="tnum">{s.carryovers.length}</b></span>
-                {registeredCarry ? <a className="lnk" href="/student/register#registered-courses">Registered Carry-Overs: <b className="tnum">{registeredCarry}</b></a> : null}
+                {registeredCarry ? <a className="lnk" href={registeredHref}>Registered Carry-Overs: <b className="tnum">{registeredCarry}</b></a> : null}
               </div>
-              {s.carryovers.length ? <div className="sub2 mt-1">{(s.carryovers as OwedCourse[]).map((c) => `${c.course_code} (${c.failed_in}${(c.attempts ?? 1) > 1 ? `, failed ${c.attempts} times` : ""})`).join(", ")} — failed on a published result.</div> : null}
+              {owedLines.map((l) => <div key={l} className="sub2 mt-1">{l}</div>)}
               <div className="sub2 mt-1">Select courses from previous levels that you have not cleared.</div>
             </PBody>
           </Panel>

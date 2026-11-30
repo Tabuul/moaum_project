@@ -2,7 +2,7 @@
  *  values are shown in, and the tables the print and the downloads take. Every figure is the one a module holds: nothing here
  *  computes a level, a result or a payment the record does not carry, and a missing result is never a zero. */
 
-import { RESULT_WORD, attemptCode, type HistoryRow } from "./carry-over.ts";
+import { attemptCode, nowWords, resultWord as attemptResultWord, type HistoryRow } from "./carry-over.ts";
 
 export type Section = "overview" | "admission" | "progression" | "registrations" | "results" | "finance" | "hostel" | "clearance" | "documents"
   | "support" | "audit";
@@ -181,9 +181,11 @@ export function sectionTables(section: Section, d: Record<string, unknown> | nul
         { title: "Courses still owed", headers: ["S/N", "Course", "Title", "Units", "Failed in", "Attempts", "First failed in"],
           rows: n(a("owed").map((c) => [String(c.course_code), String(c.title ?? ""), Number(c.units ?? 0), String(c.failed_in ?? ""),
             Number(c.attempts ?? 1), String(c.first_failed_in ?? c.failed_in ?? "")])) },
+        // V791 round 2 (Q12): "Now" is the course's (an attempt of it still owed), never the attempt's own — a held, exempted or awaited
+        // retake of a course still owed reads "Carry-over"
         { title: "Carry-over history", headers: ["S/N", "Course", "Title", "Session", "Semester", "Grade", "Result", "Now"],
-          rows: n((a("carryHistory") as unknown as HistoryRow[]).map((h) => [attemptCode(h), h.title, h.session, semWord(h.semester, h.session, ss), h.grade ?? "",
-            RESULT_WORD[h.result] ?? h.result, h.owed ? "Carry-over" : "Cleared"])) },
+          rows: n(((hist: HistoryRow[]) => { const now = nowWords(hist); return hist.map((h) => [attemptCode(h), h.title, h.session, semWord(h.semester, h.session, ss), h.grade ?? "",
+            attemptResultWord(h.result), now(h)]); })(a("carryHistory") as unknown as HistoryRow[])) },
       ];
     case "finance":
       return [

@@ -8,10 +8,13 @@ import { Btn, Panel, PBody, Pil, Tiles } from "@/components/proto/ui";
 import { DTable } from "@/components/proto/DTable";
 import { registrationSummer, semesterName } from "@/lib/student-portal";
 import { shownCode } from "@/lib/course-code";
+import { carryWords, historyCarryCount, historyStatus, standing } from "@/lib/carry-state";
 
 interface Entry { courseCode: string; title: string; units: number; entryType: string; status: string; kind?: string; lecturer?: string | null; courseSemester?: number;
   /** the code the course was taken under, where the record keeps the class as taken (the title arrives as taken) */
-  codeAsTaken?: string | null }
+  codeAsTaken?: string | null;
+  /** V791: a carry-over entry's state (registration.registration_carry_states) and what cleared it; missing on an older answer */
+  carryState?: string | null; clearedSession?: string | null; clearedSemester?: number | null; clearanceRef?: string | null; carryNote?: string | null; addedAs?: string | null }
 interface Reg { id: string; session: string; semester: number; status: string; level: number; submitted_at: string | null; approved_at: string | null; units: number; entries: Entry[];
   /** V756: semester 3 was this student's Summer Semester (registration.is_summer_for); missing is not the Summer */
   summer?: boolean
@@ -74,14 +77,19 @@ function RegPanel({ r }: { r: Reg }) {
       </span>}>
       {r.entries.length ? (
         <DTable cols={["Course code", "Course title", "Lecturer", "Unit|mid", "Type|mid", "Status|mid"]} rows={[...r.entries].sort((a, b) => orderRank(a) - orderRank(b) || a.courseCode.localeCompare(b.courseCode)).map((e) => {
-          const co = e.entryType === "CARRYOVER";
+          // V791: a carry-over by the server's state — owed, passed at this sitting, owed when registered and passed later (round 1, P2: a
+          // carry-over of that sitting, never "Not required"), not required (passed before the registration, or cleared by the transfer),
+          // declared, a spillover course, a Summer course (P5), not owed now; with no state sent, "Carryover" in red as before.
+          // Round 2 (Q20): a course dropped or taken off says so in the Status cell ("Dropped", "Taken off"), its state's words kept on the line
+          const co = e.entryType === "CARRYOVER" ? carryWords(e, "student") : null;
+          const st = historyStatus(e);
           return [
             <b className="tnum" key="c">{shownCode(e.codeAsTaken ?? e.courseCode)}</b>,
-            <span key="t">{e.title}</span>,
+            <span key="t">{e.title}{co?.state && co.line && co.state !== "OWED" ? <span className="blk sub2">{co.line}</span> : null}</span>,
             <span className="sub2" key="l">{e.lecturer ?? "—"}</span>,
             <span className="tnum" key="u">{e.units}</span>,
             <span className="sub2" key="ty">{courseType(e)}</span>,
-            co ? <Pil kind="bad" key="s">Carryover</Pil> : <span className="sub2" key="s">{e.status === "APPROVED" || e.status === "REGISTERED" ? "Registered" : e.status.charAt(0) + e.status.slice(1).toLowerCase()}</span>,
+            st.pill ? <Pil kind={st.kind} key="s">{st.word}</Pil> : <span className="sub2" key="s">{st.word}</span>,
           ];
         })} />
       ) : <PBody><div className="sub2">No course on this registration.</div></PBody>}
@@ -99,8 +107,12 @@ export function RegistrationHistory({ d }: { d: RegHistory }) {
   const earlier = useMemo(() => h.filter((r) => r.session !== latestSession), [h, latestSession]);
 
   const sessions = new Set(h.map((r) => r.session)).size;
-  const entries = h.reduce((n, r) => n + r.entries.length, 0);
-  const carryovers = h.reduce((n, r) => n + r.entries.filter((e) => e.entryType === "CARRYOVER").length, 0);
+  // V791 round 2 (Q20): the courses standing on each registration — one dropped or taken off is no course registered (the carry-overs tile
+  // counts the same way)
+  const entries = h.reduce((n, r) => n + r.entries.filter(standing).length, 0);
+  // V791: the carry-overs that read as carry-overs (owed, passed at their sitting, passed later, declared) — not one the server says was
+  // not required, a spillover course or a Summer course, nor one dropped or taken off
+  const carryovers = h.reduce((n, r) => n + historyCarryCount(r.entries), 0);
 
   return (
     <>

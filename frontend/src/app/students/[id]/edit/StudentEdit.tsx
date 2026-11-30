@@ -29,6 +29,8 @@ import {
 } from "@/lib/student-edit";
 import { SIWES_OFFICE_ADD_WORDS, SIWES_OFFICE_NO_ADD, siwesDroppedWords } from "@/lib/siwes";
 import { onRecord, takenOff } from "@/lib/registration-corrections";
+import { SUMMER_DESK_WORDS, ruleWords, summerCourse } from "@/lib/support";
+import { NO_CARRY_OVER_STAFF } from "@/lib/carry-over";
 
 /** V772: a course the Director of ICT took off the registration (withdrawn) — only that removal's undo, on Course Registration
  *  Correction, puts it back, so nothing here removes, restores or adds it */
@@ -679,9 +681,12 @@ function MatriculationSection({ page, may }: { page: EditPage; may: May }) {
 /* ── course registration and carry-over: the registration engine's own acts ── */
 
 type RegCurrent = { registration: { id: string; status: string; level: number; units: number; returned_comment: string | null } | null;
-  courses: { offering_id: string; course_code: string; title: string; units: number; entry_type?: string | null; basis: string; level: number; semester: number; status: string; support_override_at: string | null; support_override_reason: string | null }[] };
+  courses: { offering_id: string; course_code: string; title: string; units: number; entry_type?: string | null; basis: string; level: number; semester: number; status: string; support_override_at: string | null; support_override_reason: string | null;
+    /** V791 round 2 (Q6): a course of a Summer registration (decided on the Summer Semester desk); missing on an older answer */
+    summer?: boolean | null }[] };
 type RegData = { view: RegistrationView & { window?: { open?: boolean; gate?: string | null } ; clears?: boolean }; current: RegCurrent; manage: boolean; override: boolean };
-type Rule = { ord: number; rule: string; passed: boolean; overridable: boolean; detail: string | null };
+/** a rule of support_add_checks / support_drop_checks as the API sends it (label and message; detail kept for an older answer) */
+type Rule = { ord: number; rule: string; label?: string | null; passed: boolean; overridable: boolean; message?: string | null; detail?: string | null };
 type Act = { verb: "add" | "drop" | "restore"; offering: string; code: string; title: string; rules: Rule[] | null; allowed: boolean; overridable: boolean; mayOverride: boolean };
 
 function RegistrationSection({ page, may }: { page: EditPage; may: May }) {
@@ -741,7 +746,7 @@ function RegistrationSection({ page, may }: { page: EditPage; may: May }) {
       <Panel title="Carry-over courses" right={`${page.carryovers.length}`}>
         {page.carryovers.length ? <DTable pageSize={10} cols={["Course code|mid", "Course title", "Units|mid", "Failed in"]} rows={page.carryovers.map((c) => [
           <b key="c" className="tnum">{c.course_code}</b>, c.title, <span key="u" className="tnum">{c.units}</span>, c.failed_in,
-        ])} /> : <PBody><div className="sub2">No carry-over: no published failure that is not passed since.</div></PBody>}
+        ])} /> : <PBody><div className="sub2">{NO_CARRY_OVER_STAFF}</div></PBody>}
       </Panel>
       <Panel title="Registrations" right={`${page.registrations.length}`}>
         {page.registrations.length ? <DTable pageSize={10} cols={["Session|mid", "Semester|mid", "Level|mid", "Courses|num", "Units|num", "Status|mid"]} rows={page.registrations.map((r) => [
@@ -772,6 +777,8 @@ function RegistrationSection({ page, may }: { page: EditPage; may: May }) {
                 // v4-1: in the SIWES semester the database refuses every restore, override or not (support_add_checks' SIWES rule): why, not Restore
                 ? siwesSem ? <span key="a" className="sub2">{siwesDroppedWords(c.entry_type)}</span>
                 : <Btn key="a" kind="ghost" size="sm" onClick={() => void open("restore", c.offering_id, c.course_code, c.title)}>Restore</Btn>
+                // V791 round 2 (Q6): a course of a Summer registration is never removed here (support_drop_checks refuses it, override or not)
+                : summerCourse(c) ? <span key="a" className="sub2">{SUMMER_DESK_WORDS}</span>
                 : <Btn key="a" kind="ghost" size="sm" onClick={() => void open("drop", c.offering_id, c.course_code, c.title)}>Remove</Btn>) : <span key="a" />,
             ])} /> : <div className="sub2">No course registered for this semester.</div>}
             {siwesSem ? <div className="sub2 mt-2">The Second Semester is the student&rsquo;s SIWES semester: it holds the SIWES course alone, registered on the student&rsquo;s SIWES page and approved as it is made; it is not submitted here. Another course on it, a carry-over or deferred course included, is removed here and waits for a later semester.</div>
@@ -818,7 +825,7 @@ function RegistrationSection({ page, may }: { page: EditPage; may: May }) {
               onClick={() => void perform(act.verb, act.offering)}>{override ? "Apply with academic override" : "Apply"}</Btn></>}>
           {!act.rules ? <div className="sub2">Reading the rules…</div> : (
             <>
-              <DTable pageSize={0} noPrint cols={["Rule", "|mid"]} rows={act.rules.map((r) => [<Two key="r" a={r.rule} b={r.detail ?? ""} />,
+              <DTable pageSize={0} noPrint cols={["Rule", "|mid"]} rows={act.rules.map((r) => [<Two key="r" a={ruleWords(r).name} b={ruleWords(r).words} />,
                 <Pil key="p" kind={r.passed ? "ok" : r.overridable ? "warn" : "bad"}>{r.passed ? "Passes" : r.overridable ? "Fails · may be overridden" : "Fails"}</Pil>])} />
               {!act.allowed && !act.overridable ? <Note kind="bad" title="Refused">A rule that is not overridable fails; the office that owns it decides.</Note> : null}
               {!act.allowed && act.overridable ? (act.mayOverride ? (

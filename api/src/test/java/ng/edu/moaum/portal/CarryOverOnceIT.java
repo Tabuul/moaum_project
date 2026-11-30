@@ -176,7 +176,7 @@ class CarryOverOnceIT {
         assertThat((List<Map<String, Object>>) record.getBody().get("carryHistory")).hasSize(6);
 
         // ── the carry-over report: the student once for each course owed, the absence counted, the passed course and the elective not ──
-        ResponseEntity<Map> report = it.get(registrar, u -> u.path("/api/v1/reports/carryovers").queryParam("session", second).build());
+        ResponseEntity<Map> report = it.get(registrar, u -> u.path("/api/v1/reports/carryovers").queryParam("session", second).queryParam("refresh", true).build());
         assertThat(report.getStatusCode().value()).as(String.valueOf(report.getBody())).isEqualTo(200);
         List<Map<String, Object>> rows = ((List<Map<String, Object>>) report.getBody().get("rows")).stream()
                 .filter(r -> String.valueOf(r.get("course")).startsWith(p + " ")).toList();

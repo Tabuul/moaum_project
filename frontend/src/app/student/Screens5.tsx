@@ -21,7 +21,8 @@ import { CardActions, PermitActions } from "./exams/CardActions";
 import { paymentRemedy, permitSemesterName, permitShown, permitStatusLabel, permitSummary, type PermitState } from "@/lib/gst-eps-permit";
 import { examCardStatusLabel, examCardSummary, type ExamCardState } from "@/lib/exam-card";
 import { shownCode } from "@/lib/course-code";
-import { RESULT_KIND, attemptWord, attemptsWords, historyByCourse, type CarryHistory, type OwedCourse } from "@/lib/carry-over";
+import { CLEARED_COURSES_WORDS, NOTHING_CARRIED_WORDS, attemptWord, attemptsWords, historyByCourse, passedBeforeLastFail, resultKind, type CarryHistory, type OwedCourse } from "@/lib/carry-over";
+import { retakeWords, withOwedStates } from "@/lib/carry-state";
 import { clearedCourses, inForce, periodWords, studentNote } from "@/lib/transfer-clearance";
 
 /* ── result query ── */
@@ -83,8 +84,10 @@ export function Query({ q }: { q: Queries }) {
 
 export function Carryover({ r, history = null }: { r: Results; history?: CarryHistory | null }) {
   const units = r.carryovers.reduce((n, c) => n + c.units, 0);
-  // V666: each course once, however often it was failed; every attempt behind it, and the courses cleared since
-  const owed = r.carryovers as OwedCourse[];
+  // V666: each course once, however often it was failed; every attempt behind it, and the courses cleared since. V791 round 1 (P6): with
+  // each course's state (result pending, no result on the portal, exempted) — from the results' own answer, or, where an older one sends
+  // none, from the carry-over history's owed courses (never guessed)
+  const owed = withOwedStates(r.carryovers as OwedCourse[], history?.owed);
   const byCourse = historyByCourse(history?.history ?? []);
   // V789: the former department's carry-overs a transfer for academic underperformance cleared (in force, at least one course)
   const transfers = inForce(history?.transferClearance);
@@ -95,7 +98,7 @@ export function Carryover({ r, history = null }: { r: Results; history?: CarryHi
           Each is repeated in a semester where it is offered and counts towards that semester&rsquo;s maximum units.
         </Note>
       ) : (
-        <Note kind="ok" title="You are carrying nothing">No published sheet has a fail against you that a later pass has not settled.</Note>
+        <Note kind="ok" title="You are carrying nothing">{NOTHING_CARRIED_WORDS}</Note>
       )}
       {transfers.map((c) => { const n = studentNote(c); return <Note key={c.id} kind="ok" title={n.title}>{n.body}</Note>; })}
       {/* V611: the old portal's results are not here — a course failed there is declared on Course Registration */}
@@ -115,8 +118,8 @@ export function Carryover({ r, history = null }: { r: Results; history?: CarryHi
           const tried = byCourse.find((x) => x.course_code === c.course_code)?.attempts ?? [];
           return [
             <Two key="c" a={<span className="tnum">{shownCode(c.course_code)}</span>} b={c.title} />, <span className="tnum" key="u">{c.units}</span>,
-            <span className="sub2 tnum" key="f">{attemptsWords(c)}</span>,
-            tried.length ? <span key="n" className="row" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>{tried.map((h) => <Pil key={`${h.session}|${h.semester}`} kind={RESULT_KIND[h.result]}>{attemptWord(h)}</Pil>)}</span>
+            <span className="sub2 tnum" key="f">{attemptsWords(c)}{retakeWords(c) ? <span className="blk">{retakeWords(c)}</span> : null}</span>,
+            tried.length ? <span key="n" className="row" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>{tried.map((h) => <Pil key={`${h.session}|${h.semester}`} kind={resultKind(h.result)}>{attemptWord(h)}</Pil>)}</span>
               : <span className="sub2" key="n">Every attempt appears on the transcript</span>,
           ];
         })} />
@@ -130,10 +133,12 @@ export function Carryover({ r, history = null }: { r: Results; history?: CarryHi
         </Panel>
       ))}
       {byCourse.some((c) => !c.owed && !c.cleared_by) ? (
-        <Panel title="Cleared since" right="Failed before, passed since: no longer a carry-over">
+        // V791 round 2 (Q19): a pass at any sitting clears the course, before or after a fail (rule A) — one passed and failed later says so
+        <Panel title="Cleared since" right={CLEARED_COURSES_WORDS}>
           <DTable cols={["Course", "Attempts"]} rows={byCourse.filter((c) => !c.owed && !c.cleared_by).map((c) => [
             <Two key="c" a={<span className="tnum">{shownCode(c.course_code)}</span>} b={c.title} />,
-            <span key="a" className="row" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>{c.attempts.map((h) => <Pil key={`${h.session}|${h.semester}`} kind={RESULT_KIND[h.result]}>{attemptWord(h)}</Pil>)}</span>,
+            <span key="a"><span className="row" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>{c.attempts.map((h) => <Pil key={`${h.session}|${h.semester}`} kind={resultKind(h.result)}>{attemptWord(h)}</Pil>)}</span>
+              {passedBeforeLastFail(c) ? <span className="blk sub2 mt-1">{passedBeforeLastFail(c)}</span> : null}</span>,
           ])} />
         </Panel>
       ) : null}

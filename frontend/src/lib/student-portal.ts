@@ -68,14 +68,22 @@ export interface Semester { session: string; semester: number; units: number; gp
   level?: number;
   /** V667: its GPA and CGPA withheld until the fees up to the semester are paid */
   withheld?: boolean }
-export interface Carryover { course_code: string; title: string; units: number; failed_in: string }
+/** V791: state, sittingSession, sittingSemester, sittingStage — the owed course's state (registration.carryover_states: FAILED,
+ *  RETAKE_PENDING, RETAKE_NO_RESULT, RETAKE_EXEMPTED), read with lib/carry-state; sent on the dashboard's and, since V791 round 1 (P6), on
+ *  GET /me/results' carry-overs; missing on an older answer. attempts and first_failed_in: registration.carryovers' own columns. */
+export interface Carryover { course_code: string; title: string; units: number; failed_in: string; attempts?: number | null; first_failed_in?: string | null;
+  state?: string | null; sittingSession?: string | null; sittingSemester?: number | null; sittingStage?: string | null }
 export interface Entry { offeringId: string; courseCode: string; title: string; units: number; entryType: string; status: string; kind?: string; basis?: string; lecturer?: string | null; courseSemester?: number;
   /** V504: the category the University orders by (registration.entry_category), what a course the student added beside the
    *  recommended list was added as, and whether the student added it */
   category?: import("./course-order").CourseCategory; addedAs?: string | null; studentAdded?: boolean;
   /** the code the course was taken under, where the record keeps the class as taken (the title arrives as taken); missing on an
    *  older answer */
-  codeAsTaken?: string | null }
+  codeAsTaken?: string | null;
+  /** V791: a carry-over entry's state (registration.registration_carry_states: OWED, PASSED_HERE, CLEARED_BY_PASS, CLEARED_BY_TRANSFER,
+   *  DECLARED, SPILLOVER, NOT_OWED), the sitting a pass cleared it at, the transfer clearance that cleared it, and the server's note;
+   *  null for an entry that is not a carry-over, missing on an older answer — read with lib/carry-state */
+  carryState?: string | null; clearedSession?: string | null; clearedSemester?: number | null; clearanceRef?: string | null; carryNote?: string | null }
 export interface Registration { id: string; status: string; level: number; submitted_at: string | null; approved_at: string | null; units: number; entries: Entry[]; returned_comment?: string | null;
   /** V491: how it was approved — HOD, AUTO (by the rule), or null for an earlier approval */
   approval_mode?: "HOD" | "AUTO" | null;
@@ -176,6 +184,8 @@ export interface RegistrationView {
 export interface OutstandingCourse {
   course_code: string; title: string; units: number; failed_in: string; course_level: number | null; course_semester: number | null;
   offering_id: string | null; on_registration: boolean; runs_in: string | null;
+  /** V791: the owed course's state (registration.carryover_states) and the later sitting it reads; missing on an older answer */
+  state?: string | null; sittingSession?: string | null; sittingSemester?: number | null;
 }
 /** V504: whether students add other courses (ON), how wide, and whether a higher level's course may be added (OFF) */
 export interface FlexRule { allow_other_courses: boolean; other_scope: "PROGRAMME" | "DEPARTMENT" | "FACULTY" | string; allow_higher_levels: boolean }
@@ -261,6 +271,9 @@ export interface Me extends MeCore {
   /** V289: the session the student stands in and why — CURRENT, or PREPARING for an entrant of a session still planned — with the pre-resumption steps */
   academic?: AcademicContext;
   registration: Registration | null; notices: Notice[]; graduation?: Graduation | null;
+  /** V791: the dashboard's "Registered Carry-Overs" — the current semester's registration, its carry-overs the record owes now (never one
+   *  dropped or taken off); missing on an older answer, where the registration's carry-over entries are counted as before */
+  registeredCarryOvers?: { session: string; semester: number; count: number; courses?: { offeringId: string; courseCode: string; title: string; units: number; carryState?: string | null }[] } | null;
   /** the standing the record pronounces (V244, V246): probation, or advice to withdraw, by Senate's rule on the latest semester's CGPA */
   probation?: Probation | null;
 }

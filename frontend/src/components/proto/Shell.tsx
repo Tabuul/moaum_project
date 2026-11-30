@@ -42,6 +42,7 @@ export const ROUTES: Record<string, string> = {
   "t/programmeswap": "/programme-swap",
   "t/transferbulk": "/transfers/bulk",
   "t/transferclearance": "/transfer-clearance",
+  "t/carryreconcile": "/carry-over-reconciliation",
   "t/transferfees": "/transfers/fees",   // V727
   "t/oldtransfers": "/transfers/old-portal",   // V727
   "t/iut": "/transfers/inter-university",

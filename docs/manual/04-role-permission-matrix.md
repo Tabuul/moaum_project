@@ -49,6 +49,7 @@ This volume describes who may do what on the portal **as the code enforces it to
    8. [Services, housing, library, security, health](#78-services-housing-library-security-health)
    9. [The Summer Semester](#79-the-summer-semester)
    10. [Transfer carry-over clearance](#710-transfer-carry-over-clearance-v789)
+   11. [Carry-over reconciliation](#711-carry-over-reconciliation-v791)
 8. [Appendix: guard constants referenced in this volume](#8-appendix-guard-constants-referenced-in-this-volume)
 
 ---
@@ -838,6 +839,21 @@ The clearance's endpoints are not in the generated matrix of §3.2, which predat
 | Record the ground on a transfer form: the programme swap, the bulk swap, the restoration of an approved transfer, the IDT final approval, the bulk transfer's Transfer Ground and Level Before Transfer columns | academic, registrar, dregistrar, super | Checked before the transfer is written (`TCL_OFFICE`, 403, refuses the whole request); the forms show the section to these offices only. The other offices that prepare a swap (ict, pgschool, pgsecretary) or a bulk transfer (ict) still make the transfer, with no ground: a bulk file's two columns are then ignored, and where a row fills Transfer Ground the answer says so (`"clearance": {"skipped": "TCL_OFFICE"}`) |
 | Read one's own cleared courses (`GET /api/v1/me/transfer-clearance`) | student (own) | Only the clearances in force, with their standing cleared courses |
 
+#### 3.3.30 Carry-over reconciliation (`registration`, V791)
+
+The reconciliation's endpoints are not in the generated matrix of §3.2, which predates them; this is their rule. The guards are in `registration/CarryOverReconciliationController`: **readers** (`READERS`) academic, registrar, dregistrar, super and ict; **deciders** (`DECIDERS`) academic, registrar, dregistrar and super. The database checks the acting office again on every act (`CRC_OFFICE`, 403).
+
+| Act | Offices | Rule |
+|---|---|---|
+| Read the preview (*Carry-overs on registrations*, *Owed courses to review*), the batches and one batch's rows; download the preview as CSV | `READERS` | No office scope: every student of the session. The CSV is recorded on the export log |
+| Prepare a batch from the *Carry-overs on registrations* preview of a scope, with a note | `DECIDERS` | A scope with nothing to drop is refused (`CRC_NOTHING`), and one whose entries another prepared batch holds (`CRC_PENDING`) |
+| Apply a prepared batch | `DECIDERS` | **By person, in SQL**: the officer who prepared it never applies it, whatever offices they hold (`CRC_SAME_OFFICER`); each row is re-checked as it stands; a second apply changes nothing |
+| Cancel a prepared batch, with a reason | `DECIDERS` | Only a batch still prepared |
+| Take a passed carry-over off a draft or a returned registration | the system (`CarryOverRecheckWatch`, as the Academic Office; the hourly sweep too) | Only on positive evidence (a pass published, a transfer's clearance); never a submitted, approved or locked registration |
+| Drop a carry-over cleared before the registration from one's own submitted or approved registration while add and drop is open | student (own) | `student_drop`; the same on the office's drop (`support_drop_checks`): ICT Support's student profile draws **Drop** for such a carry-over whose class holds no mark, and the Academic Office's Student edit page offers it. Never one owed, one passed at its own sitting or later (examination history), one with a mark of the student's on its class, or one not owed with no pass on record (refused with who takes it off); the office's drop never a course of a Summer registration (the Summer Semester desk's) nor a carry-over of a sitting's record (passed or cleared after the semester the student sat it, owed), with or without an override |
+| Take off a carry-over not owed with no pass on record | ict, super (Course Registration Correction, V772) | The drop doors refuse it; the Director of ICT's correction is the one door that takes it off |
+| Read one registration's courses with each carry-over's state (`GET /api/v1/registration/course-registrations/{id}/entries`) | hod, lecturer, dean, facultyofficer, academic, registrar, dregistrar, super (the approvals list's offices) | Held as the list is: a department office to its department, a faculty office to its faculty (`SCOPE_DEPARTMENT`, `SCOPE_FACULTY`); since V791 the approvals list's `dept` filter is read and a faculty office is held to its faculty there too |
+
 ---
 
 ## 4 Known mismatches between menus and guards
@@ -1124,6 +1140,12 @@ Each table lists what the group **may do**, what it may **read only**, and what 
 |---|---|---|
 | **Academic Office, Registrar, Deputy Registrar (AA), Super Administrator:** record a transfer's ground and step-down (on the desk or on the transfer form), correct its courses and its effective period, revoke, carry forward, decide the Director of ICT's requests (never their own), re-check. **Director of ICT (and the Super Administrator):** re-check, ask for a correction, withdraw their own request. **Student:** read their own cleared courses | **Head of Department** (the transfers into or out of the department), **Dean** (the faculty's), **Director of ICT** (every transfer) | The Director of ICT: record a ground, clear or restore a course, revoke, carry forward or decide a request (403 `TCL_OFFICE`). A Head of Department or a Dean: decide anything, or open a transfer outside the unit (`TCL_SCOPE`). Anyone: change a result, a grade, the GPA or CGPA, a registration other than a draft's carry-over entries, a transfer or a level decision through the desk; change a clearance once the student has graduated (`TCL_GRADUATED`) |
 
+### 7.11 Carry-over reconciliation (V791)
+
+| May do | Read only | May not |
+|---|---|---|
+| **Academic Office, Registrar, Deputy Registrar (AA), Super Administrator:** preview the carry-overs no longer owed on registrations, prepare a batch, apply a batch another officer prepared, cancel a prepared batch. **Students:** drop a carry-over they passed before the registration while add and drop is open. **ICT Support (and the Student edit page's offices):** drop such a carry-over through the office drop. **Director of ICT:** take a carry-over not owed with no pass on record off on Course Registration Correction | **Director of ICT:** the preview in both modes, the batches and their rows, the CSV | Apply a batch one prepared (`CRC_SAME_OFFICER`); apply anything from the Review mode (it is never applied); drop a carry-over on a closed semester's or a locked registration, or, through a batch or the office's drop, one owed when it was registered and passed later (history); drop a course of a Summer registration through the office's drop, or decide a Summer course here (the Summer desk decides it); delete a registration, an entry, a result or a payment (no act does) |
+
 ---
 
 ## 8 Appendix: guard constants referenced in this volume
@@ -1153,6 +1175,7 @@ Each table lists what the group **may do**, what it may **read only**, and what 
 | `DefermentsController.DESK` | hod, dean, facultyofficer, academic, registrar, dregistrar, records, pgschool, pgsecretary, provost, collegesecretary, super, admin |
 | `TransferController.APPROVERS` | hod, registrar, dregistrar, academic, super |
 | `TransferClearanceController.READERS` / `DECIDERS` / `REQUESTERS` / `RECHECKERS` (V789) | academic, registrar, dregistrar, super, ict, hod, dean / academic, registrar, dregistrar, super / ict, super / academic, registrar, dregistrar, super, ict |
+| `CarryOverReconciliationController.READERS` / `DECIDERS` (V791) | academic, registrar, dregistrar, super, ict / academic, registrar, dregistrar, super |
 | `ClearanceController.SIGNERS` | academic, registrar, dregistrar, dean, hod, bursar, library, services, housing |
 | `AllocationController.ALLOCATORS` | hod, dean, academic, dregistrar, registrar, admin, super |
 | `ResultsController.READERS` | academic, registrar, dregistrar, dvc, vc, records, dean, hod, exams, facultyexams, facultyofficer, lecturer, ict, admin, super |

@@ -125,7 +125,8 @@ exclusions are not read for a clearance already cleared, so a student's graduati
 
 The candidates are the courses the student owes whose **first** owed attempt lies before the transfer's effective period (the "cut",
 below). "Owed" is the portal's carry-over rule as it stands (V666, V689, V771): a published graded F or an absence, of a course that is
-not an elective for the student, with no published pass after it. A course first failed after the cut is the new programme's
+not an elective for the student, with no published pass after it (since V791, with no published pass at any sitting, under any code
+of the course's identity: [passed-carry-over.md](passed-carry-over.md)). A course first failed after the cut is the new programme's
 carry-over, not a former-department one.
 
 Each candidate course gets one verdict, in this order (the first that applies decides):
@@ -259,10 +260,24 @@ dropped; it must be repeated" is no longer said of it. The add and drop panel of
 the registered list marks it. The draft form lists and counts a carry-over the registration still holds that today's menu no longer
 lists (a cleared one ICT Support placed on a ticket, say), as `registration.units_of` counts it, with a **Drop** while add and drop is
 open and otherwise the words to drop it then or ask ICT Support; the registration note names such courses and how each comes off
-(dropped on the page while add and drop is open, or when it opens; from a locked registration the student no longer changes, by ICT
-Support). **ICT Support and the Student edit page** (the office's drop, `registration.support_drop_checks`) drop such a carry-over as
-the student may, a ticketed one included: "<code> is a carry-over the student's transfer cleared: not owed, so it may be dropped." A
-not-cleared carry-over still cannot be dropped, by the student or by an office.
+(dropped on the page while add and drop is open, or when it opens; a locked registration is the semester's record: no drop door
+changes it (the student's and the office's drops refuse `REGISTRATION_STATE`), and only the Director of ICT's Course Registration
+Correction (V772) can take a course off it, with a reason; the note says the course stays on it and is not asked again, V791). Since
+V791 the note follows the server's state of each course: it tells the student to drop only a course read *Not required — cleared by
+your transfer* (`CLEARED_BY_TRANSFER`), which the add and drop panel offers to drop, and of one read *Cleared later by your transfer*
+it says "… was owed when this registration was made and cleared later by your transfer: it stays on it as the semester's record, and
+you are not asked to take it again." **ICT Support** (its student profile draws **Drop** for such a carry-over whose class holds no
+mark, V791) **and the Academic Office's Student edit page** (the office's drop, `registration.support_drop_checks`, on a registration
+that is not locked) drop such a carry-over as the student may, a ticketed one included: "<code> is a carry-over the student's transfer
+cleared: not owed, so it may be dropped."; one whose class holds a mark of the student's is examination history, never dropped ("<code>
+is a carry-over the student's transfer cleared: not owed, and its mark here is examination history.", V791). A not-cleared carry-over
+still cannot be dropped, by the student or by an office. Since V791, on a locked registration, or an approved one whose add and drop
+has closed (the semester's sitting), a clearance whose cut came after the registration's sitting reads *Carry-over* "Cleared later by
+your transfer (…)" (`CLEARED_LATER_BY_TRANSFER`): the student sat it while it was owed, so it is that semester's record: no screen
+offers its Drop, the office's drop refuses it ("<code> was owed when this registration was made and cleared later by the transfer
+(TCL/…): it is this semester's record and is not dropped.") and the reconciliation keeps it. Until then, a registration submitted
+before the transfer and approved by the Head of Department while add and drop is still open reads the course *Not required — cleared
+by your transfer*, and the student drops it on the page ([passed-carry-over.md](passed-carry-over.md) §4).
 
 **A voluntary registration.** A cleared course is never placed, required or offered as a carry-over. A student may still add it on
 Add Other Course as an ordinary course where the flexible registration rule allows it (`registration.flex_rule().other_scope`; under the

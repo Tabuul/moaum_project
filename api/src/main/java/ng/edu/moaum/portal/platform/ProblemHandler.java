@@ -83,6 +83,15 @@ class ProblemHandler {
                 .header("Retry-After", String.valueOf(e.retryAfterSeconds())).body(problem);
     }
 
+    /** V791: a figure still being worked out behind the request (FigureCache.getWithin) — 503, and when to ask again */
+    @ExceptionHandler(ng.edu.moaum.portal.shared.FigureCache.Preparing.class)
+    org.springframework.http.ResponseEntity<ProblemDetail> preparing(ng.edu.moaum.portal.shared.FigureCache.Preparing e, HttpServletRequest request) {
+        ProblemDetail problem = domainRule(e, request);
+        problem.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+        return org.springframework.http.ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header("Retry-After", String.valueOf(e.retryAfterSeconds())).body(problem);
+    }
+
     @ExceptionHandler(NotFound.class)
     ProblemDetail notFound(NotFound e, HttpServletRequest request) {
         ProblemDetail problem = problem(HttpStatus.NOT_FOUND, e.getMessage(), request);
@@ -227,7 +236,9 @@ class ProblemHandler {
                 title = "This screen took too long to read";
                 detail = "This took longer than the portal allows a screen to read (" + seconds(limit) + "), and was stopped" + ran
                         + " so other work is not kept waiting.";
-                remedy = "Narrow the list (a session, a faculty, a department) and try again; if it recurs, tell the Directorate of ICT which screen.";
+                // V791 (review P17): a screen that knows how it is narrowed says so (the reconciliation preview: a programme or a student)
+                remedy = request.getAttribute(AttributedTransactionManager.READ_NARROWING_ATTRIBUTE) instanceof String narrow && !narrow.isBlank()
+                        ? narrow : "Narrow the list (a session, a faculty, a department) and try again; if it recurs, tell the Directorate of ICT which screen.";
             }
             case PAYDIRECT_DOOR_LIMIT -> {
                 title = "The payment door stopped this: it ran too long";
@@ -258,7 +269,9 @@ class ProblemHandler {
         problem.setProperty("code", cause == QueryCancellations.Cause.CANCEL_REQUEST || cause == QueryCancellations.Cause.OTHER
                 ? "QUERY_CANCELLED" : "QUERY_TOO_LONG");
         problem.setProperty("cause", cause.name());
-        problem.setProperty("remedy", Map.of("message", remedy, "office", "Directorate of ICT"));
+        boolean narrowed = cause == QueryCancellations.Cause.PORTAL_READ_LIMIT
+                && request.getAttribute(AttributedTransactionManager.READ_NARROWING_ATTRIBUTE) instanceof String narrow && !narrow.isBlank();
+        problem.setProperty("remedy", Map.of("message", remedy, "office", narrowed ? "You" : "Directorate of ICT"));
         log.warn("statement stopped: {} — the database said \"{}\"; {} transaction{}, {} ms into {} {}, office {}, reference {}",
                 cause, databaseSaid, transaction == null ? "no" : transaction, limit == null ? "" : " under the portal's " + limit + " ms limit",
                 ranFor == null ? "?" : ranFor, request.getMethod(), route, office == null ? "-" : office, reference);

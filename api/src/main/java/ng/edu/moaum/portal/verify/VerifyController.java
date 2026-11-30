@@ -471,15 +471,22 @@ class VerifyController {
         // a past course as the student took it: the title (and the code) an old-portal file stated, never today's catalogue
         // V779: a Summer course carries the state of its verification (the Academic Office's), never a word about money or reasons
         boolean summer = Boolean.TRUE.equals(row.get("summer"));
+        // V791 (review P19): a carry-over carries what it is today (carryState: OWED, PASSED_HERE, PASSED_LATER, CLEARED_BY_PASS, …, as
+        // registration.registration_carry_states reads it, once for the registration), so the page can say "now: not required" beside
+        // the form's word; the state only — never a clearance reference or the student's note on a public answer
         List<Map<String, Object>> courses = jdbc.sql("""
+                WITH cs AS MATERIALIZED (
+                        SELECT x.offering_id, x.carry_state FROM registration.registration_carry_states(:r) x
+                         WHERE EXISTS (SELECT 1 FROM registration.entry ce WHERE ce.registration_id = :r AND ce.entry_type = 'CARRYOVER'))
                 SELECT c.code AS course_code, at.code_as_taken AS "codeAsTaken", coalesce(at.title, o.title, c.title) AS title, e.units, e.entry_type, c.kind,
-                       sel.state AS verification
+                       sel.state AS verification, cs.carry_state AS "carryState"
                   FROM registration.entry e
                   JOIN catalogue.offering o ON o.id = e.offering_id JOIN catalogue.course c ON c.code = o.course_code
                   LEFT JOIN catalogue.course_as_taken at ON at.id = e.as_taken_id
                   LEFT JOIN registration.course_registration cr ON cr.id = e.registration_id
                   LEFT JOIN registration.summer_selection sel ON CAST(:summer AS boolean) AND sel.student_id = cr.student_id
                                                               AND sel.session = cr.session AND sel.course_code = c.code
+                  LEFT JOIN cs ON e.entry_type = 'CARRYOVER' AND cs.offering_id = e.offering_id
                  WHERE e.registration_id = :r AND e.status IN ('REGISTERED','APPROVED')
                  ORDER BY (e.entry_type = 'CARRYOVER') DESC, c.code
                 """).param("r", rid).param("summer", summer).query().listOfRows();

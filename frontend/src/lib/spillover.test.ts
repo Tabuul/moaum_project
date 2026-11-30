@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SEMESTER_STATUS_WORDS, quoteWords, registeringWords, semesterLine, spilloverStatus, spilloverTitle, type SpilloverPanel, type SpilloverQuote, type SpilloverSemester } from "./spillover.ts";
+import { SEMESTER_STATUS_WORDS, quoteWords, registeredCoursesWords, registeringWords, semesterLine, semesterStatusWords, spilloverStatus, spilloverTitle, type SpilloverPanel, type SpilloverQuote, type SpilloverSemester } from "./spillover.ts";
 
 const sem = (n: number, o: Partial<SpilloverSemester> = {}): SpilloverSemester => ({ semester: n, fee: n === 1 ? 70000 : 60000, registered: false, carryovers: 0, courses: [], ...o });
 const panel = (o: Partial<SpilloverPanel> = {}): SpilloverPanel => ({
@@ -110,4 +110,41 @@ test("V697: a semester charged because a payment was made for it says so, and an
   assert.equal(semesterLine(short), "A payment was made for this semester: ₦17,250.00 of its spillover fee is still to pay. A payment for another semester does not cover it.");
   // a paid-for semester with a course of it registered too reads as registered
   assert.equal(semesterLine({ ...paidFor, registeredCourses: 2 }), "A course is registered in it and its spillover fee is paid.");
+});
+
+test("V791 round 2 (Q13): a semester holding only a course no longer required says so — never 'unless you register a course in it' beside it", () => {
+  // the review's shape: S2 holds one stale carry-over (registered false, registeredCourses 1, notRequiredCourses 1, NOTHING_OWED, owed 0)
+  const stale = sem(2, { registered: false, registeredCourses: 1, notRequiredCourses: 1, status: "NOTHING_OWED", owed: 0 });
+  const line = semesterLine(stale);
+  assert.equal(line, "The course on it is no longer required of you (passed or cleared before it was registered), so it charges no spillover fee. Nothing is owed for it unless you register another course in it; its spillover fee is then owed.");
+  const w = registeringWords(stale);
+  assert.equal(w.title, "NOTHING OWED FOR THE SECOND SEMESTER YET");
+  assert.equal(w.body, "The course on your second semester registration is no longer required of you (passed or cleared before it was registered), so it charges no spillover fee. Nothing is owed for the second semester until you register another course in it; its spillover fee of ₦60,000.00 is then payable. Every course you register in spillover is a carry-over.");
+  assert.equal(registeredCoursesWords(stale), "1 (not required)");
+  assert.deepEqual(semesterStatusWords(stale), ["Nothing owed", "grey"]);
+  // the variant: a stale course saved and an owed one not registered (NOT_REGISTERED) — the pill never asks a course saved beside it
+  const variant = sem(2, { registered: false, registeredCourses: 1, notRequiredCourses: 1, carryovers: 1, status: "NOT_REGISTERED" });
+  assert.deepEqual(semesterStatusWords(variant), ["Nothing owed: course not required", "grey"]);
+  const v = registeringWords(variant);
+  assert.match(v.body, /^You have 1 second semester carry-over course\. The course on your second semester registration is no longer required of you/);
+  assert.match(v.body, /until another course of it is saved on your registration/);
+  // a registration already submitted or approved is never "submitted once it is paid"
+  assert.doesNotMatch(registeringWords(variant, true).body, /submitted once it is paid/);
+  assert.match(registeringWords(variant, false).body, /and the registration is submitted once it is paid/);
+  // two courses, both no longer required; a fee not stated drops the clause after the semicolon
+  assert.equal(semesterLine(sem(2, { registeredCourses: 2, notRequiredCourses: 2, status: "NOTHING_OWED", fee: 0 })),
+    "The 2 courses on it are no longer required of you (passed or cleared before they were registered), so they charge no spillover fee. Nothing is owed for it unless you register another course in it.");
+  assert.equal(registeredCoursesWords(sem(1, { registeredCourses: 3, notRequiredCourses: 1 })), "3 (1 not required)");
+  // with notRequiredCourses > 0, no line says "unless/until you register a course in it" without "another"
+  for (const s of [stale, variant, sem(1, { registeredCourses: 1, notRequiredCourses: 1, status: "NOTHING_OWED", fee: 0 })]) {
+    for (const t of [semesterLine(s), registeringWords(s).body, registeringWords(s, true).body]) assert.doesNotMatch(t, /(unless|until) you register a course in it|until a course of it is saved/, t);
+  }
+  // the plain NOTHING_OWED case (no count, or 0: an older answer) keeps today's words
+  assert.equal(semesterLine(sem(2)), "Nothing is owed for it unless you register a course in it; its spillover fee is then owed.");
+  assert.equal(semesterLine(sem(2, { notRequiredCourses: 0 })), "Nothing is owed for it unless you register a course in it; its spillover fee is then owed.");
+  assert.equal(registeringWords(sem(2, { status: "NOTHING_OWED" })).body, "Nothing is owed for the second semester until you register a course in it; its spillover fee of ₦60,000.00 is then payable. Every course you register in spillover is a carry-over.");
+  assert.equal(registeredCoursesWords(sem(2, { registeredCourses: 2 })), "2");
+  assert.equal(registeredCoursesWords(sem(2)), "0");
+  assert.deepEqual(semesterStatusWords(sem(2, { status: "NOT_REGISTERED" })), ["Owed once a course is saved", "info"]);
+  assert.deepEqual(semesterStatusWords(sem(2)), ["Nothing owed", "grey"]);
 });

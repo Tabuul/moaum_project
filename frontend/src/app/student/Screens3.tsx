@@ -10,7 +10,7 @@
  */
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { MeCore, RegistrationView } from "@/lib/student-portal";
+import type { Entry, MeCore, RegistrationView } from "@/lib/student-portal";
 import { semesterName, semesterText } from "@/lib/student-portal";
 import { Btn, Ico, LinkBtn, Note, Panel, PBody, Pil, Tick } from "@/components/proto/ui";
 import { Gate, Gates, Modal, Passport, Row } from "@/components/proto/blocks";
@@ -23,9 +23,10 @@ import { CATEGORY_LABEL, addedAsLabel, categoryWords, courseCategory, gstOffice,
 import { loadKind, loadSummary, minimumBinds, waivedWords, type LoadKind } from "@/lib/registration-load";
 import { AddOtherCourse } from "./AddOtherCourse";
 import { CarryOverPicker } from "./CarryOverPicker";
-import { clearedCarryOver, clearedNow, clearedOnRegistrationWords, registrationNote, type StudentClearance } from "@/lib/transfer-clearance";
+import { clearedCarryOver, clearedNow, clearedOnRegistration, clearedOnRegistrationWords, registrationNote, staleCarryDrops, type StudentClearance } from "@/lib/transfer-clearance";
 import { carryOversOffMenu, carrySummary } from "@/lib/carry-over";
-import { SEMESTER_STATUS_WORDS, registeringWords, semesterWord as spilloverSemesterWord } from "@/lib/spillover";
+import { carryWords, keptCarryNote, mayDropStale, owedPill, retakeWords, staleDropHow } from "@/lib/carry-state";
+import { registeringWords, semesterStatusWords, semesterWord as spilloverSemesterWord } from "@/lib/spillover";
 import { unpaidGstRegistered } from "@/lib/gst-payable";
 import { OverloadRequest } from "./OverloadRequest";
 import { codeVariant, courseLabel, shownCode } from "@/lib/course-code";
@@ -191,7 +192,7 @@ function ResetModal({ s, v, kind, count, units, onClose }: { s: MeCore; v: Regis
       <p className="sub2" style={{ marginBottom: 0 }}>{siwes
         ? "The courses, carry-overs and deferred courses are cleared; carry-overs and deferred courses wait for a later semester. Then register your SIWES course on the SIWES page."
         : kind === "carryOnly" ? "Every course on the registration is cleared, and you pick your carry-overs again."
-        : "The carry-overs your published results state stay on the registration; a carry-over you declared is cleared with your other courses."} Your results, payments, GST/EPS entitlement and earlier semesters are not changed.</p>
+        : "The carry-overs your published results state stay on the registration; a carry-over you declared is cleared with your other courses, and one you have passed since, or your transfer cleared, is taken off."} Your results, payments, GST/EPS entitlement and earlier semesters are not changed.</p>
       {problem ? <ProblemNotice problem={problem} /> : null}
     </Modal>
   );
@@ -300,11 +301,40 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
   const clearedByTransfer = clearedNow(transferClearance);
   const owedNow = new Set([...v.menu.filter((m) => m.carryover && !m.deferred).map((m) => m.course_code), ...(v.outstanding ?? []).map((o) => o.course_code)]);
   const isClearedCarry = (e: { courseCode: string; entryType: string; addedAs?: string | null }) => clearedCarryOver(e, clearedByTransfer, owedNow);
+  // V791: the server's state of each carry-over entry (registration.registration_carry_states): its words, and whether it is a stale one
+  // the student's drop door takes (passed at another sitting, or cleared by the transfer). An older API sends no state: V789's reading stands.
+  const carryOf = (e: Entry) => carryWords(e, "student");
+  const staleDrops = (e: Entry) => staleCarryDrops(e, clearedByTransfer, owedNow);
+  // the words of a stale entry beside its title: the server's state, or V789's cleared-by-transfer words with no state sent
+  const staleLine = (e: Entry): string | null => {
+    const w = carryOf(e);
+    if (w?.state) return w.muted ? w.line : null;
+    return isClearedCarry(e) ? `Cleared by your transfer (${clearedByTransfer.get(e.courseCode)}): not owed` : null;
+  };
+  const lower = (w: string) => w.charAt(0).toLowerCase() + w.slice(1);
+  // V791 round 1 (P2, P5): on a registration the student no longer changes, a carry-over passed at this sitting, owed when registered and
+  // passed later, or a Summer course says so beside its title (one not required or not owed says it through staleLine)
+  const registeredLine = (e: Entry): string | null => {
+    const w = e.entryType === "CARRYOVER" ? carryOf(e) : null;
+    if (!w?.state || w.state === "OWED" || w.muted || w.state === "DECLARED" || w.state === "SPILLOVER") return null;
+    const words = w.line ?? (w.state === "SUMMER" ? null : w.pill);
+    return words ? lower(words) : null;
+  };
+  // V791: a course owed now whose later sitting has no published result yet, or none on the portal (registration.carryover_states): it stays
+  // a carry-over until a pass is published, and is said so
+  const retakeOf = new Map((v.outstanding ?? []).map((o) => [o.course_code, retakeWords(o)] as const));
+  const failedWords = (m: { course_code: string; failed_in: string | null }) => {
+    const r = retakeOf.get(m.course_code);
+    return r ? `Failed ${m.failed_in} · ${lower(r)}` : `Failed ${m.failed_in}`;
+  };
   // V789: a carry-over (or deferred course) on the draft that today's menu no longer lists — one a transfer cleared after it was placed,
   // kept because ICT Support placed it on a ticket: a save keeps it and the registration counts it, so it is shown and counted here
   // (a spillover student's are among the extras; a SIWES Second Semester lists them in its own note)
   const keptCarry = locked || carryOnly || siwesSemester ? [] : byOrder(carryOversOffMenu(reg?.entries, menuIds));
-  const clearedOnReg = (reg?.entries ?? []).filter((e) => onRecord(e) && isClearedCarry(e)).map((e) => e.courseCode);
+  // V791 round 2 (Q2): by the server's state where it sends one — a carry-over the transfer cleared after the registration was made reads
+  // CLEARED_BY_TRANSFER (the student drops it) until the registration is the semester's sitting (locked, or approved with add and drop
+  // closed), then CLEARED_LATER_BY_TRANSFER: kept as the semester's record, never "Drop it"
+  const clearedOnReg = clearedOnRegistration(reg?.entries, clearedByTransfer, owedNow);
   // a course on the registration, in words: how it came on (V504, V611), or — a spillover student's (V682) — the carry-over the results state
   const addedWords = (e: (typeof extras)[number]) => addedAsLabel(e.addedAs)
     ?? (carryOnly ? "Carry-over · your results show it failed" : e.studentAdded ? "Added by you" : "Registered before your programme's structure changed; kept as registered");
@@ -328,21 +358,28 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
   const chosenTotal = carry.filter(carryCounts).reduce((n, m) => n + menuUnits(m), 0) + deferredCourses.filter(carryCounts).reduce((n, m) => n + menuUnits(m), 0)
     + chosenMenu.reduce((n, m) => n + menuUnits(m), 0) + chosenExtras.reduce((n, e) => n + e.units, 0) + keptCarry.reduce((n, e) => n + e.units, 0);
   // V504: the selection as it will be registered, in the University's order, numbered on
-  const selected = byOrder<{ key: string; code: string; title: string; units: number; category: string; note: string | null }>([
+  // V791: a carry-over the server says is not owed now (passed here, not required, declared, a spillover course) carries its own pill and words
+  type Selected = { key: string; code: string; title: string; units: number; category: string; note: string | null; pill?: { word: string; kind: "bad" | "ok" | "grey" | "info" | "warn" } | null };
+  const statePill = (e: Entry): Selected["pill"] => { const w = carryOf(e); return w?.state && w.state !== "OWED" ? { word: w.pill.toUpperCase(), kind: w.kind } : null; };
+  const selected = byOrder<Selected>([
     ...menu.filter((m) => !removed(m) && ((m.carryover && !heldCarry(m)) || chosen.has(m.offering_id))).map((m) => ({ key: m.offering_id, code: m.course_code, title: m.title, units: menuUnits(m),
       category: m.carryover ? courseCategory({ basis: m.deferred ? "Deferred" : "Carryover", kind: m.kind }) : menuCategory(m),
-      note: m.deferred ? "Deferred" : m.carryover ? (m.kind === "GST" ? `Carry-over · ${gstOffice(m.course_code)}` : "Carry-over") : null })),
-    ...chosenExtras.map((e) => ({ key: e.offeringId, code: e.courseCode, title: e.title, units: e.units, category: courseCategory(e), note: addedWords(e) })),
-    ...keptCarry.map((e) => ({ key: e.offeringId, code: e.courseCode, title: e.title, units: e.units, category: courseCategory(e),
-      note: e.entryType === "DEFERRED" ? "Deferred" : isClearedCarry(e) ? `Carry-over · cleared by your transfer (${clearedByTransfer.get(e.courseCode)}): not owed` : "Carry-over · kept as registered" })),
+      note: m.deferred ? "Deferred" : m.carryover ? `${m.kind === "GST" ? `Carry-over · ${gstOffice(m.course_code)}` : "Carry-over"}${retakeOf.get(m.course_code) ? ` · ${lower(retakeOf.get(m.course_code)!)}` : ""}` : null })),
+    ...chosenExtras.map((e) => { const p = statePill(e); return { key: e.offeringId, code: e.courseCode, title: e.title, units: e.units, category: courseCategory(e),
+      note: p ? carryOf(e)!.line ?? carryOf(e)!.pill : addedWords(e), pill: p }; }),
+    ...keptCarry.map((e) => { const w = carryOf(e); const p = e.entryType === "DEFERRED" ? null : statePill(e); return { key: e.offeringId, code: e.courseCode, title: e.title, units: e.units, category: courseCategory(e),
+      note: e.entryType === "DEFERRED" ? "Deferred" : p ? w!.line ?? w!.pill
+        : isClearedCarry(e) && !w?.state ? `Carry-over · cleared by your transfer (${clearedByTransfer.get(e.courseCode)}): not owed` : "Carry-over · kept as registered",
+      pill: p }; }),
   ]);
   // a course the student added beside the menu, with its Remove (saving the selection without it): V611 lists a declared carry-over
   // under Carry-over courses, the others under Add other courses
   const extraRow = (e: (typeof extras)[number]) => (
     <div key={e.offeringId} className="row" style={{ padding: "6px 0", borderBottom: "1px solid var(--line-2)", alignItems: "center" }}>
       <span className="tnum b600" style={{ minWidth: 92 }}>{shownCode(e.courseCode)}</span>
-      <span className="grow">{e.title} <span className="sub2">· {addedWords(e).charAt(0).toLowerCase() + addedWords(e).slice(1)}</span></span>
-      <Pil kind="grey">{CATEGORY_LABEL[courseCategory(e)]}</Pil>
+      <span className="grow">{e.title} <span className="sub2">· {addedWords(e).charAt(0).toLowerCase() + addedWords(e).slice(1)}</span>
+        {carryOf(e)?.muted && staleLine(e) ? <span className="blk sub2">{staleLine(e)}. Remove it before you submit.</span> : null}</span>
+      {carryOf(e)?.muted ? <Pil kind={carryOf(e)!.kind}>{carryOf(e)!.pill}</Pil> : <Pil kind="grey">{CATEGORY_LABEL[courseCategory(e)]}</Pil>}
       <span className="tnum b600" style={{ minWidth: 28, textAlign: "right" }}>{e.units}</span>
       <Btn kind="ghost" size="sm" disabled={busy !== null} busy={busy === `remove-${e.offeringId}`} busyLabel="Removing..." onClick={async () => {
         const n = new Set(chosen); n.delete(e.offeringId);
@@ -397,7 +434,8 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
   const spillPays = fees.spilloverBySemester === true;
   // V664: the semester being registered, as the server reads it — its own spillover fee, paid, outstanding, and where it stands
   const spillSem = spillPays ? fees.spillover?.semesters.find((x) => x.semester === v.semester) ?? null : null;
-  const spillWords = spillSem?.status ? registeringWords(spillSem) : null;
+  // V791 round 2 (Q13): a registration already submitted or approved is never "submitted once it is paid"
+  const spillWords = spillSem?.status ? registeringWords(spillSem, locked) : null;
 
   // the student may register any semester up to the open one; an earlier semester never
   // registered can still be registered (its fees are covered by a full-session payment)
@@ -496,7 +534,7 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
       onClick={() => { if (fixed || locked || m.gstLocked || siwesHold(m)) return; const n = new Set(chosen); if (n.has(m.offering_id)) n.delete(m.offering_id); else if (m.prerequisiteLocked) return; else n.add(m.offering_id); setChosen(n); }}>
       <div className="pick__box" style={on ? { background: red ? "var(--red)" : "var(--chrome)", borderColor: red ? "var(--red)" : "var(--chrome)" } : undefined}>{on ? <Tick size={12} colour="#fff" /> : null}</div>
       <div className="grow"><div className="pick__t tnum">{courseLabel(m.course_code, m.title)}</div>
-        <div className="pick__s" style={red ? { color: "var(--red-deep)" } : undefined}>{m.deferred ? `Deferred · originally ${m.deferred_from ?? ""} · status DEFERRED` : m.carryover ? `Failed ${m.failed_in} — must be repeated` : m.basis === "Borrowed" ? `Owned by ${m.owner_dept} — open to this programme at ${v.level} level` : m.basis === "GST" ? "University requirement" : m.lecturer ? `${m.lecturer}` : "No lecturer allocated yet"}</div></div>
+        <div className="pick__s" style={red ? { color: "var(--red-deep)" } : undefined}>{m.deferred ? `Deferred · originally ${m.deferred_from ?? ""} · status DEFERRED` : m.carryover ? (retakeOf.get(m.course_code) ? `${failedWords(m)}; it stays a carry-over until a pass is published` : `Failed ${m.failed_in} — must be repeated`) : m.basis === "Borrowed" ? `Owned by ${m.owner_dept} — open to this programme at ${v.level} level` : m.basis === "GST" ? "University requirement" : m.lecturer ? `${m.lecturer}` : "No lecturer allocated yet"}</div></div>
       {m.basis === "Borrowed" ? <Pil kind="info">{m.owner_dept}</Pil> : null}
       {m.basis === "Research" || m.basis === "Deficiency" ? <Pil kind={m.basis === "Research" ? "ok" : "warn"}>{m.basis}</Pil> : null}
       {m.gstLocked ? <Pil kind="bad">GST fee required</Pil> : null}
@@ -513,7 +551,7 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
     <div key={m.offering_id} className="pick" data-on={0} style={{ cursor: "default", borderColor: "var(--red-line)", background: "var(--red-bg)" }}>
       <div className="pick__box" />
       <div className="grow"><div className="pick__t tnum">{courseLabel(m.course_code, m.title)}</div>
-        <div className="pick__s" style={{ color: "var(--red-deep)" }}>{m.deferred ? `Deferred from ${m.deferred_from ?? ""}` : `Failed ${m.failed_in}`} — a SIWES course: {{
+        <div className="pick__s" style={{ color: "var(--red-deep)" }}>{m.deferred ? `Deferred from ${m.deferred_from ?? ""}` : failedWords(m)} — a SIWES course: {{
           UNPAID: "the SIWES fee is required before it can be registered",
           FEE_NOT_SET: "the Bursary has not published the SIWES fee yet; it is registered once the fee is published and paid",
           NOT_IN_REACH: "not open to you: your programme carries no SIWES course at your level",
@@ -527,7 +565,7 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
     <div key={m.offering_id} className="pick" data-on={0} style={{ cursor: "default", borderColor: "var(--red-line)", background: "var(--red-bg)" }}>
       <div className="pick__box" />
       <div className="grow"><div className="pick__t tnum">{courseLabel(m.course_code, m.title)}</div>
-        <div className="pick__s" style={{ color: "var(--red-deep)" }}>{m.deferred ? `Deferred from ${m.deferred_from ?? ""}` : `Failed ${m.failed_in}`} — a {gstOffice(m.course_code)} course: GST/EPS PAYMENT REQUIRED before it can be registered</div></div>
+        <div className="pick__s" style={{ color: "var(--red-deep)" }}>{m.deferred ? `Deferred from ${m.deferred_from ?? ""}` : failedWords(m)} — a {gstOffice(m.course_code)} course: GST/EPS PAYMENT REQUIRED before it can be registered</div></div>
       <Pil kind="info">{gstOffice(m.course_code)}</Pil>
       <LinkBtn kind="urgent" size="sm" href={`/student/gst?session=${encodeURIComponent(v.session)}`}>PAY GST/EPS FEE</LinkBtn>
       <div className="tnum b700" style={{ color: "var(--muted)" }}>{m.units}</div>
@@ -536,7 +574,7 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
     <div key={m.offering_id} className="pick" data-on={0} style={{ cursor: "default", borderColor: "var(--red-line)" }}>
       <div className="pick__box" />
       <div className="grow"><div className="pick__t tnum">{courseLabel(m.course_code, m.title)}</div>
-        <div className="pick__s" style={{ color: "var(--red-deep)" }}>{m.deferred ? `Deferred from ${m.deferred_from ?? ""}` : `Failed ${m.failed_in}`} — not yet on this registration{m.kind === "GST" ? "; the GST/EPS fee no longer holds it" : ""}</div></div>
+        <div className="pick__s" style={{ color: "var(--red-deep)" }}>{m.deferred ? `Deferred from ${m.deferred_from ?? ""}` : failedWords(m)} — not yet on this registration{m.kind === "GST" ? "; the GST/EPS fee no longer holds it" : ""}</div></div>
       {m.kind === "GST" ? <Pil kind="info">{gstOffice(m.course_code)}</Pil> : null}
       <Btn kind="primary" size="sm" disabled={busy !== null} busy={busy === `carry-${m.offering_id}`} busyLabel="Registering..."
         onClick={() => void act(`carry-${m.offering_id}`, "POST", "/me/registration/courses", { session: v.session, semester: v.semester, offering: m.offering_id },
@@ -552,7 +590,7 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
       {spillWords && spillSem ? (
         // V664: this semester's spillover fee on its own — a payment for another semester never opens it
         <Note kind={spillWords.pay ? "bad" : spillSem.status === "PAID" ? "ok" : "info"} title={spillWords.title}
-          action={spillWords.pay ? <LinkBtn kind="urgent" href="/student/fees">PAY NOW {naira(spillWords.amount)}</LinkBtn> : <Pil kind={SEMESTER_STATUS_WORDS[spillSem.status!][1]}>{SEMESTER_STATUS_WORDS[spillSem.status!][0]}</Pil>}>
+          action={spillWords.pay ? <LinkBtn kind="urgent" href="/student/fees">PAY NOW {naira(spillWords.amount)}</LinkBtn> : <Pil kind={semesterStatusWords(spillSem)[1]}>{semesterStatusWords(spillSem)[0]}</Pil>}>
           {spillWords.body}
           {spillSem.registered ? (
             <div className="row mt-2" style={{ flexWrap: "wrap", gap: "var(--s-3)" }}>
@@ -654,8 +692,9 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
         const activeIds = new Set((reg?.entries ?? []).filter((e) => e.status !== "DROPPED").map((e) => e.offeringId));
         // V611: a carry-over the student declared is dropped as it was added; one the results state is repeated
         // V789: unless a transfer cleared it and it is not owed again: the student drops it (registration.student_drop)
+        // V791: or the server says it is passed at another sitting and not owed now (the same door, S7)
         // V752: in a SIWES Second Semester the SIWES course is never dropped here (a carry-over there is removed in the note above)
-        const droppable = byOrder((reg?.entries ?? []).filter((e) => onRecord(e) && (e.entryType !== "CARRYOVER" || e.addedAs === "CARRY_OVER_DECLARED" || isClearedCarry(e))
+        const droppable = byOrder((reg?.entries ?? []).filter((e) => onRecord(e) && (e.entryType !== "CARRYOVER" || e.addedAs === "CARRY_OVER_DECLARED" || staleDrops(e))
           && e.entryType !== "DEFERRED" && !isSiwesCourse(e.courseCode)));
         // V752: and nothing is added to it: the SIWES course is registered on the SIWES page
         const addable = siwesSem ? [] : menu.filter((m) => !m.carryover && !activeIds.has(m.offering_id));
@@ -666,14 +705,14 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
               {problem ? <ProblemNotice problem={problem} /> : null}
               <div className="sub2">{siwesSem
                 ? "Your Second Semester is SIWES: drop a course registered before SIWES bound it. Nothing is added here; your SIWES course is registered on the SIWES page."
-                : <>You can still add or drop a course (not a carry-over your results state, or a course with a mark){droppable.some(isClearedCarry)
-                  ? "; a carry-over your transfer cleared is not owed, and may be dropped" : ""}. Total: {min}–{max} units.</>}</div>
+                : <>You can still add or drop a course (not a carry-over your results state, or a course with a mark){droppable.some(staleDrops)
+                  ? "; a carry-over you have passed since, or your transfer cleared, is not owed, and may be dropped" : ""}. Total: {min}–{max} units.</>}</div>
               {droppable.length ? (<>
                 <div className="eyebrow mt-2">Registered — drop</div>
                 {droppable.map((e) => (
                   <div key={e.offeringId} className="row" style={{ padding: "6px 0", borderBottom: "1px solid var(--line-2)" }}>
                     <span className="tnum b600" style={{ minWidth: 92 }}>{shownCode(e.courseCode)}</span>
-                    <span className="grow">{e.title} <span className="sub2">· {e.units}u · {courseType(e)}{isClearedCarry(e) ? ` · cleared by your transfer (${clearedByTransfer.get(e.courseCode)}): not owed` : ""}</span></span>
+                    <span className="grow">{e.title} <span className="sub2">· {e.units}u · {courseType(e)}{staleDrops(e) && staleLine(e) ? ` · ${staleLine(e)}` : ""}</span></span>
                     <Btn kind="ghost" disabled={busy !== null} onClick={() => void act(`drop-${e.offeringId}`, "POST", "/me/registration/drop", { session: v.session, semester: v.semester, offering: e.offeringId }, `Dropped ${e.courseCode}`)}>{busy === `drop-${e.offeringId}` ? "Dropping…" : "Drop"}</Btn>
                   </div>
                 ))}
@@ -740,8 +779,10 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
                 <span className="tnum sub2" style={{ minWidth: 24 }}>{i + 1}</span>
                 <span className="tnum b600" style={{ minWidth: 92 }}>{shownCode(e.courseCode)}</span>
                 <span className="grow">{e.title}{e.lecturer ? <span className="sub2"> · {e.lecturer}</span> : null}{e.studentAdded ? <span className="sub2"> · {addedAsLabel(e.addedAs) ?? "added by you"}</span> : null}
-                  {isClearedCarry(e) ? <span className="sub2"> · cleared by your transfer ({clearedByTransfer.get(e.courseCode)}): not owed</span> : null}</span>
-                <Pil kind={e.entryType === "CARRYOVER" ? "bad" : e.entryType === "DEFERRED" ? "warn" : isSiwesCourse(e.courseCode) ? "info" : "grey"}>{e.entryType === "DEFERRED" ? "Deferred" : isSiwesCourse(e.courseCode) ? "SIWES" : categoryWords(e)}</Pil>
+                  {staleLine(e) ? <span className="sub2"> · {staleLine(e)}</span> : registeredLine(e) ? <span className="sub2"> · {registeredLine(e)}</span> : null}</span>
+                {/* V791: a carry-over's pill is the server's state (owed in red, as before; passed here; not required, muted); with no state sent, as before */}
+                {e.entryType === "CARRYOVER" && carryOf(e)?.state ? <Pil kind={carryOf(e)!.kind}>{carryOf(e)!.state === "OWED" ? categoryWords(e) : carryOf(e)!.pill}</Pil>
+                  : <Pil kind={e.entryType === "CARRYOVER" ? "bad" : e.entryType === "DEFERRED" ? "warn" : isSiwesCourse(e.courseCode) ? "info" : "grey"}>{e.entryType === "DEFERRED" ? "Deferred" : isSiwesCourse(e.courseCode) ? "SIWES" : categoryWords(e)}</Pil>}
                 <span className="tnum b600" style={{ minWidth: 28, textAlign: "right" }}>{e.units}</span>
               </div>
             )) : <div className="sub2">No course is on this registration.</div>}
@@ -760,28 +801,35 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
               <div key={o.course_code} className="pick" data-on={0} style={{ cursor: "default", borderColor: "var(--red-line)", opacity: 0.85 }}>
                 <div className="pick__box" />
                 <div className="grow"><div className="pick__t tnum">{courseLabel(o.course_code, o.title)}</div>
-                  <div className="pick__s" style={{ color: "var(--red-deep)" }}>Failed {o.failed_in} — {o.offering_id ? (v.siwes ? "not registered in the SIWES semester" : "not open to you this semester; ask your department")
+                  <div className="pick__s" style={{ color: "var(--red-deep)" }}>{failedWords(o)} — {o.offering_id ? (v.siwes ? "not registered in the SIWES semester" : "not open to you this semester; ask your department")
                     : o.runs_in ? `not offered this semester; it runs in the ${o.runs_in} semester of ${v.session}` : `no class opened in ${v.session} yet — add it with ADD CARRY-OVER, which opens its class`}</div></div>
-                <Pil kind="warn">Outstanding</Pil>
+                <Pil kind={owedPill(o).kind}>{owedPill(o).word}</Pil>
                 <div className="tnum b700" style={{ color: "var(--muted)" }}>{o.units}</div>
               </div>
             ))}
             {/* V789: on the draft, not on this semester's list: shown and counted as the registration counts it; one a transfer cleared is not
                 owed, dropped here while add and drop is open (a save does not take off a carry-over the student did not choose) */}
-            {keptCarry.length ? <div className="sub2 mb-1 mt-1">On your registration, not on this semester&rsquo;s list now. They count in your total.</div> : null}
+            {/* V791 round 1 (P10): "until they come off" only where one of them does (a course not owed with no pass stays and counts) */}
+            {keptCarry.length ? <div className="sub2 mb-1 mt-1">{keptCarryNote(keptCarry.some((e) => e.entryType !== "DEFERRED" && staleDrops(e)))}</div> : null}
             {keptCarry.map((e) => {
-              const ref = isClearedCarry(e) ? clearedByTransfer.get(e.courseCode) ?? null : null;
+              // V791: the server's state of the entry decides its words and whether it is dropped; with none sent, V789's reading
+              const w = e.entryType === "DEFERRED" ? null : carryOf(e);
+              const ref = !w?.state && isClearedCarry(e) ? clearedByTransfer.get(e.courseCode) ?? null : null;
+              const stale = w?.state ? mayDropStale(e) : !!ref;
+              // V791 round 1 (P12): ICT Support's drop refuses a course whose class holds a mark; the student's answer carries none, so both doors are named
+              const how = staleDropHow(!!v.addDropOpen);
               return (
                 <div key={e.offeringId} className="row" style={{ padding: "6px 0", borderBottom: "1px solid var(--line-2)", alignItems: "center" }}>
                   <span className="tnum b600" style={{ minWidth: 92 }}>{shownCode(e.courseCode)}</span>
-                  <span className="grow">{e.title} <span className="sub2">· {ref ? `cleared by your transfer (${ref}): not owed. ${v.addDropOpen ? "Drop it while add and drop is open." : "Drop it when add and drop opens, or ask ICT Support to take it off."}`
-                    : "kept as registered"}</span></span>
-                  <Pil kind={ref ? "ok" : e.entryType === "DEFERRED" ? "warn" : "bad"}>{ref ? "Cleared by transfer" : e.entryType === "DEFERRED" ? "Deferred" : "Carry-over"}</Pil>
+                  <span className="grow">{e.title} <span className="sub2">· {w?.state ? (w.muted ? `${lower(w.line ?? w.pill)}.${stale ? ` ${how}` : ""}` : w.line ? lower(w.line) : "kept as registered")
+                    : ref ? `cleared by your transfer (${ref}): not owed. ${how}` : "kept as registered"}</span></span>
+                  {w?.state ? <Pil kind={w.kind}>{w.pill}</Pil>
+                    : <Pil kind={ref ? "ok" : e.entryType === "DEFERRED" ? "warn" : "bad"}>{ref ? "Cleared by transfer" : e.entryType === "DEFERRED" ? "Deferred" : "Carry-over"}</Pil>}
                   <span className="tnum b600" style={{ minWidth: 28, textAlign: "right" }}>{e.units}</span>
-                  {ref && v.addDropOpen ? (
+                  {stale && v.addDropOpen ? (
                     <Btn kind="ghost" size="sm" disabled={busy !== null} busy={busy === `drop-${e.offeringId}`} busyLabel="Dropping…"
                       onClick={() => void act(`drop-${e.offeringId}`, "POST", "/me/registration/drop", { session: v.session, semester: v.semester, offering: e.offeringId },
-                        `Dropped ${e.courseCode}: cleared by the student's transfer (${ref})`, `${e.courseCode} dropped`)}>Drop</Btn>
+                        ref ? `Dropped ${e.courseCode}: cleared by the student's transfer (${ref})` : `Dropped ${e.courseCode}: not owed now (${w?.line ?? "not required"})`, `${e.courseCode} dropped`)}>Drop</Btn>
                   ) : null}
                 </div>
               );
@@ -835,7 +883,7 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
       {(() => {
         const n = registrationNote(transferClearance);
         // V789: and the cleared carry-overs this registration still holds, with how each comes off (the student drops nothing from a LOCKED one)
-        const held = clearedOnRegistrationWords(clearedOnReg, reg?.status === "LOCKED" ? "office" : v.addDropOpen ? "now" : "later");
+        const held = clearedOnRegistrationWords(clearedOnReg.off, reg?.status === "LOCKED" ? "locked" : v.addDropOpen ? "now" : "later", clearedOnReg.kept);
         return n ? <Note kind="info" title={n.title} action={<LinkBtn kind="ghost" href="/student/carryover">See them</LinkBtn>}>{n.body}{held ? ` ${held}` : ""}</Note> : null;
       })()}
       {!locked && !noAdds ? (
@@ -877,10 +925,10 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
                   <tr key={x.key}>
                     <td className="mid tnum">{i + 1}</td>
                     <td className="tnum b600">{shownCode(x.code)}</td>
-                    <td>{x.title}{curriculumMark(x.code)}{x.note && x.category !== "CARRY_OVER" ? <div className="sub2">{x.note}</div> : null}</td>
+                    <td>{x.title}{curriculumMark(x.code)}{x.note && x.category !== "CARRY_OVER" && !x.pill ? <div className="sub2">{x.note}</div> : null}</td>
                     <td className="mid tnum">{x.units}</td>
-                    <td>{x.note === "Deferred" ? <Pil kind="warn">DEFERRED</Pil> : x.category === "CARRY_OVER" || x.note?.startsWith("Carry-over") ? <Pil kind="bad">CARRY-OVER</Pil> : <Pil kind="grey">CURRENT</Pil>}</td>
-                    <td>{x.note === "Deferred" ? "Deferred" : x.note?.startsWith("Carry-over") ? x.note : CATEGORY_LABEL[courseCategory({ category: x.category })]}</td>
+                    <td>{x.pill ? <Pil kind={x.pill.kind}>{x.pill.word}</Pil> : x.note === "Deferred" ? <Pil kind="warn">DEFERRED</Pil> : x.category === "CARRY_OVER" || x.note?.startsWith("Carry-over") ? <Pil kind="bad">CARRY-OVER</Pil> : <Pil kind="grey">CURRENT</Pil>}</td>
+                    <td>{x.pill ? x.note : x.note === "Deferred" ? "Deferred" : x.note?.startsWith("Carry-over") ? x.note : CATEGORY_LABEL[courseCategory({ category: x.category })]}</td>
                   </tr>
                 ))}
                 <tr style={{ background: "var(--bg)" }}><td colSpan={3} className="b700">TOTAL CREDIT UNITS</td><td className="mid tnum b700">{total}</td>
@@ -976,14 +1024,18 @@ export function Form({ s, v, siwes = null }: { s: MeCore; v: RegistrationView;
             <th className="num" style={{ background: "var(--chrome)", color: "var(--surface)" }}>Type</th>
           </tr></thead>
           <tbody>
-            {byOrder(reg.entries.filter(onRecord)).map((e, i) => { const co = e.entryType === "CARRYOVER" || e.entryType === "DEFERRED"; return (
+            {byOrder(reg.entries.filter(onRecord)).map((e, i) => {
+              // V791: a carry-over the server says is not owed now is not marked C/O: its state's words instead (no state sent: as before)
+              const w = e.entryType === "CARRYOVER" ? carryWords(e, "student") : null;
+              const stale = !!w?.state && w.state !== "OWED";
+              const co = (e.entryType === "CARRYOVER" && !stale) || e.entryType === "DEFERRED"; return (
               <tr key={e.offeringId}>
                 <td className="tnum sub2">{i + 1}</td>
                 <td className="tnum b600">{codeTaken(e.courseCode, e.codeAsTaken)}{co ? <span className="ink-red b700"> · C/O</span> : null}</td>
-                <td>{e.title}</td>
+                <td>{e.title}{stale && w!.line ? <div className="sub2">{w!.line}</div> : null}</td>
                 <td className="sub2">{e.lecturer ?? "—"}</td>
                 <td className="mid tnum">{e.units}</td>
-                <td className="num t-xs b600 ink-muted">{siwesCode && e.courseCode === siwesCode ? "SIWES" : e.basis === "Research" || e.basis === "Deficiency" ? courseType(e) : e.entryType === "DEFERRED" ? "Deferred" : categoryWords(e)}</td>
+                <td className="num t-xs b600 ink-muted">{siwesCode && e.courseCode === siwesCode ? "SIWES" : e.basis === "Research" || e.basis === "Deficiency" ? courseType(e) : e.entryType === "DEFERRED" ? "Deferred" : stale ? w!.pill : categoryWords(e)}</td>
               </tr>); })}
             <tr style={{ background: "var(--bg)" }}><td className="b700" colSpan={4}>TOTAL CREDIT UNITS</td><td className="mid tnum b700" style={{ fontSize: "var(--t-base)" }}>{reg.units}</td><td /></tr>
           </tbody>

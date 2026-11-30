@@ -16,6 +16,7 @@ import { DTable } from "@/components/proto/DTable";
 import { Field } from "@/components/proto/blocks";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { brandedXlsx, downloadBlob } from "@/lib/exportbrand";
+import { carryMark } from "@/lib/carry-state";
 import { CATEGORY_WORD, MANUAL_PRESETS, manualLines, semWord, words, type CourseRow } from "@/lib/course-registration-report";
 import {
   ELIGIBILITY_WORD, FINDINGS, FINDING_WORD, STATUSES, STATUS_WORD, changedMarks, clock, examDay, scopeWords,
@@ -247,7 +248,7 @@ export function Attendance({ tab, marking, recon, reconProblem, pending, sheets,
             <DTable pageSize={50} noPrint cols={["S/N|num", "Student", "Level|num", general ? "Permit" : "Card", "Recorded", ...(marking.keeper ? ["Attendance", "Remark"] : [])]}
               rows={marking.students.map((s, i) => [
                 <span key="n" className="tnum">{i + 1}</span>,
-                <Two key="s" a={s.full_name} b={`${s.matric_no ?? s.jamb_no ?? ""} · ${s.programme}${s.entry_type === "CARRYOVER" ? " · carry-over" : ""}`} />,
+                <Two key="s" a={s.full_name} b={`${s.matric_no ?? s.jamb_no ?? ""} · ${s.programme}${carryMark(s) ? ` · ${carryMark(s)}` : ""}`} />,
                 <span key="l" className="tnum">{s.level ?? ""}</span>,
                 <Pil key="e" kind={s.eligible ? "ok" : "bad"}>{ELIGIBILITY_WORD[s.eligibility] ?? s.eligibility}</Pil>,
                 s.attendance ? <Two key="r" a={STATUS_WORD[s.attendance] ?? words(s.attendance)} b={`${s.source === "MANUAL" ? "handwritten" : "from the list"}${s.verified_at ? " · verified" : ""}`} /> : <span key="r" className="sub2">—</span>,

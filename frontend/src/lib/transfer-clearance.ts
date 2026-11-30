@@ -4,6 +4,7 @@
  *  clearance; the screens only say it. Node-tested. */
 
 import { shownCode } from "./course-code.ts";
+import { carryStateOf, mayDropStale, type CarryStated } from "./carry-state.ts";
 
 /* ── the words ── */
 
@@ -208,17 +209,60 @@ export function clearedCarryOver(e: { courseCode: string; entryType: string; add
   return e.entryType === "CARRYOVER" && e.addedAs !== "CARRY_OVER_DECLARED" && cleared.has(e.courseCode) && !owed.has(e.courseCode);
 }
 
+/** the entry of a registration as the student's page reads it: its type, how it came on, its status, and the server's state (V791) */
+export type RegEntry = CarryStated & { courseCode: string; entryType: string; addedAs?: string | null; status?: string | null };
+
+/** whether the student's drop takes a carry-over that is not owed (the add/drop panel's Drop): by the server's state where it sends one
+ *  (lib/carry-state mayDropStale: cleared by a pass before the registration, or by a transfer whose cut is after it was made), else V789's
+ *  reading (a course a transfer cleared and not owed again) */
+export function staleCarryDrops(e: RegEntry, cleared: Map<string, string>, owed: Set<string>): boolean {
+  return carryStateOf(e) ? mayDropStale(e) : clearedCarryOver(e, cleared, owed);
+}
+
+/** V791 round 2 (Q2): the carry-overs a transfer cleared that a registration still holds, by how they stand — by the server's state where
+ *  it sends one (registration.registration_carry_states), else V789's reading (clearedCarryOver):
+ *  - `off`: not owed, and the student's drop takes them while add and drop is open — the server's CLEARED_BY_TRANSFER (the transfer's cut
+ *    is after the registration was made, and the registration is not yet the semester's sitting) — exactly the carry-overs
+ *    staleCarryDrops reads as droppable among those a transfer cleared;
+ *  - `kept`: owed when the registration was made and cleared later by the transfer — the server's CLEARED_LATER_BY_TRANSFER, once the
+ *    registration is locked or approved with add and drop closed: the semester's record, which no drop door takes (support_drop_checks
+ *    and student_drop refuse it); never told to drop it.
+ *  Only entries standing on the registration, not declared by the student. */
+export function clearedOnRegistration(entries: RegEntry[] | null | undefined, cleared: Map<string, string>, owed: Set<string>): { off: string[]; kept: string[] } {
+  const live = (entries ?? []).filter((e) => e.status !== "DROPPED" && e.status !== "WITHDRAWN" && e.entryType === "CARRYOVER" && e.addedAs !== "CARRY_OVER_DECLARED");
+  const off: string[] = [];
+  const kept: string[] = [];
+  for (const e of live) {
+    const s = carryStateOf(e);
+    if (s ? s === "CLEARED_BY_TRANSFER" : clearedCarryOver(e, cleared, owed)) off.push(e.courseCode);
+    else if (s === "CLEARED_LATER_BY_TRANSFER") kept.push(e.courseCode);
+  }
+  return { off, kept };
+}
+
 /** the line the registration note adds for cleared carry-overs a registration still holds (placed before the clearance, or by ICT
  *  Support on a ticket): not owed, and how each comes off — the student's drop while add and drop is open ("now"), when it opens
- *  ("later"), or, from a locked registration the student no longer changes, ICT Support ("office") */
-export function clearedOnRegistrationWords(codes: string[], how: "now" | "later" | "office"): string | null {
-  if (!codes.length) return null;
-  const shown = codes.map((c) => shownCode(c)).join(", ");
-  const one = codes.length === 1;
-  const it = one ? "it" : "them";
-  return `${shown} ${one ? "is" : "are"} on this registration from before: not owed. `
-    + (how === "now" ? `Drop ${it} on this page while add and drop is open.` : how === "later" ? `Drop ${it} when add and drop opens, or ask ICT Support to take ${it} off.`
-      : `Ask ICT Support to take ${it} off.`);
+ *  ("later"). A locked registration ("locked") is the semester's record: no drop door changes it (the student's and the office's drops
+ *  refuse REGISTRATION_STATE, V791 round 1, P12), and only the Director of ICT's Course Registration Correction (V772) can take a course
+ *  off it, with a reason — so the course stays on it as history and no door is promised to the student. V791 round 2 (Q2): `kept`, the
+ *  carry-overs owed when the registration was made and cleared later by the transfer (CLEARED_LATER_BY_TRANSFER), stay on it as the
+ *  semester's record whatever `how` is — never "Drop it". */
+export function clearedOnRegistrationWords(codes: string[], how: "now" | "later" | "locked", kept: string[] = []): string | null {
+  const parts: string[] = [];
+  if (codes.length) {
+    const shown = codes.map((c) => shownCode(c)).join(", ");
+    const one = codes.length === 1;
+    const it = one ? "it" : "them";
+    parts.push(`${shown} ${one ? "is" : "are"} on this registration from before: not owed. `
+      + (how === "now" ? `Drop ${it} on this page while add and drop is open.` : how === "later" ? `Drop ${it} when add and drop opens, or ask ICT Support to take ${it} off.`
+        : `The registration is locked: ${one ? "it stays" : "they stay"} on it as the semester's record, and you are not asked to take ${it} again.`));
+  }
+  if (kept.length) {
+    const one = kept.length === 1;
+    parts.push(`${kept.map((c) => shownCode(c)).join(", ")} ${one ? "was" : "were"} owed when this registration was made and cleared later by your transfer: `
+      + `${one ? "it stays" : "they stay"} on it as the semester's record, and you are not asked to take ${one ? "it" : "them"} again.`);
+  }
+  return parts.length ? parts.join(" ") : null;
 }
 
 /** the note on the student's Course Registration (§5.6): every clearance in force at once; null when none is */
