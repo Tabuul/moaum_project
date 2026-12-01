@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1010
+\set EXPECTED 1031
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -45575,6 +45575,17 @@ BEGIN
     IF p_spill THEN UPDATE people.academic_position SET spillover_years = 1, spillover_state = 'SPILLOVER_YEAR_1' WHERE student_id = v; END IF;
     RETURN v;
 END $$;
+-- V796: a credit a decision held on a course pays the next course the student selects, of exactly its amount. The older properties below that hold a course UNPAID beside such a
+-- credit (they test the programme fee's rules, not this) make the credit a hundredth over the fee for the moment, so it pays nothing, and put it back after
+CREATE OR REPLACE FUNCTION pg_temp.v796_hold(p_student uuid) RETURNS void LANGUAGE sql AS $$
+    UPDATE registration.summer_credit x SET amount = x.amount + 0.01
+     WHERE x.student_id = p_student AND x.state = 'OPEN' AND x.source = 'DECISION'
+       AND EXISTS (SELECT 1 FROM registration.summer_charge c WHERE c.id = x.source_charge_id AND c.kind = 'COURSE');
+$$;
+CREATE OR REPLACE FUNCTION pg_temp.v796_release(p_student uuid) RETURNS void LANGUAGE sql AS $$
+    UPDATE registration.summer_credit x SET amount = x.amount - 0.01
+     WHERE x.student_id = p_student AND x.state = 'OPEN' AND x.source = 'DECISION' AND x.amount <> round(x.amount);
+$$;
 -- ── V779 (1): who takes the Summer. In 9906/9907 (its Summer, results of 9905/9906), a four-year programme of ZZV courses: A at 400 Level with no result at all is
 --          a final-year student and eligible; E recorded at 300 whom the engine places at 400 is too; F at 200 is neither final nor spillover; a CCE student,
 --          a postgraduate student, a graduand and a student not studying keep their own reasons; S1 recorded at 100 whom the engine places in spillover is eligible as
@@ -46148,7 +46159,7 @@ BEGIN
     -- both select a course again in the same Summer window
     j := registration.summer_select(sx, S, ARRAY['ZZV 401']);
     m_s := m_s || ' | S again due ' || (j ->> 'due') || ' programme ' || (j ->> 'programmeFeeState') || ' credits ' || (SELECT string_agg(x.amount || '/' || x.state, ',' ORDER BY x.amount) FROM registration.summer_credit x WHERE x.student_id = sx)
-        || ' note ' || (SELECT x.settled_note FROM registration.summer_credit x WHERE x.student_id = sx AND x.state = 'APPLIED');
+        || ' note ' || (SELECT x.settled_note FROM registration.summer_credit x WHERE x.student_id = sx AND x.state = 'APPLIED' AND x.settled_note LIKE 'Reinstated%');   -- V796: the course credit pays the course as well, so nothing is due
     m_cons := m_cons || 'S ' || ((SELECT coalesce(sum(amount), 0) FROM registration.summer_charge WHERE student_id = sx AND state = 'PAID') + (SELECT coalesce(sum(amount), 0) FROM registration.summer_credit WHERE student_id = sx AND state = 'OPEN')
                                    = (SELECT sum(amount) FROM finance.payment_reference WHERE student_id = sx AND confirmed_at IS NOT NULL AND purpose LIKE 'Summer semester fees%')) || ' ';
     PERFORM set_config('moaum.actor_id', t::text, true);
@@ -46196,7 +46207,7 @@ BEGIN
       coalesce(m_late = 'rejected unpaid 1/0 | charges PROGRAMME:CANCELLED,ZZV 301:CANCELLED | credit PAYMENT/55000.00/OPEN | registered 0', false), m_late);
   PERFORM pg_temp.assert('V779: the only course of a student rejected after payment credits the course and the programme fee, the reason is shown and the student told with the money named; selecting again in the same window reinstates the programme fee instead of charging it twice, unless the Bursar had settled its credit — then it is charged anew',
       coalesce(m_s = 'rejected 2/110000.00/2 | S charges PROGRAMME:CANCELLED,ZZV 301:CANCELLED credits 5000.00/OPEN,50000.00/OPEN | reason shown The course is not part of this programme | told 1'
-                      || ' | S again due 5000.00 programme PAID credits 5000.00/OPEN,50000.00/APPLIED note Reinstated as the programme fee: the student selected a course again in the same Summer'
+                      || ' | S again due 0 programme PAID credits 5000.00/APPLIED,50000.00/APPLIED note Reinstated as the programme fee: the student selected a course again in the same Summer'   -- V796: the course credit pays the course too
                    AND m_t = 'T again due 55000.00 programme DUE credits 5000.00/OPEN,50000.00/REFUNDED', false), m_s || ' | ' || m_t);
   PERFORM pg_temp.assert('V779: a mark already on the class (SUMMER_HAS_RESULT) and a paid charge with no payment on the record (SUMMER_CHARGE_NO_PAYMENT) are refused for that course with its charges, entry and selection as they were',
       coalesce(m_marks = '0 decided | ZZV 301 SUMMER_HAS_RESULT, ZZV 401 SUMMER_CHARGE_NO_PAYMENT | charges PROGRAMME:PAID,ZZV 301:PAID,ZZV 401:PAID credits 0 states ZZV 301=PEND,ZZV 401=PEND', false), m_marks);
@@ -46974,7 +46985,9 @@ BEGIN
     m_cycle := m_cycle || ' | 301 rejected, credited ' || (j ->> 'credited') || ': ' || pg_temp.v779_fee_state(x);
     -- X selects another course: the programme fee's money is a paid charge again, nothing more to pay for it
     PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', x::text, true);
+    PERFORM pg_temp.v796_hold(x);
     j := registration.summer_select(x, S, ARRAY['ZZV 401']);
+    PERFORM pg_temp.v796_release(x);
     m_cycle := m_cycle || ' | 401 selected, due ' || (j ->> 'due') || ' fee ' || (j ->> 'programmeFeeState') || ' fee due ' || (j ->> 'programmeFeeDue') || ': ' || pg_temp.v779_fee_state(x);
     -- the Office rejects the unpaid course: its last course gone, the programme fee is credited again
     PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
@@ -46982,7 +46995,9 @@ BEGIN
     m_cycle := m_cycle || ' | 401 rejected unpaid, credited ' || (j ->> 'credited') || ': ' || pg_temp.v779_fee_state(x);
     -- a third course: not charged the programme fee again; paid; rejected
     PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', x::text, true);
+    PERFORM pg_temp.v796_hold(x);
     j := registration.summer_select(x, S, ARRAY['ZZV 402']);
+    PERFORM pg_temp.v796_release(x);
     m_cycle := m_cycle || ' | 402 selected, due ' || (j ->> 'due') || ' fee ' || (j ->> 'programmeFeeState') || ' fee due ' || (j ->> 'programmeFeeDue') || ': ' || pg_temp.v779_fee_state(x);
     r2 := registration.summer_reference(x, S);
     PERFORM set_config('moaum.actor_office', 'bursar', true);
@@ -47111,8 +47126,11 @@ BEGIN
     PERFORM finance.confirm_payment(registration.summer_reference(p, p_session), 'Bank transfer', 'check V779 13');
     PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', p::text, true);
     PERFORM registration.summer_select(p, p_session, ARRAY['ZZV 401']);
+    -- V796: the credit of ZZV 301 would pay ZZV 401 at once; its fee is a hundredth over for the moment, so the course stays unpaid as this setup means
+    UPDATE registration.summer_charge SET amount = amount + 0.01 WHERE student_id = p AND session = p_session AND course_code = 'ZZV 401' AND state = 'DUE';
     PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', p_who::text, true);
     PERFORM registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = p AND course_code = 'ZZV 301'), 'REJECT', 'This course is not in the programme of study', NULL);
+    UPDATE registration.summer_charge SET amount = amount - 0.01 WHERE student_id = p AND session = p_session AND course_code = 'ZZV 401' AND state = 'DUE';
 END $$;
 DO $$
 DECLARE
@@ -47162,7 +47180,9 @@ BEGIN
 
     -- U selects again in the same window: the credit of the programme fee reinstated, the Bursar cannot reopen it; a credit settled by hand reopens
     PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', u::text, true);
+    PERFORM pg_temp.v796_hold(u);
     PERFORM registration.summer_select(u, S, ARRAY['ZZV 402']);
+    PERFORM pg_temp.v796_release(u);
     m_reinst := 'selected again ' || pg_temp.v779_b1(u);
     SELECT cr.id INTO v_cr FROM registration.summer_credit cr WHERE cr.student_id = u AND cr.state = 'APPLIED';
     SELECT cr.id INTO v_hand FROM registration.summer_credit cr WHERE cr.student_id = u AND cr.state = 'OPEN' AND cr.amount = 5000;
@@ -48767,7 +48787,9 @@ BEGIN
             || ' pool ' || (SELECT coalesce(x.reason, 'yes') FROM registration.summer_selectable(k, S) x WHERE x.course_code = 'ZZW 320');
     -- a pass published after K selected an elective takes it back
     PERFORM pg_temp.v793_as('student', k);
+    PERFORM pg_temp.v796_hold(k);   -- V796: the credit of the rejected elective would pay this course at once; this property is about an UNPAID selection
     PERFORM registration.summer_select(k, S, ARRAY['ZZW 220']);
+    PERFORM pg_temp.v796_release(k);
     PERFORM pg_temp.v793_as('academic', who);
     PERFORM pg_temp.v779_result(k, 'ZZW 220', SP, 1, 25, 40);
     PERFORM registration.summer_reconcile_student(k, S);
@@ -51660,6 +51682,565 @@ BEGIN
   PERFORM pg_temp.assert('V791 (E7): a retake with no score sheet reads no result on the portal only once the student''s own session has moved on — a CCE student and a student with a session of their own retaking in the University''s closed session read pending (not listed), a regular student''s retake there and a CCE student''s a session earlier read no result and are listed',
       coalesce(v_err IS NULL AND e7 = 'A_CCE=true:RETAKE_PENDING:NO_SHEET:0,B_OWN_SESSION=true:RETAKE_PENDING:NO_SHEET:0,C_REGULAR=false:RETAKE_NO_RESULT:NO_SHEET:1,D_CCE_EARLIER=true:RETAKE_NO_RESULT:NO_SHEET:1', false),
       coalesce(v_err, '') || ' | ' || coalesce(e7, '-'));
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- V796: a Summer credit a decision held pays the next course the student selects in the same Summer. Six blocks, each with its own made-up calendar
+-- (9820/9821 to 9831/9832), programme (C97985 to C97991) and students (ZZSUMMER), each undoing its writes; they use V779's fixtures.
+-- ═══════════════════════════════════════════════════════════════════════════
+-- the money of a student holds: the paid charges, the open credits and the credits the Bursar refunded are the payments confirmed and not archived as the Summer's
+CREATE OR REPLACE FUNCTION pg_temp.v796_money(p uuid) RETURNS boolean LANGUAGE sql AS $$
+    SELECT (SELECT coalesce(sum(c.amount), 0) FROM registration.summer_charge c WHERE c.student_id = p AND c.state = 'PAID')
+         + (SELECT coalesce(sum(x.amount), 0) FROM registration.summer_credit x WHERE x.student_id = p AND x.state IN ('OPEN', 'REFUNDED'))
+        = (SELECT coalesce(sum(r.amount), 0) FROM finance.payment_reference r WHERE r.student_id = p AND r.confirmed_at IS NOT NULL AND r.archived_at IS NULL AND r.purpose LIKE 'Summer semester fees%')
+$$;
+-- the charges and credits of a student in words
+CREATE OR REPLACE FUNCTION pg_temp.v796_words(p uuid) RETURNS text LANGUAGE sql AS $$
+    SELECT 'charges ' || coalesce((SELECT string_agg(coalesce(c.course_code, 'PROGRAMME') || ':' || c.state || ':' || (c.paid_reference_id IS NOT NULL), ',' ORDER BY coalesce(c.course_code, ''), c.state) FROM registration.summer_charge c WHERE c.student_id = p), '-')
+        || ' | credits ' || coalesce((SELECT string_agg(x.source || '/' || x.amount || '/' || x.state, ',' ORDER BY x.amount, x.state) FROM registration.summer_credit x WHERE x.student_id = p), '-')
+$$;
+
+-- a student selects courses and pays them with one payment (the Academic Office's context is put back); the reference
+CREATE OR REPLACE FUNCTION pg_temp.v796_pay(p_student uuid, p_session text, p_courses text[], p_who uuid) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_ref text;
+BEGIN
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', p_student::text, true);
+    PERFORM registration.summer_select(p_student, p_session, p_courses);
+    v_ref := registration.summer_reference(p_student, p_session);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    PERFORM finance.confirm_payment(v_ref, 'Bank transfer', 'check V796');
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', p_who::text, true);
+    RETURN v_ref;
+END $$;
+-- the Academic Office rejects courses of students, by code (in whatever context the caller has)
+CREATE OR REPLACE FUNCTION pg_temp.v796_reject(p_students uuid[], p_codes text[]) RETURNS jsonb LANGUAGE sql AS $$
+    SELECT registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = ANY (p_students) AND course_code = ANY (p_codes)), 'REJECT', 'This course is not in the programme of study', NULL)
+$$;
+
+-- ── V796 (1): the next course. In 9821/9822 (its Summer, results of 9820/9821): Q pays ZZV 301 and ZZV 401, the Academic Office rejects ZZV 301 (its 5,000 held as a credit on the
+--          payment) and Q selects ZZV 402: it is paid at once from the same payment — the charge PAID on that payment, the credit applied with its note, the entry registered, nothing
+--          owed, no reference to pay — and the paid charges plus the open credits are still the payment; asking again applies nothing; the Bursar cannot reopen that credit; the
+--          payment is not counted spent for the archive (while a credit the Bursar refunded still is); when ZZV 402 is rejected in its turn its money is a credit of its own. S, whose
+--          only course was rejected, selects again: the programme fee is reinstated from its credit and the course paid from its own, nothing owed; T, whose programme fee credit the
+--          Bursar refunded, owes the programme fee again and so pays nothing from the course credit (a course is never paid before the programme fee). ──
+DO $$
+DECLARE
+    SP text := '9820/9821'; S text := '9821/9822'; who uuid := gen_random_uuid(); prog text := 'C97985'; dept text;
+    q uuid; sx uuid; t uuid; selq uuid; refq text; refs text; reft text; v_pid uuid; j jsonb; j2 jsonb; v_id uuid; v_id2 uuid; v_err text; v_n int; v_ref text;
+    m_a text; m_b text; m_c text; m_d text; m_s text; m_t text; m_arch text; m_inv text := '';
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V796', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    -- Q pays ZZV 301 and ZZV 401; the Office rejects ZZV 301
+    q := pg_temp.v779_student('982001', prog, SP, 400);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', q::text, true);
+    PERFORM registration.summer_select(q, S, ARRAY['ZZV 301', 'ZZV 401']);
+    refq := registration.summer_reference(q, S);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    PERFORM finance.confirm_payment(refq, 'Bank transfer', 'check V796 q');
+    SELECT id INTO v_pid FROM finance.payment_reference WHERE reference = refq;
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    SELECT id INTO selq FROM registration.summer_selection WHERE student_id = q AND course_code = 'ZZV 301';
+    j := registration.summer_verify(ARRAY[selq], 'REJECT', 'This course is not in the programme of study', NULL);
+    m_a := 'rejected ' || (j ->> 'decided') || '/' || (j ->> 'credited') || '/' || (j ->> 'appliedFromCredit')
+        || ' | ' || pg_temp.v796_words(q)
+        || ' | account credit ' || (registration.summer_account(q, S) ->> 'credit') || ' of a course ' || (registration.summer_account(q, S) ->> 'courseCredit') || '/' || (registration.summer_account(q, S) ->> 'courseCreditCount')
+        || ' | money ' || pg_temp.v796_money(q);
+    -- Q selects ZZV 402: paid from the credit
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', q::text, true);
+    j := registration.summer_select(q, S, ARRAY['ZZV 402']);
+    m_b := 'paid from credit ' || (j ->> 'paidFromCredit') || ' ' || (j ->> 'paidFromCreditCourses') || ' | due ' || (j ->> 'due') || ' paid ' || (j ->> 'paid') || ' open reference ' || coalesce(j ->> 'openReference', '-')
+        || ' | ' || pg_temp.v796_words(q)
+        || ' | on the payment ' || (SELECT bool_and(c.paid_reference_id = v_pid) FROM registration.summer_charge c WHERE c.student_id = q AND c.state = 'PAID')
+        || ' | the credit ' || (SELECT x.state || ' ' || left(x.settled_note, 41) || ' ' || (x.settled_by = q) FROM registration.summer_credit x WHERE x.student_id = q)
+        || ' | entry ' || (SELECT string_agg(e.status, ',' ORDER BY o.course_code) FROM registration.course_registration cr JOIN registration.entry e ON e.registration_id = cr.id JOIN catalogue.offering o ON o.id = e.offering_id
+                            WHERE cr.student_id = q AND cr.session = S AND cr.semester = 3 AND o.course_code = 'ZZV 402')
+        || ' | courses registered ' || (registration.summer_account(q, S) -> 'registration' ->> 'courses')
+        || ' | course credit ' || (registration.summer_account(q, S) ->> 'courseCredit') || ' issues ' || (SELECT count(*) FROM registration.summer_issue WHERE student_id = q)
+        || ' | money ' || pg_temp.v796_money(q);
+    BEGIN PERFORM registration.summer_reference(q, S); m_b := m_b || ' | reference drawn';
+    EXCEPTION WHEN check_violation THEN m_b := m_b || ' | reference ' || split_part(SQLERRM, ':', 1); END;
+    -- asked again: nothing more
+    j2 := registration.summer_credit_apply(q, S);
+    m_c := 'again ' || (j2 ->> 'count') || '/' || (j2 ->> 'amount') || ' | ' || pg_temp.v796_words(q) || ' | selects the same course again: ';
+    BEGIN PERFORM registration.summer_select(q, S, ARRAY['ZZV 402']); m_c := m_c || 'accepted';
+    EXCEPTION WHEN check_violation THEN m_c := m_c || split_part(SQLERRM, ':', 1); END;
+    -- the Bursar cannot reopen what paid a course
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    SELECT x.id INTO v_id FROM registration.summer_credit x WHERE x.student_id = q;
+    BEGIN PERFORM registration.summer_credit_reopen(v_id, 'The Bursar wants it back'); m_c := m_c || ' | reopened';
+    EXCEPTION WHEN check_violation THEN m_c := m_c || ' | reopen ' || split_part(SQLERRM, ':', 1); END;
+    m_c := m_c || ' | credit still ' || (SELECT x.state FROM registration.summer_credit x WHERE x.id = v_id);
+    -- the archive does not read the applied credit as money spent; one the Bursar refunded it does
+    m_arch := 'refusals naming spent money: archive ' || (SELECT count(*) FROM unnest(finance.payment_archive_refusals(v_pid)) r WHERE r LIKE '%that money is spent%')
+           || ', correction ' || (SELECT count(*) FROM jsonb_array_elements_text(finance.payment_reallocation_check(v_pid, 'SCH', S, 1) -> 'refusals') r WHERE r LIKE '%that money is spent%')
+           || ' of ' || cardinality(finance.payment_archive_refusals(v_pid)) || ' (the paid courses are the other)';
+    -- the course paid from a credit is rejected in its turn: its money is a credit of its own
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    j := registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = q AND course_code = 'ZZV 402'), 'REJECT', 'This course is not in the programme of study', NULL);
+    m_d := 'again rejected ' || (j ->> 'decided') || '/' || (j ->> 'credited') || '/' || (j ->> 'appliedFromCredit') || '/' || (j ->> 'withdrawn') || ' | ' || pg_temp.v796_words(q)
+        || ' | money ' || pg_temp.v796_money(q) || ' | the applied credit stays ' || (SELECT string_agg(x.state, ',' ORDER BY x.state) FROM registration.summer_credit x WHERE x.student_id = q)
+        || ' | spent refusals now: archive ' || (SELECT count(*) FROM unnest(finance.payment_archive_refusals(v_pid)) r WHERE r LIKE '%that money is spent%')
+        || ', correction ' || (SELECT count(*) FROM jsonb_array_elements_text(finance.payment_reallocation_check(v_pid, 'SCH', S, 1) -> 'refusals') r WHERE r LIKE '%that money is spent%');
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    SELECT x.id INTO v_id2 FROM registration.summer_credit x WHERE x.student_id = q AND x.state = 'OPEN';
+    PERFORM registration.summer_credit_settle(v_id2, 'REFUNDED', 'Refunded through the refund desk, reference RFD-CHECK-796');
+    m_arch := m_arch || ' | after the Bursar refunds the other: archive ' || (SELECT count(*) FROM unnest(finance.payment_archive_refusals(v_pid)) r WHERE r LIKE '%that money is spent%')
+           || ', correction ' || (SELECT count(*) FROM jsonb_array_elements_text(finance.payment_reallocation_check(v_pid, 'SCH', S, 1) -> 'refusals') r WHERE r LIKE '%that money is spent%');
+    m_inv := m_inv || 'Q ' || pg_temp.v796_money(q) || ' ';
+
+    -- S: the only course rejected; credits of the programme fee and the course; selecting again pays the fee from its credit and the course from its own
+    sx := pg_temp.v779_student('982002', prog, SP, 400);
+    t := pg_temp.v779_student('982003', prog, SP, 400);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', sx::text, true);
+    PERFORM registration.summer_select(sx, S, ARRAY['ZZV 301']);
+    refs := registration.summer_reference(sx, S);
+    PERFORM set_config('moaum.actor_id', t::text, true);
+    PERFORM registration.summer_select(t, S, ARRAY['ZZV 301']);
+    reft := registration.summer_reference(t, S);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    PERFORM finance.confirm_payment(refs, 'Bank transfer', 'check V796 s');
+    PERFORM finance.confirm_payment(reft, 'Bank transfer', 'check V796 t');
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id IN (sx, t)), 'REJECT', 'The course is not part of this programme', NULL);
+    -- T's programme fee credit is refunded by the Bursar
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    SELECT x.id INTO v_id FROM registration.summer_credit x WHERE x.student_id = t AND x.amount = 50000;
+    PERFORM registration.summer_credit_settle(v_id, 'REFUNDED', 'Refunded through the refund desk, reference RFD-CHECK-796T');
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', sx::text, true);
+    m_s := 'before ' || pg_temp.v796_words(sx);
+    j := registration.summer_select(sx, S, ARRAY['ZZV 401']);
+    m_s := m_s || ' | selects again: due ' || (j ->> 'due') || ' paid ' || (j ->> 'paid') || ' programme ' || (j ->> 'programmeFeeState') || ' from credit ' || (j ->> 'paidFromCredit') || ' ' || (j ->> 'paidFromCreditCourses')
+        || ' | ' || pg_temp.v796_words(sx)
+        || ' | the notes ' || (SELECT string_agg(left(x.settled_note, 29), ',' ORDER BY x.amount) FROM registration.summer_credit x WHERE x.student_id = sx)
+        || ' | registered ' || (registration.summer_account(sx, S) -> 'registration' ->> 'courses') || ' | money ' || pg_temp.v796_money(sx);
+    m_inv := m_inv || 'S ' || pg_temp.v796_money(sx) || ' ';
+    PERFORM set_config('moaum.actor_id', t::text, true);
+    j := registration.summer_select(t, S, ARRAY['ZZV 401']);
+    m_t := 'T selects again: due ' || (j ->> 'due') || ' programme ' || (j ->> 'programmeFeeState') || ' from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(t);
+    m_inv := m_inv || 'T ' || pg_temp.v796_money(t) || ' ';
+    RAISE EXCEPTION 'the V796 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V796 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V796: a course the Academic Office took off, paid, leaves its fee as a credit; the next course the student selects is paid from it at once — the charge paid on the same payment, the credit applied with its note, the entry registered, nothing owed and no reference to pay — and the paid charges plus the open credits are still the payment',
+      coalesce(m_a || ' || ' || m_b = 'rejected 1/5000.00/0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true | credits DECISION/5000.00/OPEN | account credit 5000.00 of a course 5000.00/1 | money true || paid from credit 5000.00 ["ZZV 402"] | due 0 paid 60000.00 open reference - | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | on the payment true | the credit APPLIED Applied to the course fee of ZZV 402: the true | entry APPROVED | courses registered 2 | course credit 0 issues 0 | money true | reference SUMMER_NOTHING_DUE', false), m_a || ' || ' || m_b);
+  PERFORM pg_temp.assert('V796: asked again, the credit pays nothing more and the same course cannot be selected twice; the Bursar cannot reopen a credit that paid a course (SUMMER_CREDIT_APPLIED_TO_COURSE) and it stays applied',
+      coalesce(m_c = 'again 0/0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | selects the same course again: SUMMER_COURSE_REFUSED | reopen SUMMER_CREDIT_APPLIED_TO_COURSE | credit still APPLIED', false), m_c);
+  PERFORM pg_temp.assert('V796: a credit applied to a course is not money spent for the payment archive or the correction desk, one the Bursar refunded still is; the course paid from a credit and rejected in its turn becomes a credit of its own on the same payment, the applied one staying applied',
+      coalesce(m_arch || ' || ' || m_d = 'refusals naming spent money: archive 0, correction 0 of 1 (the paid courses are the other) | after the Bursar refunds the other: archive 1, correction 1 || again rejected 1/5000.00/0/1 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:CANCELLED:false | credits DECISION/5000.00/APPLIED,DECISION/5000.00/OPEN | money true | the applied credit stays APPLIED,OPEN | spent refusals now: archive 0, correction 0', false), m_arch || ' || ' || m_d);
+  PERFORM pg_temp.assert('V796: a student whose only course was rejected selects again: the programme fee is reinstated from its credit and the course paid from its own, nothing owed; one whose programme fee credit the Bursar refunded owes the programme fee again and the course credit pays nothing (a course is never paid before the programme fee)',
+      coalesce(m_s || ' || ' || m_t = 'before charges PROGRAMME:CANCELLED:false,ZZV 301:CANCELLED:false | credits DECISION/5000.00/OPEN,DECISION/50000.00/OPEN | selects again: due 0 paid 55000.00 programme PAID from credit 5000.00 ["ZZV 401"] | charges PROGRAMME:CANCELLED:false,PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true | credits DECISION/5000.00/APPLIED,DECISION/50000.00/APPLIED | the notes Applied to the course fee of ,Reinstated as the programme f | registered 1 | money true || T selects again: due 55000.00 programme DUE from credit 0 | charges PROGRAMME:CANCELLED:false,PROGRAMME:DUE:false,ZZV 301:CANCELLED:false,ZZV 401:DUE:false | credits DECISION/5000.00/OPEN,DECISION/50000.00/REFUNDED', false), m_s || ' || ' || m_t);
+  PERFORM pg_temp.assert('V796: the paid charges and the open credits are the confirmed payments of each student after every step',
+      coalesce(m_inv = 'Q true S true T true ', false), m_inv);
+END $$;
+
+-- ── V796 (2): the decision pays what was selected and not paid. In 9823/9824 (its Summer, results of 9822/9823): R pays ZZV 301 and has selected ZZV 401, unpaid; the Academic Office
+--          rejects ZZV 301 — the credit pays ZZV 401 at once, from the same payment, the entry is registered, the decision says what it applied and the student's notice says it; R2 has
+--          selected ZZV 401 unpaid too but the same batch rejects both: the course charge is cancelled, not paid, the programme fee and the course are credits, the notice says what
+--          is left is used for the next course; a decision that finds the paid course not outstanding does the same as a rejection. ──
+DO $$
+DECLARE
+    SP text := '9822/9823'; S text := '9823/9824'; who uuid := gen_random_uuid(); prog text := 'C97986'; dept text;
+    r uuid; r2 uuid; r3 uuid; refr text; refr2 text; refr3 text; j jsonb; v_err text; m_r text; m_r2 text; m_r3 text; m_inv text := '';
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V796', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    r := pg_temp.v779_student('982011', prog, SP, 400);
+    r2 := pg_temp.v779_student('982012', prog, SP, 400);
+    r3 := pg_temp.v779_student('982013', prog, SP, 400);
+    INSERT INTO people.student_contact (student_id, email) VALUES (r, 'zz.v796.r@example.com'), (r2, 'zz.v796.r2@example.com');
+    PERFORM set_config('moaum.actor_office', 'student', true);
+    PERFORM set_config('moaum.actor_id', r::text, true);  PERFORM registration.summer_select(r, S, ARRAY['ZZV 301']);  refr := registration.summer_reference(r, S);
+    PERFORM set_config('moaum.actor_id', r2::text, true); PERFORM registration.summer_select(r2, S, ARRAY['ZZV 301']); refr2 := registration.summer_reference(r2, S);
+    PERFORM set_config('moaum.actor_id', r3::text, true); PERFORM registration.summer_select(r3, S, ARRAY['ZZV 301']); refr3 := registration.summer_reference(r3, S);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    PERFORM finance.confirm_payment(refr, 'Bank transfer', 'check V796 r');
+    PERFORM finance.confirm_payment(refr2, 'Bank transfer', 'check V796 r2');
+    PERFORM finance.confirm_payment(refr3, 'Bank transfer', 'check V796 r3');
+    -- each selects ZZV 401 and does not pay
+    PERFORM set_config('moaum.actor_office', 'student', true);
+    PERFORM set_config('moaum.actor_id', r::text, true);  j := registration.summer_select(r, S, ARRAY['ZZV 401']);
+    m_r := 'before: due ' || (j ->> 'due') || ' from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(r);
+    PERFORM set_config('moaum.actor_id', r2::text, true); PERFORM registration.summer_select(r2, S, ARRAY['ZZV 401']);
+    PERFORM set_config('moaum.actor_id', r3::text, true); PERFORM registration.summer_select(r3, S, ARRAY['ZZV 401']);
+    -- the Office decides
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    j := registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = r AND course_code = 'ZZV 301'), 'REJECT', 'This course is not in the programme of study', NULL);
+    m_r := m_r || ' || decided ' || (j ->> 'decided') || '/' || (j ->> 'credited') || '/' || (j ->> 'appliedFromCredit') || '/' || (j ->> 'withdrawn') || ' | ' || pg_temp.v796_words(r)
+        || ' | account due ' || (registration.summer_account(r, S) ->> 'due') || ' paid ' || (registration.summer_account(r, S) ->> 'paid') || ' credit ' || (registration.summer_account(r, S) ->> 'credit')
+        || ' | entries ' || (SELECT string_agg(o.course_code || '=' || e.status, ',' ORDER BY o.course_code) FROM registration.course_registration cr JOIN registration.entry e ON e.registration_id = cr.id JOIN catalogue.offering o ON o.id = e.offering_id
+                              WHERE cr.student_id = r AND cr.session = S AND cr.semester = 3)
+        || ' | told on the portal ' || (SELECT count(*) FROM platform.notice x WHERE x.about_id = r AND x.template_key = 'SUMMER_COURSE_REVIEWED' AND x.channel = 'PORTAL'
+                           AND x.body LIKE '%₦5,000.00 of the Summer credit you hold has paid the fee of ZZV 401, which you had selected and not paid: you owe nothing more for it%')
+        || ' by e-mail ' || (SELECT count(*) FROM platform.notice x WHERE x.about_id = r AND x.template_key = 'SUMMER_COURSE_REVIEWED' AND x.channel = 'EMAIL'
+                           AND x.body LIKE '%₦5,000.00 of what you paid is held as a Summer credit. ₦5,000.00 of the Summer credit you hold has already paid the fee of ZZV 401, which you had selected and not paid. Nothing is refunded automatically.%'
+                           AND x.body NOT LIKE '%What is left pays%')
+        || ' | issues ' || (SELECT count(*) FROM registration.summer_issue WHERE student_id = r) || ' | money ' || pg_temp.v796_money(r);
+    j := registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = r2), 'REJECT', 'The courses are not part of this programme', NULL);
+    m_r2 := 'both rejected ' || (j ->> 'decided') || '/' || (j ->> 'credited') || '/' || (j ->> 'appliedFromCredit') || '/' || (j ->> 'withdrawn') || ' | ' || pg_temp.v796_words(r2)
+        || ' | told by e-mail ' || (SELECT count(*) FROM platform.notice x WHERE x.about_id = r2 AND x.template_key = 'SUMMER_COURSE_REVIEWED' AND x.channel = 'EMAIL'
+                           AND x.body LIKE '%₦55,000.00 of what you paid is held as a Summer credit. What is left pays the next course you select in this Summer Semester when its fee is the same%'
+                           AND x.body NOT LIKE '%has already paid%')
+        || ' and on the portal without a use ' || (SELECT count(*) FROM platform.notice x WHERE x.about_id = r2 AND x.template_key = 'SUMMER_COURSE_REVIEWED' AND x.channel = 'PORTAL' AND x.body NOT LIKE '%has paid the fee%')
+        || ' | money ' || pg_temp.v796_money(r2);
+    -- found not outstanding is the same decision for the money
+    j := registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = r3 AND course_code = 'ZZV 301'), 'NOT_OUTSTANDING', 'The student passed it on the old portal', NULL);
+    m_r3 := 'not outstanding ' || (j ->> 'decided') || '/' || (j ->> 'credited') || '/' || (j ->> 'appliedFromCredit') || ' | ' || pg_temp.v796_words(r3) || ' | money ' || pg_temp.v796_money(r3);
+    m_inv := 'R ' || pg_temp.v796_money(r) || ' R2 ' || pg_temp.v796_money(r2) || ' R3 ' || pg_temp.v796_money(r3) || ' ';
+    RAISE EXCEPTION 'the V796 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V796 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V796: a decision against a paid course pays at once, from the same payment, the course the student had selected and not paid — registered, nothing owed, the decision counting what it applied and the student told in the notice',
+      coalesce(m_r = 'before: due 5000.00 from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:PAID:true,ZZV 401:DUE:false | credits - || decided 1/5000.00/5000.00/1 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true | credits DECISION/5000.00/APPLIED | account due 0 paid 55000.00 credit 0 | entries ZZV 301=WITHDRAWN,ZZV 401=APPROVED | told on the portal 1 by e-mail 1 | issues 0 | money true', false), m_r);
+  PERFORM pg_temp.assert('V796: when the same batch also rejects the course selected and unpaid, nothing is paid from the credit: the course charge is cancelled, the programme fee and the course are credits, and the notice says what is left is used for the next course',
+      coalesce(m_r2 = 'both rejected 2/55000.00/0/1 | charges PROGRAMME:CANCELLED:false,ZZV 301:CANCELLED:false,ZZV 401:CANCELLED:false | credits DECISION/5000.00/OPEN,DECISION/50000.00/OPEN | told by e-mail 1 and on the portal without a use 1 | money true', false), m_r2);
+  PERFORM pg_temp.assert('V796: a course found not outstanding is the same decision for the money as a rejection — its fee pays the course the student had selected and not paid',
+      coalesce(m_r3 || ' | ' || m_inv = 'not outstanding 1/5000.00/5000.00 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true | credits DECISION/5000.00/APPLIED | money true | R true R2 true R3 true ', false), m_r3 || ' | ' || m_inv);
+END $$;
+
+-- ── V796 (3): when the credit pays nothing. In 9825/9826 (its Summer, results of 9824/9825): U's credit is of another amount than the fee; X's the Bursar refunded; Y's is money beyond
+--          the charges (a payment's credit, not a decision's); W's payment now counts as another purpose (a payment correction); none of them pays the course selected next, which
+--          stays owed. Z holds two credits and selects three courses: the first two by course code are paid, one each, and the third is owed — then paid by a new payment, the money
+--          still adding up. A student with no credit selects as before. ──
+DO $$
+DECLARE
+    SP text := '9824/9825'; S text := '9825/9826'; who uuid := gen_random_uuid(); prog text := 'C97987'; dept text;
+    u uuid; x uuid; y uuid; w uuid; z uuid; n uuid; va uuid; pa uuid; refu text; refx text; refy text; refw text; refz text; refz2 text; refv text; refp text; v_id uuid; j jsonb; v_err text;
+    m_u text; m_x text; m_y text; m_w text; m_z text; m_n text; m_v text; m_p text; m_inv text := '';
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V796', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    u := pg_temp.v779_student('982021', prog, SP, 400);
+    x := pg_temp.v779_student('982022', prog, SP, 400);
+    y := pg_temp.v779_student('982023', prog, SP, 400);
+    w := pg_temp.v779_student('982024', prog, SP, 400);
+    z := pg_temp.v779_student('982025', prog, SP, 400);
+    n := pg_temp.v779_student('982026', prog, SP, 400);
+    va := pg_temp.v779_student('982027', prog, SP, 400);
+    pa := pg_temp.v779_student('982028', prog, SP, 400);
+    PERFORM set_config('moaum.actor_office', 'student', true);
+    PERFORM set_config('moaum.actor_id', u::text, true); PERFORM registration.summer_select(u, S, ARRAY['ZZV 301', 'ZZV 401']); refu := registration.summer_reference(u, S);
+    PERFORM set_config('moaum.actor_id', x::text, true); PERFORM registration.summer_select(x, S, ARRAY['ZZV 301', 'ZZV 401']); refx := registration.summer_reference(x, S);
+    PERFORM set_config('moaum.actor_id', y::text, true); PERFORM registration.summer_select(y, S, ARRAY['ZZV 301', 'ZZV 401']); refy := registration.summer_reference(y, S);
+    PERFORM set_config('moaum.actor_id', w::text, true); PERFORM registration.summer_select(w, S, ARRAY['ZZV 301', 'ZZV 401']); refw := registration.summer_reference(w, S);
+    PERFORM set_config('moaum.actor_id', z::text, true); PERFORM registration.summer_select(z, S, ARRAY['ZZV 301', 'ZZV 401', 'ZZV 402']); refz := registration.summer_reference(z, S);
+    PERFORM set_config('moaum.actor_id', va::text, true); PERFORM registration.summer_select(va, S, ARRAY['ZZV 301', 'ZZV 401']); refv := registration.summer_reference(va, S);
+    PERFORM set_config('moaum.actor_id', pa::text, true); PERFORM registration.summer_select(pa, S, ARRAY['ZZV 301', 'ZZV 401']); refp := registration.summer_reference(pa, S);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    PERFORM finance.confirm_payment(refu, 'Bank transfer', 'check V796 u');
+    PERFORM finance.confirm_payment(refx, 'Bank transfer', 'check V796 x');
+    PERFORM finance.confirm_payment(refy, 'Bank transfer', 'check V796 y');
+    PERFORM finance.confirm_payment(refw, 'Bank transfer', 'check V796 w');
+    PERFORM finance.confirm_payment(refz, 'Bank transfer', 'check V796 z');
+    PERFORM finance.confirm_payment(refv, 'Bank transfer', 'check V796 v');
+    PERFORM finance.confirm_payment(refp, 'Bank transfer', 'check V796 p');
+    -- P selects ZZV 402 and owes it, and a pass of it is on record since
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', pa::text, true);
+    PERFORM registration.summer_select(pa, S, ARRAY['ZZV 402']);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    PERFORM pg_temp.v779_result(pa, 'ZZV 402', SP, 2, 40, 50);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id IN (u, x, y, w, va, pa) AND course_code = 'ZZV 301'), 'REJECT', 'This course is not in the programme of study', NULL);
+    PERFORM registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = z AND course_code IN ('ZZV 301', 'ZZV 401')), 'REJECT', 'These courses are not in the programme of study', NULL);
+    -- U: a credit of another amount than the fee
+    UPDATE registration.summer_credit SET amount = 4000 WHERE student_id = u;
+    -- X: refunded by the Bursar
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    SELECT c.id INTO v_id FROM registration.summer_credit c WHERE c.student_id = x;
+    PERFORM registration.summer_credit_settle(v_id, 'REFUNDED', 'Refunded through the refund desk, reference RFD-CHECK-796X');
+    -- Y: money beyond the charges, a payment's credit
+    UPDATE registration.summer_credit SET source = 'PAYMENT', source_charge_id = NULL WHERE student_id = y;
+    -- V: the payment is archived
+    PERFORM set_config('moaum.payment_archive', 'settling', true);
+    UPDATE finance.payment_reference SET archived_at = now() WHERE reference = refv;
+    PERFORM set_config('moaum.payment_archive', '', true);
+    -- W: the payment now counts as another purpose
+    UPDATE finance.payment_reference SET purpose = 'Hostel accommodation, ' || S WHERE reference = refw;
+    PERFORM set_config('moaum.actor_office', 'student', true);
+    PERFORM set_config('moaum.actor_id', u::text, true); j := registration.summer_select(u, S, ARRAY['ZZV 402']);
+    m_u := 'U due ' || (j ->> 'due') || ' from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(u)
+        || ' | the account counts ' || (registration.summer_account(u, S) ->> 'courseCreditCount') || ' credit of a course, ' || (registration.summer_account(u, S) ->> 'courseCreditUsable') || ' of the published fee';
+    PERFORM set_config('moaum.actor_id', x::text, true); j := registration.summer_select(x, S, ARRAY['ZZV 402']);
+    m_x := 'X due ' || (j ->> 'due') || ' from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(x);
+    PERFORM set_config('moaum.actor_id', y::text, true); j := registration.summer_select(y, S, ARRAY['ZZV 402']);
+    m_y := 'Y due ' || (j ->> 'due') || ' from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(y);
+    PERFORM set_config('moaum.actor_id', w::text, true); j := registration.summer_select(w, S, ARRAY['ZZV 402']);
+    m_w := 'W due ' || (j ->> 'due') || ' from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(w);
+    PERFORM set_config('moaum.actor_id', va::text, true); j := registration.summer_select(va, S, ARRAY['ZZV 402']);
+    m_v := 'V due ' || (j ->> 'due') || ' from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(va) || ' | credit shown ' || (registration.summer_account(va, S) ->> 'credit');
+    m_p := 'P ' || pg_temp.v796_words(pa) || ' | applied again ' || (registration.summer_credit_apply(pa, S) ->> 'count');
+    -- Z: two credits, three courses
+    PERFORM set_config('moaum.actor_id', z::text, true);
+    j := registration.summer_select(z, S, ARRAY['ZZV 201', 'ZZV 101', 'ZZV 102']);
+    m_z := 'Z due ' || (j ->> 'due') || ' from credit ' || (j ->> 'paidFromCredit') || ' ' || (j ->> 'paidFromCreditCourses') || ' | ' || pg_temp.v796_words(z)
+        || ' | credits ' || (SELECT string_agg(left(c.settled_note, 40) || (c.state), ',' ORDER BY c.settled_note) FROM registration.summer_credit c WHERE c.student_id = z)
+        || ' | entries ' || (SELECT string_agg(o.course_code, ',' ORDER BY o.course_code) FROM registration.course_registration cr JOIN registration.entry e ON e.registration_id = cr.id JOIN catalogue.offering o ON o.id = e.offering_id
+                              WHERE cr.student_id = z AND cr.session = S AND cr.semester = 3 AND e.status NOT IN ('DROPPED', 'WITHDRAWN'))
+        || ' | money ' || pg_temp.v796_money(z);
+    refz2 := registration.summer_reference(z, S);
+    m_z := m_z || ' | reference for ' || (SELECT amount FROM finance.payment_reference WHERE reference = refz2) || ' ' || (SELECT string_agg(c.course_code, ',') FROM registration.summer_reference_charge rc JOIN registration.summer_charge c ON c.id = rc.charge_id
+                                                                                                                   JOIN finance.payment_reference r ON r.id = rc.reference_id WHERE r.reference = refz2);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    PERFORM finance.confirm_payment(refz2, 'Bank transfer', 'check V796 z second');
+    m_z := m_z || ' | after it is paid ' || pg_temp.v796_words(z) || ' | money ' || pg_temp.v796_money(z);
+    -- N: no credit, as before
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', n::text, true);
+    j := registration.summer_select(n, S, ARRAY['ZZV 301']);
+    m_n := 'N due ' || (j ->> 'due') || ' from credit ' || (j ->> 'paidFromCredit') || ' ' || (j ->> 'paidFromCreditCourses') || ' | ' || pg_temp.v796_words(n) || ' | applied again ' || (registration.summer_credit_apply(n, S) ->> 'count');
+    m_inv := 'X ' || pg_temp.v796_money(x) || ' Z ' || pg_temp.v796_money(z) || ' ';
+    RAISE EXCEPTION 'the V796 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V796 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V796: a credit of another amount than the fee, one the Bursar refunded, money beyond the charges (a payment''s credit) and one whose payment now counts as another purpose pay nothing: the course selected next stays owed in full and the credit is as it was',
+      coalesce(m_u || ' || ' || m_x || ' || ' || m_y || ' || ' || m_w = 'U due 5000.00 from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/4000.00/OPEN | the account counts 1 credit of a course, 0 of the published fee || X due 5000.00 from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/REFUNDED || Y due 5000.00 from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits PAYMENT/5000.00/OPEN || W due 5000.00 from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/APPLIED', false), m_u || ' || ' || m_x || ' || ' || m_y || ' || ' || m_w);
+  PERFORM pg_temp.assert('V796: a credit whose payment has been archived pays nothing, nor does a credit pay a course that has been passed on record since it was selected: the course is left as it was and the credit stays open',
+      coalesce(m_v || ' || ' || m_p = 'V due 5000.00 from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN | credit shown 0 || P charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN | applied again 0', false), m_v || ' || ' || m_p);
+  PERFORM pg_temp.assert('V796: with two credits and three courses selected, the first two courses by code are paid one credit each and the third is owed; a new payment of that one fee pays it and the money still adds up',
+      coalesce(m_z || ' | ' || m_inv = 'Z due 5000.00 from credit 10000.00 ["ZZV 101", "ZZV 102"] | charges PROGRAMME:PAID:true,ZZV 101:PAID:true,ZZV 102:PAID:true,ZZV 201:DUE:false,ZZV 301:CANCELLED:false,ZZV 401:CANCELLED:false,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED,DECISION/5000.00/APPLIED | credits Applied to the course fee of ZZV 101: thAPPLIED,Applied to the course fee of ZZV 102: thAPPLIED | entries ZZV 101,ZZV 102,ZZV 402 | money true | reference for 5000.00 ZZV 201 | after it is paid charges PROGRAMME:PAID:true,ZZV 101:PAID:true,ZZV 102:PAID:true,ZZV 201:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:CANCELLED:false,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED,DECISION/5000.00/APPLIED | money true | X true Z true ', false), m_z || ' | ' || m_inv);
+  PERFORM pg_temp.assert('V796: a student with no credit selects exactly as before: the course is owed, nothing is paid from a credit and the credit reader finds nothing to apply',
+      coalesce(m_n = 'N due 55000.00 from credit 0 [] | charges PROGRAMME:DUE:false,ZZV 301:DUE:false | credits - | applied again 0', false), m_n);
+END $$;
+
+-- ── V796 (4): the guards the review found. In 9827/9828 (its Summer, results of 9826/9827): a refund standing against the payment of a credit, or a reversal the bank reported, claims its
+--          money — the credit pays nothing until the refund is rejected; a course that has ended is not paid (it cannot be registered); a credit of the programme fee of the same
+--          amount pays no course; a Bursar's own note that starts like the portal's ("Applied to the course fee of …") is only a note — the credit it settled still counts as
+--          money spent and may still be reopened. ──
+DO $$
+DECLARE
+    SP text := '9826/9827'; S text := '9827/9828'; who uuid := gen_random_uuid(); prog text := 'C97989'; dept text;
+    rf uuid; rv uuid; en uuid; hn uuid; kk uuid; r_rf text; r_rv text; r_en text; r_hn text; r_kk text; j jsonb; v_cr uuid; v_err text;
+    m_rf text; m_rv text; m_en text; m_k text; m_hn text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V796', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    rf := pg_temp.v779_student('982031', prog, SP, 400); rv := pg_temp.v779_student('982032', prog, SP, 400); en := pg_temp.v779_student('982033', prog, SP, 400);
+    hn := pg_temp.v779_student('982034', prog, SP, 400); kk := pg_temp.v779_student('982035', prog, SP, 400);
+    -- RF: a refund stands against the payment
+    r_rf := pg_temp.v796_pay(rf, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM pg_temp.v796_reject(ARRAY[rf], ARRAY['ZZV 301']);
+    INSERT INTO finance.refund (reference, student_id, payer, reason, amount, proposed_by, source_reference) VALUES ('CHK-V796-RF', rf, 'ZZSUMMER Check', 'CHECK', 5000, who, r_rf);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', rf::text, true);
+    j := registration.summer_select(rf, S, ARRAY['ZZV 402']);
+    m_rf := 'refund stands: from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(rf) || ' | the account says usable ' || (registration.summer_account(rf, S) ->> 'courseCreditUsable')
+         || ' of ' || (registration.summer_account(rf, S) ->> 'courseCreditCount');
+    UPDATE finance.refund SET state = 'REJECTED', rejected_why = 'check' WHERE reference = 'CHK-V796-RF';
+    j := registration.summer_credit_apply(rf, S);
+    m_rf := m_rf || ' | refund rejected: applied ' || (j ->> 'count') || ' | ' || pg_temp.v796_words(rf) || ' | money ' || pg_temp.v796_money(rf);
+    -- RV: the bank reported the payment reversed
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    r_rv := pg_temp.v796_pay(rv, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM pg_temp.v796_reject(ARRAY[rv], ARRAY['ZZV 301']);
+    INSERT INTO finance.paydirect_inbox (payment_log_id, is_reversal, reference, amount, payment) VALUES ('LOG-V796-RV', true, r_rv, 60000, '{}'::jsonb);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', rv::text, true);
+    j := registration.summer_select(rv, S, ARRAY['ZZV 402']);
+    m_rv := 'reversed: from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(rv);
+    -- EN: ZZV 202 is selected and owed, then ends in the catalogue; the credit of the course the Office takes off does not pay it
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    r_en := pg_temp.v796_pay(en, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', en::text, true);
+    PERFORM registration.summer_select(en, S, ARRAY['ZZV 202']);
+    UPDATE catalogue.course SET state = 'ENDED', ended_on = current_date WHERE code = 'ZZV 202';
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    j := pg_temp.v796_reject(ARRAY[en], ARRAY['ZZV 301']);
+    m_en := 'ended: ' || (j ->> 'credited') || '/' || (j ->> 'appliedFromCredit') || ' | ' || pg_temp.v796_words(en);
+    -- KK: a credit of the PROGRAMME fee of exactly the course fee pays no course
+    r_kk := pg_temp.v796_pay(kk, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM pg_temp.v796_reject(ARRAY[kk], ARRAY['ZZV 301']);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    SELECT x.id INTO v_cr FROM registration.summer_credit x WHERE x.student_id = kk AND x.state = 'OPEN';
+    PERFORM registration.summer_credit_settle(v_cr, 'REFUNDED', 'Refunded through the refund desk, reference RFD-CHECK-796K');
+    INSERT INTO registration.summer_credit (student_id, session, reference_id, amount, source, source_charge_id, note)
+    SELECT c.student_id, c.session, c.paid_reference_id, 5000, 'DECISION', c.id, 'check V796: a credit of the programme fee of the course fee' FROM registration.summer_charge c WHERE c.student_id = kk AND c.kind = 'PROGRAMME' AND c.state = 'PAID';
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', kk::text, true);
+    j := registration.summer_select(kk, S, ARRAY['ZZV 402']);
+    m_k := 'programme-kind credit: from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(kk) || ' | the account says usable ' || (registration.summer_account(kk, S) ->> 'courseCreditUsable');
+    -- HN: the Bursar applies a credit by hand and writes a note that begins like the portal's
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    r_hn := pg_temp.v796_pay(hn, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM pg_temp.v796_reject(ARRAY[hn], ARRAY['ZZV 301']);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    SELECT x.id INTO v_cr FROM registration.summer_credit x WHERE x.student_id = hn AND x.state = 'OPEN';
+    PERFORM registration.summer_credit_settle(v_cr, 'APPLIED', 'Applied to the course fee of ZZV 999: moved by hand to another student''s account');
+    m_hn := 'by hand: spent refusals ' || (SELECT count(*) FROM unnest(finance.payment_archive_refusals((SELECT id FROM finance.payment_reference WHERE reference = r_hn))) r WHERE r LIKE '%that money is spent%')
+         || ', correction ' || (SELECT count(*) FROM jsonb_array_elements_text(finance.payment_reallocation_check((SELECT id FROM finance.payment_reference WHERE reference = r_hn), 'SCH', S, 1) -> 'refusals') r WHERE r LIKE '%that money is spent%')
+         || ' | marked by the portal ' || (SELECT x.applied_charge_id IS NOT NULL FROM registration.summer_credit x WHERE x.id = v_cr)
+         || ' | reopen ' || registration.summer_credit_reopen(v_cr, 'The Bursar reopens it for the check');
+    RAISE EXCEPTION 'the V796 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V796 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V796: a credit whose payment a refund stands against, or the bank reported reversed, pays nothing — the course stays owed and the account does not call the credit usable; once the refund is rejected the credit pays and the money adds up',
+      coalesce(m_rf || ' || ' || m_rv = 'refund stands: from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN | the account says usable 0 of 1 | refund rejected: applied 1 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | money true || reversed: from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN', false), m_rf || ' || ' || m_rv);
+  PERFORM pg_temp.assert('V796: a course that has ended in the catalogue is not paid from a credit (it could not be registered) and stays owed; a credit of the programme fee of exactly the course fee pays no course',
+      coalesce(m_en || ' || ' || m_k = 'ended: 5000.00/0 | charges PROGRAMME:PAID:true,ZZV 202:DUE:false,ZZV 301:CANCELLED:false,ZZV 401:PAID:true | credits DECISION/5000.00/OPEN || programme-kind credit: from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN,DECISION/5000.00/REFUNDED | the account says usable 0', false), m_en || ' || ' || m_k);
+  PERFORM pg_temp.assert('V796: a note the Bursar writes that begins like the portal''s own is only a note — the credit it settled still counts as money spent to the archive and the correction desk, the portal did not mark it, and the Bursar may still reopen it',
+      coalesce(m_hn = 'by hand: spent refusals 1, correction 1 | marked by the portal false | reopen OPEN', false), m_hn);
+END $$;
+
+-- ── V796 (5): the order of the credits and of the payments. In 9829/9830 (its Summer, results of 9828/9829): a student with two payments has the course paid from the payment of the credit,
+--          not the other; the oldest usable credit pays first and one whose payment was archived is skipped; the reference drawn for a course the credit has paid is closed, so the
+--          course cannot be paid twice; one batch of decisions pays the courses of two students and each is told its own. ──
+DO $$
+DECLARE
+    SP text := '9828/9829'; S text := '9829/9830'; who uuid := gen_random_uuid(); prog text := 'C97990'; dept text;
+    tp uuid; ol uuid; ou uuid; rs uuid; b1 uuid; b2 uuid; p1 text; p2 text; r402 text; j jsonb; v_err text;
+    m_tp text; m_ol text; m_ou text; m_rs text; m_b text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V796', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    tp := pg_temp.v779_student('982037', prog, SP, 400); ol := pg_temp.v779_student('982038', prog, SP, 400); ou := pg_temp.v779_student('982039', prog, SP, 400);
+    rs := pg_temp.v779_student('982040', prog, SP, 400); b1 := pg_temp.v779_student('982041', prog, SP, 400); b2 := pg_temp.v779_student('982042', prog, SP, 400);
+    -- TP: two payments; ZZV 402 owed; the Office takes ZZV 301 (paid by the first) off: ZZV 402 is paid by the first, ZZV 202 stays on the second
+    p1 := pg_temp.v796_pay(tp, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    p2 := pg_temp.v796_pay(tp, S, ARRAY['ZZV 202'], who);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', tp::text, true);
+    PERFORM registration.summer_select(tp, S, ARRAY['ZZV 402']);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    j := pg_temp.v796_reject(ARRAY[tp], ARRAY['ZZV 301']);
+    m_tp := 'applied ' || (j ->> 'appliedFromCredit') || ' | paid by ' || (SELECT string_agg(coalesce(c.course_code, 'PROGRAMME') || '=' || CASE c.paid_reference_id WHEN (SELECT id FROM finance.payment_reference WHERE reference = p1) THEN 'first'
+                      WHEN (SELECT id FROM finance.payment_reference WHERE reference = p2) THEN 'second' ELSE '-' END, ',' ORDER BY coalesce(c.course_code, ''))
+                      FROM registration.summer_charge c WHERE c.student_id = tp AND c.state = 'PAID') || ' | money ' || pg_temp.v796_money(tp);
+    -- OL: two credits of one payment; the one of ZZV 402 is the older: it pays ZZV 202 first
+    p1 := pg_temp.v796_pay(ol, S, ARRAY['ZZV 301', 'ZZV 401', 'ZZV 402'], who);
+    PERFORM pg_temp.v796_reject(ARRAY[ol], ARRAY['ZZV 301', 'ZZV 402']);
+    UPDATE registration.summer_credit x SET created_at = now() - interval '1 day' FROM registration.summer_charge c WHERE c.id = x.source_charge_id AND c.course_code = 'ZZV 402' AND x.student_id = ol;
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', ol::text, true);
+    j := registration.summer_select(ol, S, ARRAY['ZZV 202']);
+    m_ol := 'from credit ' || (j ->> 'paidFromCredit') || ' | the credits ' || (SELECT string_agg(c.course_code || '=' || x.state, ',' ORDER BY c.course_code) FROM registration.summer_credit x JOIN registration.summer_charge c ON c.id = x.source_charge_id WHERE x.student_id = ol)
+         || ' | the course credit that paid it names ' || (SELECT c.course_code FROM registration.summer_credit x JOIN registration.summer_charge c ON c.id = x.applied_charge_id WHERE x.student_id = ol) || ' | money ' || pg_temp.v796_money(ol);
+    -- OU: two payments, two credits; the older credit's payment is archived: the next course is paid by the other credit, from its payment
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    p1 := pg_temp.v796_pay(ou, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    p2 := pg_temp.v796_pay(ou, S, ARRAY['ZZV 402', 'ZZV 202'], who);
+    PERFORM pg_temp.v796_reject(ARRAY[ou], ARRAY['ZZV 301']);
+    PERFORM pg_temp.v796_reject(ARRAY[ou], ARRAY['ZZV 402']);
+    UPDATE registration.summer_credit x SET created_at = now() - interval '2 days' FROM registration.summer_charge c WHERE c.id = x.source_charge_id AND c.course_code = 'ZZV 301' AND x.student_id = ou;
+    PERFORM set_config('moaum.payment_archive', 'settling', true);
+    UPDATE finance.payment_reference SET archived_at = now() WHERE reference = p1;
+    PERFORM set_config('moaum.payment_archive', '', true);
+    m_ou := 'account before: credit ' || (registration.summer_account(ou, S) ->> 'credit') || ' of a course ' || (registration.summer_account(ou, S) ->> 'courseCredit') || '/' || (registration.summer_account(ou, S) ->> 'courseCreditCount')
+         || '/' || (registration.summer_account(ou, S) ->> 'courseCreditUsable');
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', ou::text, true);
+    j := registration.summer_select(ou, S, ARRAY['ZZV 101']);
+    m_ou := m_ou || ' | selects ZZV 101: from credit ' || (j ->> 'paidFromCredit') || ' | the credits ' || (SELECT string_agg(c.course_code || '=' || x.state, ',' ORDER BY c.course_code) FROM registration.summer_credit x JOIN registration.summer_charge c ON c.id = x.source_charge_id WHERE x.student_id = ou)
+         || ' | ZZV 101 paid by the second payment ' || (SELECT c.paid_reference_id = (SELECT id FROM finance.payment_reference WHERE reference = p2) FROM registration.summer_charge c WHERE c.student_id = ou AND c.course_code = 'ZZV 101' AND c.state = 'PAID');
+    -- RS: a reference drawn for ZZV 402 is open; the Office's decision pays ZZV 402 from the credit: the reference is closed
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    p1 := pg_temp.v796_pay(rs, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', rs::text, true);
+    PERFORM registration.summer_select(rs, S, ARRAY['ZZV 402']);
+    r402 := registration.summer_reference(rs, S);
+    m_rs := 'reference open ' || ((SELECT expires_at > now() FROM finance.payment_reference WHERE reference = r402)) || ' of ' || (SELECT amount FROM finance.payment_reference WHERE reference = r402) || ' | account names it ' || (registration.summer_account(rs, S) ->> 'openReference' = r402);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    j := pg_temp.v796_reject(ARRAY[rs], ARRAY['ZZV 301']);
+    m_rs := m_rs || ' | decided: applied ' || (j ->> 'appliedFromCredit') || ' | reference open ' || ((SELECT expires_at > now() FROM finance.payment_reference WHERE reference = r402))
+         || ' | account names ' || coalesce(registration.summer_account(rs, S) ->> 'openReference', '-') || ' due ' || (registration.summer_account(rs, S) ->> 'due') || ' | ' || pg_temp.v796_words(rs);
+    -- B: one batch, two students, each with ZZV 402 owed
+    p1 := pg_temp.v796_pay(b1, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    p2 := pg_temp.v796_pay(b2, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', b1::text, true);
+    PERFORM registration.summer_select(b1, S, ARRAY['ZZV 402']);
+    PERFORM set_config('moaum.actor_id', b2::text, true);
+    PERFORM registration.summer_select(b2, S, ARRAY['ZZV 402']);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    j := pg_temp.v796_reject(ARRAY[b1, b2], ARRAY['ZZV 301']);
+    m_b := 'decided ' || (j ->> 'decided') || ' credited ' || (j ->> 'credited') || ' applied ' || (j ->> 'appliedFromCredit') || ' | B1 ' || pg_temp.v796_words(b1) || ' | B2 ' || pg_temp.v796_words(b2)
+        || ' | told on the portal, each once: ' || (SELECT count(DISTINCT n.about_id) FROM platform.notice n WHERE n.about_id IN (b1, b2) AND n.template_key = 'SUMMER_COURSE_REVIEWED' AND n.channel = 'PORTAL'
+                                                      AND n.body LIKE '%₦5,000.00 of the Summer credit you hold has paid the fee of ZZV 402, which you had selected and not paid: you owe nothing more for it%')
+        || ' of ' || (SELECT count(*) FROM platform.notice n WHERE n.about_id IN (b1, b2) AND n.template_key = 'SUMMER_COURSE_REVIEWED' AND n.channel = 'PORTAL');
+    RAISE EXCEPTION 'the V796 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V796 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V796: with two payments the course is paid from the payment of the credit that paid it, not from the other; the credit the portal applied names the charge it paid',
+      coalesce(m_tp || ' || ' || m_ol = 'applied 5000.00 | paid by PROGRAMME=first,ZZV 202=second,ZZV 401=first,ZZV 402=first | money true || from credit 5000.00 | the credits ZZV 301=OPEN,ZZV 402=APPLIED | the course credit that paid it names ZZV 202 | money true', false), m_tp || ' || ' || m_ol);
+  PERFORM pg_temp.assert('V796: the oldest usable credit pays first and a credit whose payment was archived is skipped: the next course is paid from the other credit and its payment, and the account counts only credits on payments that stand',
+      coalesce(m_ou = 'account before: credit 5000.00 of a course 5000.00/1/1 | selects ZZV 101: from credit 5000.00 | the credits ZZV 301=OPEN,ZZV 402=APPLIED | ZZV 101 paid by the second payment true', false), m_ou);
+  PERFORM pg_temp.assert('V796: the reference drawn for a course a credit has then paid is closed — the account no longer names it, nothing is owed and the course cannot be paid twice',
+      coalesce(m_rs = 'reference open true of 5000.00 | account names it true | decided: applied 5000.00 | reference open false | account names - due 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED', false), m_rs);
+  PERFORM pg_temp.assert('V796: one batch of decisions pays the owed courses of two students, counts both in what it answers and tells each their own on the portal',
+      coalesce(m_b = 'decided 2 credited 10000.00 applied 10000.00 | B1 charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | B2 charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | told on the portal, each once: 2 of 2', false), m_b);
+END $$;
+
+-- ── V796 (6): what fails leaves the credit open. In 9831/9832 (its Summer, results of 9830/9831): the paying of a course is made to fail (a trigger of the check raises when ZZV 402 is paid): the student's
+--          selection and the Office's decision still stand, the credit stays open, a Summer issue says so, and the Academic Office's Retry pays the course from the credit once the failure is gone. ──
+DO $$
+DECLARE
+    SP text := '9830/9831'; S text := '9831/9832'; who uuid := gen_random_uuid(); prog text := 'C97991'; dept text;
+    fs uuid; fv uuid; p1 text; j jsonb; v_issue uuid; v_err text; m_fs text; m_fv text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V796', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    CREATE FUNCTION public.zz_v796_fail() RETURNS trigger LANGUAGE plpgsql AS $f$
+    BEGIN
+        IF current_setting('moaum.v796_fail', true) = 'on' AND NEW.state = 'PAID' AND NEW.course_code = 'ZZV 402' THEN RAISE EXCEPTION 'injected failure'; END IF;
+        RETURN NEW;
+    END $f$;
+    CREATE TRIGGER zz_v796_fail BEFORE UPDATE ON registration.summer_charge FOR EACH ROW EXECUTE FUNCTION public.zz_v796_fail();
+    fs := pg_temp.v779_student('982051', prog, SP, 400); fv := pg_temp.v779_student('982052', prog, SP, 400);
+    -- FS: the credit is open, then the student selects while paying fails
+    p1 := pg_temp.v796_pay(fs, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM pg_temp.v796_reject(ARRAY[fs], ARRAY['ZZV 301']);
+    PERFORM set_config('moaum.v796_fail', 'on', true);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', fs::text, true);
+    j := registration.summer_select(fs, S, ARRAY['ZZV 402']);
+    m_fs := 'select answers from credit ' || (j ->> 'paidFromCredit') || ' | ' || pg_temp.v796_words(fs) || ' | issues ' || (SELECT count(*) FROM registration.summer_issue i WHERE i.student_id = fs AND i.resolved_at IS NULL AND i.error LIKE 'V796: a credit could not pay%injected failure%');
+    PERFORM set_config('moaum.v796_fail', 'off', true);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    SELECT i.id INTO v_issue FROM registration.summer_issue i WHERE i.student_id = fs AND i.resolved_at IS NULL;
+    j := registration.summer_issue_retry(v_issue);
+    m_fs := m_fs || ' | retry still refused ' || (j ->> 'stillRefused') || ' | ' || pg_temp.v796_words(fs) || ' | entry ' || coalesce((SELECT string_agg(e.status, ',') FROM registration.course_registration r JOIN registration.entry e ON e.registration_id = r.id
+                                                                                                                                      JOIN catalogue.offering o ON o.id = e.offering_id WHERE r.student_id = fs AND r.semester = 3 AND o.course_code = 'ZZV 402'), '-')
+         || ' | money ' || pg_temp.v796_money(fs);
+    -- FV: ZZV 402 is owed; the Office's decision frees the credit and paying fails
+    p1 := pg_temp.v796_pay(fv, S, ARRAY['ZZV 301', 'ZZV 401'], who);
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', fv::text, true);
+    PERFORM registration.summer_select(fv, S, ARRAY['ZZV 402']);
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.v796_fail', 'on', true);
+    j := pg_temp.v796_reject(ARRAY[fv], ARRAY['ZZV 301']);
+    m_fv := 'decision answers decided ' || (j ->> 'decided') || ' credited ' || (j ->> 'credited') || ' applied ' || (j ->> 'appliedFromCredit') || ' refused ' || jsonb_array_length(j -> 'refused') || ' | ' || pg_temp.v796_words(fv)
+         || ' | issues ' || (SELECT count(*) FROM registration.summer_issue i WHERE i.student_id = fv AND i.resolved_at IS NULL AND i.error LIKE 'V796: a credit could not pay%injected failure%')
+         || ' | the selection of ZZV 301 ' || (SELECT s.state FROM registration.summer_selection s WHERE s.student_id = fv AND s.course_code = 'ZZV 301');
+    PERFORM set_config('moaum.v796_fail', 'off', true);
+    SELECT i.id INTO v_issue FROM registration.summer_issue i WHERE i.student_id = fv AND i.resolved_at IS NULL;
+    j := registration.summer_issue_retry(v_issue);
+    m_fv := m_fv || ' | retry still refused ' || (j ->> 'stillRefused') || ' | ' || pg_temp.v796_words(fv) || ' | money ' || pg_temp.v796_money(fv);
+    RAISE EXCEPTION 'the V796 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V796 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V796: when paying a course from the credit fails, the student''s selection still stands (the course owed, the credit open, a Summer issue written) and the Academic Office''s Retry pays it from the credit, registers it and resolves the issue',
+      coalesce(m_fs = 'select answers from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN | issues 1 | retry still refused 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | entry APPROVED | money true', false), m_fs);
+  PERFORM pg_temp.assert('V796: when paying a course from the credit fails at the end of a batch of decisions, the decision stands, credited in full and nothing applied, with a Summer issue; the Retry pays the course from the credit',
+      coalesce(m_fv = 'decision answers decided 1 credited 5000.00 applied 0 refused 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN | issues 1 | the selection of ZZV 301 REJECTED | retry still refused 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | money true', false), m_fv);
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

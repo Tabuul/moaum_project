@@ -211,7 +211,7 @@ Terms as the portal uses them, in alphabetical order. Codes in backticks are the
 | **SSO** | Single sign-on through Keycloak (see *Keycloak*). |
 | **Statement of record** | The statement of academic record (`ASR-…`) and the semester statement of results (PDF with QR), both from the published record. |
 | **Stay** | A student's occupancy of a bed from check-in to checkout (`hostel` lifecycle). |
-| **Summer credit** | Summer money the Bursary applies or refunds (`registration.summer_credit`): from a payment confirmed after its course was taken back, or, since V779, from a paid course the Academic Office found not outstanding or rejected. Never refunded automatically. |
+| **Summer credit** | Summer money the Bursary applies or refunds, or, from a decision on a course, the portal applies by itself to another course of the same Summer (V796) (`registration.summer_credit`): from a payment confirmed after its course was taken back, or, since V779, from a paid course the Academic Office found not outstanding or rejected. Never refunded automatically. |
 | **Summer level** | The greater of the level on record and the level the engine computes (`registration.summer_level`); it serves the Summer period's level limit and the desk's filters, never the level of a Summer registration. |
 | **Summer Semester** | A third academic period of a session for final-year and spillover students: they select the courses they believe they owe, from both semesters, pay and are registered; the Academic Office verifies each selection (`registration.summer_selection`). Not a `policy.semester` row. |
 | **Ticket** | An ICT Support Desk request (`TICK…`), SUBMITTED → OPEN → RESOLVED → CLOSED, with updates, internal notes, SLA and public tracking. |

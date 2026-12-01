@@ -2971,7 +2971,7 @@ Grading policy note: `policy.grade_band` A 70–100 (5), B 60–69 (4), C 50–5
 
 | Point | Content |
 |---|---|
-| Purpose | A third academic period of a session for final-year and spillover students. They select the courses they believe they still owe, from both semesters, pay the Summer fees and are registered; the Academic Office verifies each selection against the record in one of four states; a paid course found not outstanding or rejected becomes a Summer credit the Bursar settles. |
+| Purpose | A third academic period of a session for final-year and spillover students. They select the courses they believe they still owe, from both semesters, pay the Summer fees and are registered; the Academic Office verifies each selection against the record in one of four states; a paid course found not outstanding or rejected becomes a Summer credit, which pays another course of the same Summer by itself where it can (V796) and the Bursar settles where it did not. |
 | Users / roles | Student (own). Setters (`SETTERS`): academic, registrar, dregistrar, super. Readers (`READERS`): those and hod, dean, bursar, studentaccounts, ict, vc, dvc, held to their scope. Fees: `FEE_SETTERS` bursar, studentaccounts, super; `FEE_APPROVERS` bursar, super. |
 | Navigation | Student: Academic → Summer Semester → `/student/summer`. Offices: Academic → Summer Semester → `/summer` (the Bursar: Students → Summer Semester; the Students Account Officer from V779); Summer Semester Fees → `/finance/summer-fees` (bursar: Finance; studentaccounts: School Fees; super: Academic). |
 | Dashboard | The student's Summer card (`/me/summer/card`); the desk's strip of figures on Students. |
@@ -2994,7 +2994,7 @@ Grading policy note: `policy.grade_band` A 70–100 (5), B 60–69 (4), C 50–5
 | Common errors | `SUMMER_VERIFICATION_PENDING`, `SUMMER_REGISTRATION_OPEN`, `SUMMER_COURSE_NOT_AVAILABLE`, `SUMMER_COURSE_REFUSED`, `SUMMER_DECIDED_PAID`, `SUMMER_HAS_RESULT`. |
 | Troubleshooting | *02* §8 (the gate, a refused decision, a paid course not registered). |
 
-**Status:** IMPLEMENTED — selecting, paying, verification, the credits, the gate, the reports and the confirmation (V779). NOT IMPLEMENTED — a reversal of a decision on a paid course; a credit applied automatically to the next Summer's fee; a hold on a payment that has only an open decision credit.
+**Status:** IMPLEMENTED — selecting, paying, verification, the credits, the gate, the reports and the confirmation (V779). A decision's credit pays the same Summer's next course by itself (V796). NOT IMPLEMENTED — a reversal of a decision on a paid course; a credit applied automatically to the NEXT Summer's fee; a hold on a payment that has only an open decision credit.
 
 ### 3.59 Transfer carry-over clearance (V789)
 
@@ -5331,7 +5331,7 @@ Academic → Summer Semester Fees → /finance/summer-fees       (Super Administ
 | Publish / Withdraw | Approve; withdraw with a reason | `POST …/{id}/publish`, `…/withdraw` |
 | Delete | A draft only | `DELETE …/{id}` |
 | Applied / Refunded | Record where a credit's money went | `POST /finance/summer-credits/{id}/settle` |
-| Reopen | A credit settled by hand in error, while its payment stands as the Summer payment; never a credit a reinstatement of the programme fee closed (`SUMMER_CREDIT_REINSTATED`) | `POST …/{id}/reopen` |
+| Reopen | A credit settled by hand in error, while its payment stands as the Summer payment; never a credit a reinstatement of the programme fee closed (`SUMMER_CREDIT_REINSTATED`) nor one the portal applied to a course (`SUMMER_CREDIT_APPLIED_TO_COURSE`, V796) | `POST …/{id}/reopen` |
 
 **Messages** "SUMMER_CREDIT_MOVE_IT" (a credit that is the whole of its payment is applied by moving the payment on Payment Reallocation & Correction); "SUMMER_FEE_KEPT: a published Summer fee is not changed; state a new one and withdraw this".
 

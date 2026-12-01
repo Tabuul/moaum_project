@@ -71,7 +71,7 @@ export function Breakdown({ d }: { d: MySummer }) {
         ) : null}
         {num(a?.credit) > 0 ? (
           <Note kind="info" title={`${naira(a?.credit)} is held for you as a Summer credit`}>
-            It is money you paid for a course that was taken off your registration (and the programme fee, once no Summer course of yours remains), or a payment that arrived after what it was for had changed. If the programme fee is held and you select a course again while registration is open, it pays the programme fee again and you pay only for the course. Otherwise the Bursary applies it to your next Summer or refunds it; nothing is refunded automatically.
+            It is money you paid for a course that was taken off your registration (and the programme fee, once no Summer course of yours remains), or a payment that arrived after what it was for had changed. When you select a course again while registration is open, the programme fee held comes back and each course fee held pays a course of the same fee, so you pay only for what is not covered; a credit pays a course once the programme fee is paid. What is never used, the Bursary applies to your next Summer or refunds; nothing is refunded automatically.
           </Note>
         ) : null}
         {due > 0 && d.period?.open_now ? (

@@ -3,7 +3,8 @@
 /** V779 · the Academic Office's verification queue: every course a student selected for the Summer, with what the results say of it
  *  and where its payment stands, to be confirmed, found not outstanding, rejected or reopened — one at a time or in bulk — each
  *  decision with its reason (the student reads it). A paid course found not outstanding or rejected is taken off the registration
- *  and its fee is held as a Summer credit for the Bursar to settle; nothing is refunded automatically. The list is paged and
+ *  and its fee is held as a Summer credit (the portal applies it to another course of the same Summer the student owes or selects, V796; the
+ *  Bursar settles what is never used); nothing is refunded automatically. The list is paged and
  *  filtered by the server (the offices that only read see it without the bars; a Head of Department sees their department's, a
  *  Dean their faculty's). */
 import Link from "next/link";
@@ -28,7 +29,7 @@ import { SelectionDetail } from "./SelectionDetail";
 
 type Decision = "CONFIRM" | "NOT_OUTSTANDING" | "REJECT" | "REOPEN";
 interface Pending { decision: Decision; ids: string[]; rows: SummerSelectionRow[]; all: boolean }
-interface Outcome { decision: Decision; decided: number; unchanged: number; credited: number; withdrawn: number; batches: string[]; refused: { id: string; code: string; message: string }[]; of: number }
+interface Outcome { decision: Decision; decided: number; unchanged: number; credited: number; applied: number; withdrawn: number; batches: string[]; refused: { id: string; code: string; message: string }[]; of: number }
 
 /** the payment of a row, in a word */
 function PaymentPill({ r }: { r: SummerSelectionRow }) {
@@ -54,14 +55,14 @@ function DecideDialog({ session, pending, onClose, onDone }: { session: string; 
     setBusy(true);
     setProblem(null);
     const chunks = chunk(pending.ids, 200);
-    const out: Outcome = { decision: pending.decision, decided: 0, unchanged: 0, credited: 0, withdrawn: 0, batches: [], refused: [], of: pending.ids.length };
+    const out: Outcome = { decision: pending.decision, decided: 0, unchanged: 0, credited: 0, applied: 0, withdrawn: 0, batches: [], refused: [], of: pending.ids.length };
     try {
       for (let i = 0; i < chunks.length; i++) {
         const r = await call<SummerDecideAnswer>("POST", `/summer/${sessionPath(session)}/selections/decide`,
           { ids: chunks[i], decision: pending.decision, reason: word.needsReason ? reason.trim() : null, note: note.trim() || null },
           `Summer Semester ${session}: ${plural(chunks[i].length, "selection")} ${word.done}`);
         if (!r.ok) { setProblem(r.problem); notifyProblem(r.problem); if (out.decided + out.unchanged + out.refused.length > 0) onDone(out); return; }
-        out.decided += r.data.decided; out.unchanged += r.data.unchanged; out.credited += num(r.data.credited); out.withdrawn += r.data.withdrawn;
+        out.decided += r.data.decided; out.unchanged += r.data.unchanged; out.credited += num(r.data.credited); out.applied += num(r.data.appliedFromCredit); out.withdrawn += r.data.withdrawn;
         out.batches.push(r.data.batch); out.refused.push(...(r.data.refused ?? []));
         setDone(i + 1);
       }
@@ -94,8 +95,10 @@ function DecideDialog({ session, pending, onClose, onDone }: { session: string; 
       {money ? (
         <Note kind="info" title="What this holds">
           {pending.all
-            ? `${plural(pending.ids.length, "course")}: a paid course is taken off the student's registration and its fee is held as a Summer credit for the Bursary to apply or refund; a student's paid programme fee is held too when the decision takes their last Summer course. Nothing is refunded automatically.`
-            : `${preview.sentence} Nothing is refunded automatically; the Bursary settles each credit.`}
+            ? `${plural(pending.ids.length, "course")}: where a course is paid, it is taken off the student's registration and its fee is held as a Summer credit; the credit pays, at once, any course the student had selected and not paid, and the next course they select, when its fee is the same, and what is never used is the Bursary's to apply or refund; a student's paid programme fee is held too when the decision takes their last Summer course. Nothing is refunded automatically.`
+            : preview.paid > 0 || preview.programme > 0
+              ? `${preview.sentence} The credit pays any course the student had selected and not paid, and the next course they select, when its fee is the same; the Bursary settles what is never used. Nothing is refunded automatically.`
+              : preview.sentence}
         </Note>
       ) : pending.decision === "CONFIRM" ? (
         <div className="sub2">The selection is confirmed outstanding against the record. A course with a pass on record cannot be confirmed.</div>
@@ -174,7 +177,7 @@ export function SummerQueue({ session, view, filters, page, maySet }: { session:
     setOutcome(o);
     setChecked(new Set());
     setPickedAll(null);
-    notify(`${plural(o.decided, "selection")} ${DECISION_WORD[o.decision].done}${o.credited > 0 ? `; ${naira(o.credited)} held as Summer credit` : ""}`);
+    notify(`${plural(o.decided, "selection")} ${DECISION_WORD[o.decision].done}${o.credited > 0 ? `; ${naira(o.credited)} held as Summer credit${o.applied > 0 ? `, ${naira(o.applied)} of it paid courses selected and unpaid` : ""}` : ""}`);
     router.refresh();
   }
   /** the queue for the filters as a CSV the API makes (and records on the export log) */
@@ -264,7 +267,7 @@ export function SummerQueue({ session, view, filters, page, maySet }: { session:
 
       {outcome ? (
         <Note kind={outcome.refused.length ? "bad" : "ok"} title={`${plural(outcome.decided, "selection")} ${DECISION_WORD[outcome.decision].done}${outcome.unchanged ? `, ${outcome.unchanged} already so` : ""}`}>
-          {outcome.credited > 0 ? <>{naira(outcome.credited)} is held as Summer credit for the Bursary to settle; {plural(outcome.withdrawn, "entry", "entries")} taken off the registration. </> : null}
+          {outcome.credited > 0 ? <>{naira(outcome.credited)} is held as Summer credit{outcome.applied > 0 ? <>, of which {naira(outcome.applied)} has already paid courses the students had selected and not paid</> : null}; what is never used is the Bursary&apos;s to settle; {plural(outcome.withdrawn, "entry", "entries")} taken off the registration. </> : null}
           {outcome.batches.length ? <span className="sub2">Batch {outcome.batches.join(", ")}. </span> : null}
           {outcome.refused.length ? (
             <>

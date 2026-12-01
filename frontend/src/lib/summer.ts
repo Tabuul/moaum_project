@@ -63,6 +63,9 @@ export interface SummerAccount {
   courseFeesDue: Money; programmeFeeDue: Money; due: Money; paid: Money; openReference: string | null;
   /** V739: the open reference's own amount (an open reference is shown only when it may be paid) and the unapplied Summer credit */
   openAmount?: Money; credit?: Money;
+  /** V796: the part of the credit that came of a decision on a course (it pays the next course of the same fee, by itself), how many such credits,
+   *  and how many of them are of exactly the published course fee on a payment nothing claims (those that would pay a course now) */
+  courseCredit?: Money; courseCreditCount?: number; courseCreditUsable?: number;
   registration: { id: string; status: string; approvedAt: string | null; courses: number } | null;
 }
 
@@ -437,6 +440,8 @@ export const MOVED_NOTE = "Moved by a payment correction: ";
 export interface SummerCreditShape {
   state: "OPEN" | "APPLIED" | "REFUNDED"; settled_note: string | null; source?: "PAYMENT" | "DECISION"; note?: string | null;
   course_code?: string | null; charge_kind?: "PROGRAMME" | "COURSE" | null; selection_state?: Verification | null;
+  /** V796: the course the portal itself applied this credit to (the credit is that course's paid fee); null for every other credit */
+  applied_course?: string | null;
 }
 
 /** a credit of the programme fee: its source charge is the PROGRAMME charge (or, without the kind, a DECISION credit with no course) */
@@ -463,11 +468,26 @@ export function creditSourceWords(x: SummerCreditShape): { pill: string | null; 
 }
 
 /** whether the Bursar is offered Reopen on a settled credit: never on one a payment correction moved (the move records it), nor on one
- *  the student's new selection used to pay the programme fee again — that money pays a PAID charge, and the database refuses its
- *  reopen (SUMMER_CREDIT_REINSTATED) */
-export function creditReopenable(x: Pick<SummerCreditShape, "state" | "settled_note">): boolean {
+ *  the student's new selection used to pay the programme fee again, nor on one that paid a course's fee (V796) — that money pays a PAID
+ *  charge, and the database refuses its reopen (SUMMER_CREDIT_REINSTATED, SUMMER_CREDIT_APPLIED_TO_COURSE) */
+export function creditReopenable(x: Pick<SummerCreditShape, "state" | "settled_note" | "applied_course">): boolean {
   const n = x.settled_note ?? "";
-  return x.state !== "OPEN" && !n.startsWith(MOVED_NOTE) && !n.startsWith(REINSTATED_NOTE);
+  return x.state !== "OPEN" && !x.applied_course && !n.startsWith(MOVED_NOTE) && !n.startsWith(REINSTATED_NOTE);
+}
+
+/** V796: what the toast says after the student selects: the credit a decision held pays a course of the same fee at once, so the courses it paid are
+ *  registered and nothing is owed for them; whatever it did not pay is paid as before */
+export function selectedToast(chosen: string[], paidFromCredit: unknown, paidCourses: unknown, due?: unknown): string {
+  const n = chosen.length;
+  const paid = Array.isArray(paidCourses) ? paidCourses.map(String) : [];
+  const word = plural(n, "course");
+  if (num(paidFromCredit as Money) <= 0 || paid.length === 0) return `${word} selected — pay to register`;
+  // what is still owed is the account's word, not a count of what the credit paid: a course selected earlier may be owed too
+  const owed = due === undefined || due === null ? null : num(due as Money);
+  const all = chosen.every((c) => paid.includes(c));
+  if (all && owed === 0) return `${word} selected and paid from your Summer credit — registered, nothing more to pay`;
+  const what = all ? `${word} selected and paid from your Summer credit` : `${word} selected; your Summer credit paid ${paid.join(", ")}`;
+  return owed !== null && owed > 0 ? `${what} — ${naira(owed)} is still to pay to register the rest` : `${what} — registered`;
 }
 
 /** a course of the pool by what is owed: true when the results or the Office say the student owes it, so "My outstanding" lists it */
@@ -917,7 +937,7 @@ export interface SummerSelectionsView {
   facets: { faculties: SummerFacet[]; departments: SummerFacet[]; programmes: SummerFacet[]; levels: number[] };
   counts: { PENDING_VERIFICATION: number; CONFIRMED_OUTSTANDING: number; NOT_OUTSTANDING: number; REJECTED: number; review: number; clarification: number };
 }
-export interface SummerDecideAnswer { batch: string; decided: number; unchanged: number; credited: Money; withdrawn: number; refused: { id: string; code: string; message: string }[] }
+export interface SummerDecideAnswer { batch: string; decided: number; unchanged: number; credited: Money; /** V796: what of it paid courses the student had selected and not paid */ appliedFromCredit?: Money; withdrawn: number; refused: { id: string; code: string; message: string }[] }
 export interface SummerReconcileAnswer { read: number; left: number; confirmed: number; takenBack: number; flagged: number; reverted: number; unchanged: number; since?: string }
 export interface SummerReviewRow {
   id?: string; batch_ref: string; action: string; from_state: string | null; to_state: string | null; via: string; evidence: string | null; reason: string | null;

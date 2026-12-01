@@ -142,7 +142,7 @@ final class SummerAccess {
 
     /** what became of the money of a selected course, for the selections CSV's "Payment": the live charge (PAID, and whether its entry
      *  stands, or DUE), or — for a paid course the Academic Office then found not outstanding or rejected, whose charge
-     *  registration.summer_verify cancels and whose fee it holds as a DECISION credit for the Bursar — the state of that credit
+     *  registration.summer_verify cancels and whose fee it holds as a DECISION credit (for the Bursar, unless the portal applies it to another course of the same Summer, V796) — the state of that credit
      *  (creditState, the queue row's credit_state); a course never paid is "Not paid" */
     static String paymentWord(String chargeState, boolean entryLive, String creditState) {
         if ("PAID".equals(chargeState)) return entryLive ? "Paid" : "Paid, not registered";

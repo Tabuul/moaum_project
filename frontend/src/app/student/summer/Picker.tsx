@@ -10,10 +10,11 @@ import { useMemo, useState } from "react";
 import { Btn, Note, Panel, PBody, Pil } from "@/components/proto/ui";
 import { DTable } from "@/components/proto/DTable";
 import { ProblemNotice } from "@/components/ProblemNotice";
+import { notify } from "@/components/proto/Toast";
 import { useAct } from "../common";
 import {
   SELECT_LIMIT, asTakenWord, courseReasonWord, courseSemesterWord, courseStatusWords, electiveSections, evidenceTone, evidenceWord, filterElectives, filterPool, groupByLevel, isElective, naira, plural, poolCounts,
-  poolLevels, selectionCost, selectionFormula, splitPool, tceView, type MySummer, type PoolFilter, type SummerCourse,
+  poolLevels, selectedToast, selectionCost, selectionFormula, splitPool, tceView, type MySummer, type PoolFilter, type SummerCourse,
 } from "@/lib/summer";
 import { AvailableElectives, SelectedElectives, TcePanel } from "./Electives";
 
@@ -68,8 +69,11 @@ export function Picker({ d, sessions }: { d: MySummer; sessions: string[] }) {
       origins: batch.filter((code) => origins[code]?.session && origins[code]?.semester)
         .map((code) => ({ course: code, session: origins[code].session, semester: Number(origins[code].semester) })),
     };
-    const r = await act("select", "POST", "/me/summer/select", body, "Summer Semester courses selected", `${plural(batch.length, "course")} selected — pay to register`);
-    if (r) setPicked((x) => x.filter((code) => !batch.includes(code)));
+    const r = await act("select", "POST", "/me/summer/select", body, "Summer Semester courses selected", "");
+    if (r) {
+      notify(selectedToast(batch, r.paidFromCredit, r.paidFromCreditCourses, (r.account as { due?: unknown } | undefined)?.due));
+      setPicked((x) => x.filter((code) => !batch.includes(code)));
+    }
   }
 
   if (!courses.length) {
@@ -178,6 +182,7 @@ export function Picker({ d, sessions }: { d: MySummer; sessions: string[] }) {
             {live.length > SELECT_LIMIT ? <div className="sub2">Select up to {SELECT_LIMIT} at a time; select the rest afterwards.</div> : null}
             {half ? <div className="sub2 ink-red">Say both the session and the semester where you owed a course, or neither.</div> : null}
             {view?.overCap ? <div className="sub2 ink-red">This is over the credit-unit maximum of {view.cap}: untick a course.</div> : null}
+            {(d.account?.courseCreditUsable ?? 0) > 0 && d.account?.programmeFeeState === "PAID" ? <div className="sub2">A Summer credit you hold, from a course the Academic Office took off, pays a course of {naira(d.fee?.course_fee)} as you select it: nothing more is owed for that course.</div> : null}
             {!d.account?.programmeFeeState ? <div className="sub2">The programme fee ({naira(d.fee?.programme_fee)}) is charged once, with your first course; you pay after selecting.</div> : <div className="sub2">The programme fee is already charged; each course adds its course fee ({naira(cost)} for these).</div>}
           </div>
           <div className="row row--tight">

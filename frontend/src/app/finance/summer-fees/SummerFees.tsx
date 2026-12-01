@@ -32,6 +32,8 @@ export interface SummerCredit {
   id: string; session: string; amount: Money; state: "OPEN" | "APPLIED" | "REFUNDED"; created_at: string; settled_at: string | null; settled_note: string | null;
   reference: string; receipt_no: string | null; number: string | null; name: string;
   source?: "PAYMENT" | "DECISION"; note?: string | null; course_code?: string | null; charge_kind?: "PROGRAMME" | "COURSE" | null; selection_state?: Verification | null;
+  /** V796: the course the portal itself applied this credit to; the credit is that course's paid fee and is not reopened */
+  applied_course?: string | null;
 }
 export interface SummerFeesView { fees: SummerFeeRow[]; collections: SummerCollection[]; programmes: { code: string; name: string }[]; credits?: SummerCredit[] }
 
@@ -152,7 +154,7 @@ export function SummerFees({ view, sessions, initialSession, actingOffice }: { v
 
       {view.credits?.length ? (
         <Panel title="Unapplied Summer payments" right={`${view.credits.filter((x) => x.state === "OPEN").length} open`}>
-          <PBody><div className="sub2">Money the Summer holds for a student: a payment confirmed after what it was for had changed (its courses taken back, or paid by another reference), or the fee of a paid course the Academic Office found not outstanding or rejected, whose entry was taken off the registration, or the paid programme fee once no Summer course of the student remains. It is held here until the Bursar applies it to the student&rsquo;s next Summer or refunds it; nothing is refunded automatically. A refund goes through the refund process; a credit that is the whole of its payment is applied by moving the payment on the payment correction desk, and the move records it here. A programme fee credit the student&rsquo;s new selection in the same Summer used to pay the programme fee again is settled by that selection and is not reopened: the money pays the fee. A credit settled here in error can be reopened.</div></PBody>
+          <PBody><div className="sub2">Money the Summer holds for a student: a payment confirmed after what it was for had changed (its courses taken back, or paid by another reference), or the fee of a paid course the Academic Office found not outstanding or rejected, whose entry was taken off the registration, or the paid programme fee once no Summer course of the student remains. It is held here until the Bursar applies it to the student&rsquo;s next Summer or refunds it; nothing is refunded automatically. The portal itself applies the credit of a decision on a course to a course of the same Summer the student selects (or had selected and not paid) when its fee is the same, once the programme fee is paid and no refund or reversal claims the payment: such a credit shows APPLIED with the course it paid, and is that course&rsquo;s paid fee, so it is not reopened. A refund goes through the refund process; a credit that is the whole of its payment is applied by moving the payment on the payment correction desk, and the move records it here. A programme fee credit the student&rsquo;s new selection in the same Summer used to pay the programme fee again is settled by that selection and is not reopened: the money pays the fee. A credit settled here in error can be reopened.</div></PBody>
           <DTable cols={["Number", "Name", "Session", "Course", "Amount|num", "Source", "Reference", "Received", "State", "|mid"]} rows={view.credits.map((x) => { const w = creditSourceWords(x); return [
             <span key="n" className="tnum">{x.number ?? "—"}</span>,
             <span key="nm">{x.name}</span>,
@@ -173,6 +175,9 @@ export function SummerFees({ view, sessions, initialSession, actingOffice }: { v
             ) : mayApprove && creditReopenable(x) ? (
               // V751: a credit settled by hand in error is reopened, with a reason
               <Btn key="x" kind="ghost" size="sm" disabled={busy !== null} onClick={() => { setSettling({ id: x.id, state: "REOPEN" }); setSnote(""); }}>Reopen</Btn>
+            ) : mayApprove && x.applied_course ? (
+              // V796: the money paid the fee of a course the student selected; the database refuses its reopen
+              <span key="x" className="sub2">Paid the fee of {x.applied_course}: not reopened</span>
             ) : mayApprove && (x.settled_note ?? "").startsWith(REINSTATED_NOTE) ? (
               // V779 (B2): the money pays the programme fee the student's new selection made PAID again; the database refuses its reopen
               <span key="x" className="sub2">Pays the programme fee: not reopened</span>

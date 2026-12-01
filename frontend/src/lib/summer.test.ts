@@ -8,7 +8,7 @@ import {
   isOwed, lastSessions, maySetSummer, naira, nextStep, notEligibleRefusal, notEligibleWord, paymentStateWords, pickFilters, pageOf, periodForSentence, periodForWord, periodWords,
   plural, poolCounts, poolLevels, queryString, reasonOk, registrationCategoryWord, registrationStatusWord, reportRow, reportTotal, reviewReasonWord, scopeLine,
   selectionCost, selectionFormula, chargeLines, semesterWord, sessionPath, showSummerCard, verificationTone, verificationWord, verificationWords, viaWord,
-  AUTHORISATION_GONE_WORD, creditItemWord, creditReopenable, creditSourceWords, isProgrammeCredit, isSummerSitting, summerSittingEdit,
+  AUTHORISATION_GONE_WORD, creditItemWord, creditReopenable, creditSourceWords, isProgrammeCredit, isSummerSitting, selectedToast, summerSittingEdit,
   type MySummer, type SummerCourse, type SummerPeriod, type SummerSummary,
 } from "./summer.ts";
 import { bffResponseHeaders } from "./bff-headers.ts";
@@ -578,6 +578,10 @@ test("V779 (B2): Reopen is offered on a credit settled by hand, never on one a r
   // the note registration.summer_select writes when the student's new selection pays the programme fee again from the credit
   assert.equal(creditReopenable({ state: "APPLIED", settled_note: "Reinstated as the programme fee: the student selected a course again in the same Summer" }), false);
   assert.equal(creditReopenable({ state: "APPLIED", settled_note: "Moved by a payment correction: SWAP-1" }), false);
+  // V796: a credit the portal applied to a course (the API names the course) is that course's paid fee: the database refuses its reopen; a Bursar's own note
+  // that merely begins with the same words is only a note, and the credit it settled still reopens
+  assert.equal(creditReopenable({ state: "APPLIED", settled_note: "Applied to the course fee of ZZV 402: the student selected it in the same Summer", applied_course: "ZZV 402" }), false);
+  assert.equal(creditReopenable({ state: "APPLIED", settled_note: "Applied to the course fee of ZZV 999: moved by hand to another account", applied_course: null }), true);
   assert.equal(creditReopenable({ state: "OPEN", settled_note: null }), false);
 });
 
@@ -598,4 +602,20 @@ test("V779 (B4): the examinations desk's edit keeps the Summer's sitting in its 
   assert.equal(summerSittingEdit(second, { semester: "3", kind: "MAIN", stream: "REGULAR" }), "into-summer");
   assert.equal(summerSittingEdit(second, { semester: "1", kind: "MAIN", stream: "REGULAR" }), null);
   assert.equal(summerSittingEdit({ ...second, state: "DRAFT" }, { semester: "3", kind: "MAIN", stream: "REGULAR" }), null);
+});
+
+// V796: the toast after selecting says what a credit a decision held paid
+test("selectedToast says what the Summer credit paid of the courses just chosen", () => {
+  assert.equal(selectedToast(["ZZV 101", "ZZV 102"], 0, []), "2 courses selected — pay to register");
+  assert.equal(selectedToast(["ZZV 101"], undefined, undefined), "1 course selected — pay to register");
+  // everything chosen was paid and the account owes nothing: said so
+  assert.equal(selectedToast(["ZZV 101"], "5000.00", ["ZZV 101"], "0"), "1 course selected and paid from your Summer credit — registered, nothing more to pay");
+  // everything chosen was paid but the account still owes (a course selected earlier): never "nothing more to pay"
+  assert.equal(selectedToast(["ZZV 101"], "5000.00", ["ZZV 101"], "5000.00"), "1 course selected and paid from your Summer credit — ₦5,000 is still to pay to register the rest");
+  assert.equal(selectedToast(["ZZV 101", "ZZV 102", "ZZV 201"], 10000, ["ZZV 101", "ZZV 102"], 5000),
+    "3 courses selected; your Summer credit paid ZZV 101, ZZV 102 — ₦5,000 is still to pay to register the rest");
+  // a course the credit paid that this call did not choose (one selected earlier) is not "all paid"
+  assert.equal(selectedToast(["ZZV 101"], 5000, ["ZZV 402"], 5000), "1 course selected; your Summer credit paid ZZV 402 — ₦5,000 is still to pay to register the rest");
+  // the account is not in the answer: no claim about what is owed
+  assert.equal(selectedToast(["ZZV 101"], 5000, ["ZZV 101"]), "1 course selected and paid from your Summer credit — registered");
 });

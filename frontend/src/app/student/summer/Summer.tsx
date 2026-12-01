@@ -50,7 +50,7 @@ function Registered({ d, name, number, printHref }: { d: MySummer; name: string;
     </span>}>
       <PBody>
         <div className="sub2">{name} · <span className="tnum">{number}</span> · {d.session} Summer Semester · {plural(rows.length, "course")}, {units} units</div>
-        <div className="sub2 mt-1">A course marked pending verification is registered at your request; the Academic Office verifies each against your record. A course found not outstanding or rejected is taken off your registration and its fee is held for you as a Summer credit.</div>
+        <div className="sub2 mt-1">A course marked pending verification is registered at your request; the Academic Office verifies each against your record. A course found not outstanding or rejected is taken off your registration and its fee is held for you as a Summer credit, which pays the next course you select (and any you had selected and not paid) when its fee is the same.</div>
       </PBody>
       <DTable title={`Summer Semester ${d.session} · ${name} · ${number}`} cols={["Course", "Title", "Units|num", "Course's semester", "Owed in", "Registration category", "Verification", "Lecturer", "Paid by"]} rows={rows.map((r) => [
         <b key={`c${r.course_code}`} className="tnum">{r.course_code}</b>,
@@ -133,7 +133,7 @@ export function Summer({ d, paid = null, name, number, sessions = [] }: { d: MyS
       {incomplete ? <Note kind="info" title="Your earlier results">{incomplete}</Note> : null}
       {(s?.clarifications ?? 0) > 0 ? <Note kind="info" title={`${plural(s?.clarifications ?? 0, "course")} the Academic Office asked you about`}>Answer in My selections below.</Note> : null}
       {(s?.notOutstanding ?? 0) + (s?.rejected ?? 0) > 0 ? (
-        <Note kind="info" title={`${plural((s?.notOutstanding ?? 0) + (s?.rejected ?? 0), "selection")} found not outstanding or rejected`}>See the reasons in My selections below. A course taken off your registration has its fee held for you as a Summer credit; the Bursary applies it to your next Summer or refunds it.</Note>
+        <Note kind="info" title={`${plural((s?.notOutstanding ?? 0) + (s?.rejected ?? 0), "selection")} found not outstanding or rejected`}>See the reasons in My selections below. A course taken off your registration has its fee held for you as a Summer credit: it pays the next course you select, and any course you had selected and not paid, when its fee is the same; what is never used, the Bursary applies to your next Summer or refunds.</Note>
       ) : null}
       <Period d={d} />
       {e?.eligible || took ? <Breakdown d={d} /> : null}

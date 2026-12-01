@@ -272,9 +272,14 @@ class SummerController {
             }
             origins = SummerAccess.JSON.writeValueAsString(list);
         }
-        jdbc.sql("SELECT registration.summer_select(:st, :s, CAST(:c AS text[]), CAST(:o AS jsonb))::text").param("st", me(auth)).param("s", body.session())
+        String selected = jdbc.sql("SELECT registration.summer_select(:st, :s, CAST(:c AS text[]), CAST(:o AS jsonb))::text").param("st", me(auth)).param("s", body.session())
                 .param("c", codes, Types.ARRAY).param("o", origins, Types.VARCHAR).query(String.class).single();
-        return mine(auth, body.session());
+        Map<String, Object> out = new LinkedHashMap<>(mine(auth, body.session()));
+        // V796: what a credit the Academic Office's decision held paid of the courses just chosen, so the page can say it
+        Map<String, Object> made = json(selected);
+        out.put("paidFromCredit", made.get("paidFromCredit"));
+        out.put("paidFromCreditCourses", made.get("paidFromCreditCourses"));
+        return out;
     }
 
     @PostMapping("/api/v1/me/summer/unselect")
@@ -657,11 +662,12 @@ class SummerController {
         // state of its selection and the note the Bursar reads)
         out.put("credits", jdbc.sql("""
                 SELECT c.id, c.session, c.amount, c.state, c.created_at, c.settled_at, c.settled_note, pr.reference, pr.receipt_no,
-                       c.source, c.note, ch.course_code, ch.kind AS charge_kind, sel.state AS selection_state,
+                       c.source, c.note, ch.course_code, ch.kind AS charge_kind, sel.state AS selection_state, ac.course_code AS applied_course,
                        coalesce(st.matric_no, st.admission_no) AS number, st.surname || ', ' || st.other_names AS name
                   FROM registration.summer_credit c JOIN people.student st ON st.id = c.student_id
                   JOIN finance.payment_reference pr ON pr.id = c.reference_id
                   LEFT JOIN registration.summer_charge ch ON ch.id = c.source_charge_id
+                  LEFT JOIN registration.summer_charge ac ON ac.id = c.applied_charge_id   -- V796: the course the portal applied this credit to
                   LEFT JOIN registration.summer_selection sel ON sel.student_id = c.student_id AND sel.session = c.session AND sel.course_code = ch.course_code
                  WHERE (CAST(:s AS text) IS NULL OR c.session = :s)
                    AND pr.archived_at IS NULL AND pr.purpose LIKE 'Summer semester fees%'   -- V741: while the payment stands as a Summer payment

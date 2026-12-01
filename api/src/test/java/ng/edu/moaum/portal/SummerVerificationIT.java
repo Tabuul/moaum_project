@@ -844,4 +844,83 @@ class SummerVerificationIT {
             s.close();
         }
     }
+
+    /* ── 13: the credit a decision holds pays the next course (V796) ── */
+
+    @Test
+    void aCreditTheOfficesDecisionHeldPaysTheNextCourseTheStudentSelectsAndTheCourseTheyHadSelectedAndNotPaid() {
+        Scene s = new Scene(8300, 8900);
+        try {
+            UUID a = s.student("A", 0, 400);
+            UUID b = s.student("B", 1, 400);
+            String ta = student(a), tb = student(b);
+            String academic = ItSupport.token("academic");
+
+            // A pays two courses; the Office rejects one: its 5,000 is held as a credit, nothing is applied yet
+            assertThat(select(ta, s, s.c1, s.c2).getStatusCode().value()).isEqualTo(200);
+            pay(ta, s);
+            UUID selC1 = selection(mine(ta, s), s.c1);
+            ResponseEntity<Map> rejected = decide(s, academic, List.of(selC1), "REJECT", "This course is not in the programme of study");
+            assertThat(rejected.getStatusCode().value()).as(String.valueOf(rejected.getBody())).isEqualTo(200);
+            assertThat(money(rejected.getBody().get("credited"))).isEqualByComparingTo("5000");
+            assertThat(money(rejected.getBody().get("appliedFromCredit"))).isEqualByComparingTo("0");
+            Map<String, Object> held = (Map<String, Object>) mine(ta, s).get("account");
+            assertThat(money(held.get("credit"))).isEqualByComparingTo("5000");
+            assertThat(money(held.get("courseCredit"))).isEqualByComparingTo("5000");
+            assertThat(((Number) held.get("courseCreditCount")).intValue()).isEqualTo(1);
+
+            // A selects another course: it is paid at once from the credit, registered, nothing owed
+            ResponseEntity<Map> next = select(ta, s, s.c3);
+            assertThat(next.getStatusCode().value()).as(String.valueOf(next.getBody())).isEqualTo(200);
+            assertThat(money(next.getBody().get("paidFromCredit"))).isEqualByComparingTo("5000");
+            assertThat((List<String>) next.getBody().get("paidFromCreditCourses")).containsExactly(s.c3);
+            Map<String, Object> account = (Map<String, Object>) next.getBody().get("account");
+            assertThat(money(account.get("due"))).isEqualByComparingTo("0");
+            assertThat(money(account.get("credit"))).isEqualByComparingTo("0");
+            assertThat(entry(a, s, s.c3, "status")).isIn("APPROVED", "REGISTERED");
+            assertThat(jdbc.sql("""
+                    SELECT c.state || ' ' || (c.paid_reference_id = (SELECT x.reference_id FROM registration.summer_credit x WHERE x.student_id = c.student_id AND x.source = 'DECISION'))
+                      FROM registration.summer_charge c WHERE c.student_id = :st AND c.session = :s AND c.course_code = :c
+                    """).param("st", a).param("s", s.session).param("c", s.c3).query(String.class).single()).isEqualTo("PAID true");
+            UUID credit = jdbc.sql("SELECT id FROM registration.summer_credit WHERE student_id = :st AND session = :s AND source = 'DECISION'").param("st", a).param("s", s.session).query(UUID.class).single();
+            assertThat(jdbc.sql("SELECT state || ' ' || left(settled_note, 29) FROM registration.summer_credit WHERE id = :id").param("id", credit).query(String.class).single())
+                    .isEqualTo("APPLIED Applied to the course fee of ");
+            // nothing is left to pay: the reference is refused as nothing due
+            ResponseEntity<Map> ref = it.call(ta, HttpMethod.POST, "/api/v1/me/summer/reference", Map.of("session", s.session));
+            assertThat(ref.getStatusCode().value()).isEqualTo(422);
+            assertThat(ref.getBody()).containsEntry("code", "SUMMER_NOTHING_DUE");
+            // the Bursar's list names the course the credit paid (the column the portal reads, not the note)
+            ResponseEntity<Map> bursarView = it.get(ItSupport.token("bursar"), "/api/v1/finance/summer-fees?session=" + s.session);
+            assertThat(bursarView.getStatusCode().value()).as(String.valueOf(bursarView.getBody())).isEqualTo(200);
+            assertThat(((List<Map<String, Object>>) bursarView.getBody().get("credits")).stream().filter(c -> credit.toString().equals(String.valueOf(c.get("id")))).toList())
+                    .singleElement().satisfies(c -> assertThat(c).containsEntry("applied_course", s.c3).containsEntry("state", "APPLIED"));
+            // the Bursar cannot reopen what paid a course
+            ResponseEntity<Map> reopen = it.call(ItSupport.token("bursar"), HttpMethod.POST, "/api/v1/finance/summer-credits/" + credit + "/reopen", Map.of("reason", "The Bursar wants it back"));
+            assertThat(reopen.getStatusCode().value()).isEqualTo(422);
+            assertThat(reopen.getBody()).containsEntry("code", "SUMMER_CREDIT_APPLIED_TO_COURSE");
+
+            // B pays two courses and has selected a third and not paid it; the Office's decision pays it from the credit it makes
+            assertThat(select(tb, s, s.c1, s.c2).getStatusCode().value()).isEqualTo(200);
+            pay(tb, s);
+            assertThat(select(tb, s, s.c3).getStatusCode().value()).isEqualTo(200);
+            assertThat(money(((Map<String, Object>) mine(tb, s).get("account")).get("due"))).isEqualByComparingTo("5000");
+            UUID bC1 = selection(mine(tb, s), s.c1);
+            ResponseEntity<Map> decided = decide(s, academic, List.of(bC1), "REJECT", "This course is not in the programme of study");
+            assertThat(decided.getStatusCode().value()).as(String.valueOf(decided.getBody())).isEqualTo(200);
+            assertThat(money(decided.getBody().get("credited"))).isEqualByComparingTo("5000");
+            assertThat(money(decided.getBody().get("appliedFromCredit"))).isEqualByComparingTo("5000");
+            Map<String, Object> bAccount = (Map<String, Object>) mine(tb, s).get("account");
+            assertThat(money(bAccount.get("due"))).isEqualByComparingTo("0");
+            assertThat(entry(b, s, s.c3, "status")).isIn("APPROVED", "REGISTERED");
+            assertThat(entry(b, s, s.c1, "status")).isEqualTo("WITHDRAWN");
+            // the paid charges and the open credits are the payments confirmed
+            assertThat(jdbc.sql("""
+                    SELECT (SELECT coalesce(sum(c.amount), 0) FROM registration.summer_charge c WHERE c.student_id = :st AND c.state = 'PAID')
+                         + (SELECT coalesce(sum(x.amount), 0) FROM registration.summer_credit x WHERE x.student_id = :st AND x.state = 'OPEN')
+                         - (SELECT coalesce(sum(r.amount), 0) FROM finance.payment_reference r WHERE r.student_id = :st AND r.confirmed_at IS NOT NULL AND r.purpose LIKE 'Summer semester fees%')
+                    """).param("st", b).query(BigDecimal.class).single()).isEqualByComparingTo("0");
+        } finally {
+            s.close();
+        }
+    }
 }
