@@ -1455,9 +1455,9 @@ Every module is described against the same 22 points, as a two-column table, fol
 | Users / roles | `OVERSIGHT` for `/audit/entries` and `/facets`: ict, admin, super, audit, deputyaudit, vc; `/governance/security`: ict, audit, deputyaudit, security, registrar, vc, dvc, admin, super; `/audit/revenue|staff|assets` read finance, payroll and stores endpoints (audit office). |
 | Navigation | Administration → Audit Log / Audit Trail → `/audit` (super, ict, admin, vc; registrar — refused); Security / Security Posture → `/security` (super, ict, admin, vc); Finance → Revenue & Student Income `/audit/revenue`, Assets Register `/audit/assets`; Staff → Staff Movements `/audit/staff` (audit). |
 | Dashboard | Tiles Entries on the record / Today / Actors today / Refusals today; posture tiles Audit entries / Unattached tables / Failed sign-ins 7 days / Last audit entry; the Audit and Security dashboards at `/`. |
-| Main features | Facets by domain (`split_part(action, ':', 1)`) and acting office over 30 days; "Most recent n" (200, max 500); sign-in rows as `auth:<outcome>`; posture with "Sign-in defence" and "Accounts drawing failed attempts". |
+| Main features | Facets by domain (`split_part(action, ':', 1)`) and acting office over 30 days; "Most recent n" (200, max 500); sign-in rows as `auth:<outcome>`, said in words and with an office of "Sign-in · Staff / Student / Applicant"; posture with "Sign-in defence" and "Accounts drawing failed attempts". |
 | Create | None (the spine writes itself). |
-| View | When, Actor (name or "System", office), Action (red pill when it matches refus/denied/blocked), Subject (type, first 8 chars of id), Reason. |
+| View | When, Actor (name; a sign-in that names no one says what it was; "System" only for a write by no person), Office, Action (a sign-in outcome in words, code in the tooltip; red pill for a refusal), Subject (type — "Sign-in" / "Student sign-in" for the two logs — and the first 8 chars of the id), Reason. |
 | Edit | None — "The audit trail cannot be edited through the application". |
 | Delete / deactivate | None; no application role holds DELETE anywhere (`verify.sql`). |
 | Search | None. |

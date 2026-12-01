@@ -8,11 +8,13 @@ import { useRouter } from "next/navigation";
 import { Btn, Note, Panel, PBody, Pil, Tiles, Two } from "@/components/proto/ui";
 import { DTable } from "@/components/proto/DTable";
 import { Field } from "@/components/proto/blocks";
-import { officeLabel } from "@/lib/offices";
+import { actionWords, actorWords, isRefusal, officeOptionLabel, officeWords, subjectWords } from "@/lib/audit-trail";
 
 export interface Entry {
-  occurred_at: string; actor_id: string; actor_office: string; action: string; subject_type: string;
+  occurred_at: string; actor_id: string; actor_office: string | null; action: string; subject_type: string;
   subject_id: string; reason: string | null; correlation_id: string | null; actor_name: string | null;
+  /** a sign-in event: whose account it was (staff, student, or the office of the session it belongs to); absent on a write of the audit store */
+  account_kind?: string | null;
 }
 /** V627: the people a "who" named (null when none was asked) */
 export interface Named { id: string; name: string; kind: "staff" | "student"; number: string | null }
@@ -36,7 +38,6 @@ export function AuditTrail({ d, facets, scope }: { d: AuditView; facets: Facets;
     for (const [k, v] of Object.entries({ ...scope, ...next })) if (v) q.set(k, v);
     router.push(`/audit${q.toString() ? `?${q.toString()}` : ""}`);
   }
-  const isRefusal = (x: string) => /refus|denied|blocked/i.test(x);
   const windowWords = (d.filterWindow ?? 50000).toLocaleString();
   const named = d.who ?? null;
   const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
@@ -84,7 +85,7 @@ export function AuditTrail({ d, facets, scope }: { d: AuditView; facets: Facets;
         <div style={{ minWidth: 200 }}><Field id="au-office" label="Acting office">
           <select id="au-office" className="ctl" value={office} onChange={(e) => go({ office: e.target.value })}>
             <option value="">All offices</option>
-            {facets.offices.map((o) => <option key={o.actor_office} value={o.actor_office}>{officeLabel(o.actor_office)} ({o.n})</option>)}
+            {facets.offices.map((o) => <option key={o.actor_office} value={o.actor_office}>{officeOptionLabel(o.actor_office)} ({o.n})</option>)}
           </select></Field></div>
         {scoped ? <Btn kind="ghost" onClick={() => { setWhoText(""); router.push("/audit"); }}>Clear</Btn> : null}
       </div>
@@ -95,11 +96,12 @@ export function AuditTrail({ d, facets, scope }: { d: AuditView; facets: Facets;
         {d.entries.length ? (
           <DTable cols={["When|mid", "Actor", "Action", "Subject", "Reason"]} rows={d.entries.map((e, i) => [
             <span className="tnum sub2" key={"w" + i}>{when(e.occurred_at)}</span>,
-            <Two key={"a" + i} a={e.actor_name ?? "System"} b={officeLabel(e.actor_office)} />,
-            <span key={"ac" + i}>{isRefusal(e.action) ? <Pil kind="bad">{e.action}</Pil> : <span className="tnum sub2">{e.action}</span>}</span>,
-            <Two key={"s" + i} a={e.subject_type} b={e.subject_id ? e.subject_id.slice(0, 8) : ""} />,
+            <Two key={"a" + i} a={actorWords(e)} b={officeWords(e)} />,
+            // a sign-in outcome is said in words (the code beside it, for whoever searches by it); a write of the audit store is shown as it is
+            <span key={"ac" + i} title={e.action}>{isRefusal(e.action) ? <Pil kind="bad">{actionWords(e.action)}</Pil> : <span className="tnum sub2">{actionWords(e.action)}</span>}</span>,
+            <Two key={"s" + i} a={subjectWords(e.subject_type)} b={e.subject_id ? e.subject_id.slice(0, 8) : ""} />,
             <span className="sub2" key={"r" + i}>{e.reason ?? "—"}</span>,
-          ])} texts={d.entries.map((e) => `${e.actor_name ?? ""} ${e.action} ${e.subject_type}`)} />
+          ])} texts={d.entries.map((e) => `${e.actor_name ?? ""} ${e.action} ${actionWords(e.action)} ${e.subject_type} ${officeWords(e)}`)} />
         ) : <PBody><div className="sub2">{named && !named.length ? `No one matches “${who}”.`
           : action || office ? `No entry among the latest ${windowWords} matches this filter.`
           : scoped ? "No entry in this range." : "No entry on the trail yet."}</div></PBody>}

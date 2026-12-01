@@ -943,7 +943,7 @@ The audit spine read back: `entries` (filterable) and `facets` (the actions and 
 
 | Method | Endpoint | Purpose | Who may call | Source |
 |---|---|---|---|---|
-| GET | `/api/v1/audit/entries` | entries | admin, audit, deputyaudit, ict, super, vc | `auditlog/AuditLogController.java:29` |
+| GET | `/api/v1/audit/entries` | entries (each carries `actor_name`, read from the staff and the student registers, and, on a sign-in row, `account_kind`: staff, student, or the office of the session — absent on a write of the audit store; a sign-in has no `actor_office`) | admin, audit, deputyaudit, ict, super, vc | `auditlog/AuditLogController.java:29` |
 | GET | `/api/v1/audit/facets` | the actions and offices present, for the filters | admin, audit, deputyaudit, ict, super, vc | `auditlog/AuditLogController.java:92` |
 
 ### Authentication (`auth`, 12 endpoints)

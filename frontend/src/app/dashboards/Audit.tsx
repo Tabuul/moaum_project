@@ -2,8 +2,9 @@ import type { Me } from "@/components/proto/Shell";
 import type { Posture } from "@/app/security/Security";
 import { LinkBtn, Note, Panel, PBody, Tiles, Two } from "@/components/proto/ui";
 import { DTable } from "@/components/proto/DTable";
+import { actionWords, actorWords, officeWords, subjectWords } from "@/lib/audit-trail";
 
-export interface AuditEntry { occurred_at: string; actor_name: string | null; actor_office: string | null; action: string; subject_type: string; reason: string | null }
+export interface AuditEntry { occurred_at: string; actor_name: string | null; actor_office: string | null; action: string; subject_type: string; reason: string | null; account_kind?: string | null }
 
 const when = (ts: string | null) => { if (!ts) return "—"; try { return new Date(ts).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch { return "—"; } };
 
@@ -38,10 +39,10 @@ export function AuditDashboard({ me, posture, feed }: { me: Me | null; posture: 
           <DTable cols={["When|mid", "Who", "Action", "On"]}
             rows={feed.slice(0, 12).map((e) => [
               <span className="tnum sub2" key="w">{when(e.occurred_at)}</span>,
-              <Two key="a" a={e.actor_name ?? "—"} b={e.actor_office ?? ""} />,
-              <span className="tnum" key="c">{e.action}</span>,
-              <span className="sub2" key="s">{e.subject_type}{e.reason ? ` · ${e.reason}` : ""}</span>,
-            ])} texts={feed.map((e) => `${e.actor_name ?? ""} ${e.action} ${e.subject_type}`)} />
+              <Two key="a" a={actorWords(e)} b={officeWords(e)} />,
+              <span className="tnum" key="c" title={e.action}>{actionWords(e.action)}</span>,
+              <span className="sub2" key="s">{subjectWords(e.subject_type)}{e.reason ? ` · ${e.reason}` : ""}</span>,
+            ])} texts={feed.map((e) => `${e.actor_name ?? ""} ${e.action} ${actionWords(e.action)} ${e.subject_type}`)} />
         ) : <PBody><div className="sub2">No recent activity.</div></PBody>}
       </Panel>
 

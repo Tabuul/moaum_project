@@ -8,6 +8,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -197,5 +198,96 @@ class AuditTrailIT {
             assertThat(e).containsEntry("actor_office", "ict");
             assertThat(at(e)).isAfterOrEqualTo(midnight);
         });
+    }
+
+    /**
+     * A sign-in is said by whose account it was, and a student is named wherever their id stands. The sign-in logs have no acting office (a sign-in
+     * happens before one is chosen, and a student has none), so their rows carry account_kind — staff or student where the id is on that register,
+     * else the office of the session the event belongs to (an applicant's) — and the names are read from the staff register and the student register
+     * both: a student's sign-out and idle expiry are on the staff door's log under the student's id, and a student's own writes carry it too.
+     * A number that matched no one has no name and no person, on the student's own log.
+     */
+    @Test
+    void aSignInIsSaidByWhoseAccountItWasAndAStudentIsNamedWhereverTheirIdStands() {
+        String auditor = ItSupport.token("audit");
+        String tag = it.freeSurname("ZZAUDKND");
+        String matric = it.freeNumber("MOAUM/AKD/26/", 5);
+        UUID student = it.student(tag, "C00023", it.freeNumber("MOAUM/ADM/26/", 6), matric, 100);
+        UUID staff = it.person("ZZ-AKD-" + tag.substring(8), tag + "S");
+        UUID applicant = UUID.randomUUID();
+        String typed = "ZZNOBODY" + tag.substring(8);
+        byte[] studentSession = new byte[32];
+        byte[] applicantSession = new byte[32];
+        new Random().nextBytes(studentSession);
+        new Random().nextBytes(applicantSession);
+        it.db(() -> {
+            jdbc.sql("INSERT INTO platform.session (id, person_id, active_office, absolute_end) VALUES (:id, :p, 'student', now() + interval '1 day')")
+                    .param("id", studentSession).param("p", student).update();
+            jdbc.sql("INSERT INTO platform.session (id, person_id, active_office, absolute_end) VALUES (:id, :p, 'applicant', now() + interval '1 day')")
+                    .param("id", applicantSession).param("p", applicant).update();
+            // a student's sign-out, and an applicant's idle expiry, are on the staff door's log under their own ids
+            jdbc.sql("INSERT INTO iam.sign_in_event (id, username, person_id, outcome, session_id) VALUES (gen_random_uuid(), '', :p, 'SIGNED_OUT', :s)")
+                    .param("p", student).param("s", studentSession).update();
+            jdbc.sql("INSERT INTO iam.sign_in_event (id, username, person_id, outcome, session_id) VALUES (gen_random_uuid(), '', :p, 'EXPIRED_IDLE', :s)")
+                    .param("p", applicant).param("s", applicantSession).update();
+            jdbc.sql("INSERT INTO iam.sign_in_event (id, username, person_id, outcome) VALUES (gen_random_uuid(), :u, :p, 'SIGNED_IN')")
+                    .param("u", "zz-akd-" + tag.substring(8)).param("p", staff).update();
+            // the student's own door: a sign-in, and a number that matched no one
+            jdbc.sql("INSERT INTO iam.student_event (student_id, identifier, outcome, ip) VALUES (:s, :i, 'SIGNED_IN', '10.9.9.8')")
+                    .param("s", student).param("i", matric).update();
+            jdbc.sql("INSERT INTO iam.student_event (student_id, identifier, outcome, ip) VALUES (NULL, :i, 'UNKNOWN', '10.9.9.9')")
+                    .param("i", typed).update();
+            return null;
+        });
+        // a write the student made themselves, in the audit store: the student's id as the actor, the office the portal records for a student
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            jdbc.sql("SELECT set_config('moaum.actor_id', :a, true), set_config('moaum.actor_office', 'student', true), "
+                    + "set_config('moaum.reason', 'audit trail account kind check', true)").param("a", student.toString()).query().listOfRows();
+            jdbc.sql("INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (gen_random_uuid(), :n, :s, 'Invented')")
+                    .param("n", "ZZ-AKD-W" + tag.substring(8)).param("s", tag + "W").update();
+        });
+
+        ResponseEntity<Map> latest = it.get(auditor, "/api/v1/audit/entries?limit=200");
+        assertThat(latest.getStatusCode().value()).as(String.valueOf(latest.getBody())).isEqualTo(200);
+        List<Map<String, Object>> rows = entries(latest);
+        String named = tag + ", Invented";
+        // the student's sign-out on the staff door's log: named, and a student's, though the log is the staff door's
+        assertThat(rows).anySatisfy(e -> {
+            assertThat(e).containsEntry("subject_type", "sign_in").containsEntry("action", "auth:SIGNED_OUT").containsEntry("subject_id", student.toString());
+            assertThat(e).containsEntry("actor_name", named).containsEntry("account_kind", "student").doesNotContainKey("actor_office");
+        });
+        // an applicant's idle expiry: no register holds the id, the session says what the account was
+        assertThat(rows).anySatisfy(e -> {
+            assertThat(e).containsEntry("subject_type", "sign_in").containsEntry("action", "auth:EXPIRED_IDLE").containsEntry("subject_id", applicant.toString());
+            assertThat(e).containsEntry("account_kind", "applicant").doesNotContainKey("actor_name").doesNotContainKey("actor_office");
+        });
+        // a member of staff signing in
+        assertThat(rows).anySatisfy(e -> {
+            assertThat(e).containsEntry("subject_type", "sign_in").containsEntry("action", "auth:SIGNED_IN").containsEntry("subject_id", staff.toString());
+            assertThat(e).containsEntry("actor_name", tag + "S, Invented").containsEntry("account_kind", "staff");
+        });
+        // the student's own door
+        assertThat(rows).anySatisfy(e -> {
+            assertThat(e).containsEntry("subject_type", "student_sign_in").containsEntry("action", "auth:SIGNED_IN").containsEntry("subject_id", student.toString());
+            assertThat(e).containsEntry("actor_name", named).containsEntry("account_kind", "student");
+        });
+        // a number that matched no one: no person, no name, still the student's door
+        assertThat(rows).anySatisfy(e -> {
+            assertThat(e).containsEntry("subject_type", "student_sign_in").containsEntry("action", "auth:UNKNOWN");
+            assertThat(String.valueOf(e.get("reason"))).startsWith(typed);
+            assertThat(e).doesNotContainKey("actor_name").containsEntry("account_kind", "student");
+        });
+        // a student's own write in the audit store: named, the office the portal records for a student, and no account kind (it is not a sign-in)
+        assertThat(rows).anySatisfy(e -> {
+            assertThat(e).containsEntry("actor_id", student.toString()).containsEntry("actor_office", "student").containsEntry("action", "INSERT");
+            assertThat(e).containsEntry("actor_name", named).doesNotContainKey("account_kind");
+        });
+        // no write of the audit store carries an account kind, and no sign-in carries an acting office
+        assertThat(rows).filteredOn(e -> !String.valueOf(e.get("subject_type")).endsWith("sign_in")).allSatisfy(e -> assertThat(e).doesNotContainKey("account_kind"));
+        assertThat(rows).filteredOn(e -> String.valueOf(e.get("subject_type")).endsWith("sign_in")).allSatisfy(e -> assertThat(e).doesNotContainKey("actor_office"));
+        // the filters still read the sources as before: a sign-in is found by its domain, and an office never names one
+        assertThat(entries(it.get(auditor, "/api/v1/audit/entries?action=auth&limit=500"))).isNotEmpty()
+                .allSatisfy(e -> assertThat(String.valueOf(e.get("action"))).startsWith("auth:"));
+        assertThat(entries(it.get(auditor, "/api/v1/audit/entries?office=student&limit=500"))).allSatisfy(e -> assertThat(e).containsEntry("actor_office", "student"));
     }
 }

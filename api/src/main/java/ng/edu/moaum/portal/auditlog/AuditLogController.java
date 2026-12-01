@@ -89,12 +89,14 @@ class AuditLogController {
 
     /** the latest entries of the trail (attributed writes, staff sign-ins, student sign-ins), each source read from the end of its index */
     private static String recent(String limit, Scope scope) {
+        // a sign-in has no acting office (it happens before one is chosen, and a student has none): the office column is empty on those rows and the
+        // last column, the session the event belongs to, lets the screen say whose account it was (see entries)
         String audit = "SELECT e.occurred_at, e.actor_id, e.actor_office, e.action, e.subject_type, e.subject_id, e.reason, e.correlation_id, "
-                + "'audit'::text AS src FROM audit.entries e";
+                + "'audit'::text AS src, NULL::bytea AS session_id FROM audit.entries e";
         String staff = "SELECT se.at, se.person_id, NULL::text, 'auth:' || se.outcome, 'sign_in'::text, se.person_id, "
-                + "se.username || coalesce(' from ' || host(se.source_ip), ''), NULL::uuid, 'staff'::text FROM iam.sign_in_event se";
+                + "se.username || coalesce(' from ' || host(se.source_ip), ''), NULL::uuid, 'staff'::text, se.session_id FROM iam.sign_in_event se";
         String student = "SELECT st.at, st.student_id, NULL::text, 'auth:' || st.outcome, 'student_sign_in'::text, st.student_id, "
-                + "st.identifier || coalesce(' from ' || st.ip, ''), NULL::uuid, 'student'::text FROM iam.student_event st";
+                + "st.identifier || coalesce(' from ' || st.ip, ''), NULL::uuid, 'student'::text, NULL::bytea FROM iam.student_event st";
         if (scope.byPerson()) {
             // one person at a time, each from the end of their own index, then the newest of them all
             audit = "SELECT x.* FROM unnest(CAST(:people AS uuid[])) w(id) CROSS JOIN LATERAL (" + audit
@@ -185,17 +187,29 @@ class AuditLogController {
         List<Map<String, Object>> rows = List.of();
         if (named == null || !named.isEmpty()) {
             // unfiltered: the latest :lim of each source within the scope; filtered: the latest FILTER_WINDOW of it, then the filter
+            // the names and the kind of account are read for the rows shown, after the limit. An actor is staff (iam.person) or a student
+            // (people.student) — a student's own writes, sign-outs and idle expiries carry the student's id, and the sign-in log
+            // of the staff door holds them too. account_kind says whose account a sign-in event is: staff or student where the id is on
+            // that register, else the office of the session the event belongs to (an applicant's), else nothing is known. Rows of
+            // the audit store have an acting office and no account_kind.
             rows = bound("""
-                    SELECT x.occurred_at, x.actor_id, x.actor_office, x.action, x.subject_type, x.subject_id, x.reason, x.correlation_id,
-                           CASE WHEN x.src = 'student' THEN s.surname || ', ' || s.other_names
-                                WHEN p.id IS NOT NULL THEN p.surname || ', ' || p.given_names END AS actor_name
-                      FROM (%s) x
-                      LEFT JOIN iam.person p ON x.src <> 'student' AND p.id = x.actor_id
-                      LEFT JOIN people.student s ON x.src = 'student' AND s.id = x.actor_id
-                     WHERE (:action::text IS NULL OR x.action ILIKE :action || '%%')
-                       AND (:office::text IS NULL OR x.actor_office = :office)
-                     ORDER BY x.occurred_at DESC
-                     LIMIT :lim
+                    SELECT y.occurred_at, y.actor_id, y.actor_office, y.action, y.subject_type, y.subject_id, y.reason, y.correlation_id,
+                           CASE WHEN y.src = 'student' THEN s.surname || ', ' || s.other_names
+                                WHEN p.id IS NOT NULL THEN p.surname || ', ' || p.given_names
+                                WHEN s.id IS NOT NULL THEN s.surname || ', ' || s.other_names END AS actor_name,
+                           CASE WHEN y.src = 'audit' THEN NULL
+                                WHEN y.src = 'student' OR (p.id IS NULL AND s.id IS NOT NULL) THEN 'student'
+                                WHEN p.id IS NOT NULL THEN 'staff'
+                                ELSE ss.active_office END AS account_kind
+                      FROM (SELECT x.* FROM (%s) x
+                             WHERE (:action::text IS NULL OR x.action ILIKE :action || '%%')
+                               AND (:office::text IS NULL OR x.actor_office = :office)
+                             ORDER BY x.occurred_at DESC
+                             LIMIT :lim) y
+                      LEFT JOIN iam.person p ON y.src <> 'student' AND p.id = y.actor_id
+                      LEFT JOIN people.student s ON (y.src = 'student' OR p.id IS NULL) AND s.id = y.actor_id
+                      LEFT JOIN platform.session ss ON y.session_id IS NOT NULL AND ss.id = y.session_id
+                     ORDER BY y.occurred_at DESC
                     """.formatted(recent(filtered ? String.valueOf(FILTER_WINDOW) : String.valueOf(lim), scope)), scope)
                     .param("action", act, Types.VARCHAR)
                     .param("office", off, Types.VARCHAR)
