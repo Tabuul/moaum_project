@@ -14,6 +14,7 @@ import { BursaryAudit } from "./BursaryAudit";
 import { HistoricalFeesDashPanel } from "@/components/finance/HistoricalFeesDashPanel";
 import { OverpaidFeesDashPanel } from "@/components/finance/OverpaidFeesDashPanel";
 import { WalletDebtsPanel } from "@/components/finance/WalletDebtsPanel";
+import { WalletPastDashPanel } from "@/components/finance/WalletPastDashPanel";
 import { PasswordResetDashPanel } from "@/components/support/PasswordResetDashPanel";
 import type { ReconFigures } from "@/lib/legacy-reconciliation";
 
@@ -90,6 +91,8 @@ export async function BursarDashboard({ session }: { session: string }) {
           </PBody>
         </Panel>
       ) : null}
+      {/* V795: students' own money on wallets while past fees are owed, what wallets have paid of past fees, the automatic use */}
+      <WalletPastDashPanel />
       {/* V654: graduates' historical school fees and their financial clearance */}
       <HistoricalFeesDashPanel />
       {/* V710: wallets left owing by a payment swap of a credit already used */}

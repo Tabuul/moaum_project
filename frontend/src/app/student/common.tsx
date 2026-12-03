@@ -16,7 +16,10 @@ export function useAct() {
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   // `success` is the popup shown when the act succeeds (default "Saved"); pass "" to suppress it.
-  async function act(key: string, method: "POST" | "PUT", path: string, body: unknown, reason: string, success = "Saved"): Promise<Record<string, unknown> | null> {
+  // `opts.refreshOn`: a refusal after which the screen reads the server again (V795: a button drawn from figures the server has since
+  // moved — the automatic use, another tab — so the next press offers what is true now); the refusal is still shown.
+  async function act(key: string, method: "POST" | "PUT", path: string, body: unknown, reason: string, success = "Saved",
+    opts: { refreshOn?: (p: Problem) => boolean } = {}): Promise<Record<string, unknown> | null> {
     setBusy(key);
     setProblem(null);
     try {
@@ -30,6 +33,7 @@ export function useAct() {
         const p = j && typeof j === "object" && "status" in j ? (j as Problem) : { status: r.status, title: r.statusText };
         setProblem(p);
         notify(p.detail || p.title || "That did not go through", "bad");
+        if (opts.refreshOn?.(p)) router.refresh();
         return null;
       }
       router.refresh();
@@ -115,6 +119,7 @@ export function RenewReference({ reference, onDone, label = "Regenerate", kind =
 }
 
 export function PayByCard({ reference, amount }: { reference: string; amount: number }) {
+  const router = useRouter();
   const state = useReferenceState(reference);
   // V635: an expired reference is regenerated here, then paid — the same reference, or the new one the portal gives
   const [renewed, setRenewed] = useState<Renewed | null>(null);
@@ -141,6 +146,9 @@ export function PayByCard({ reference, amount }: { reference: string; amount: nu
       const j = await r.json().catch(() => null);
       if (!r.ok) {
         setProblem(asProblem(j, r)); notifyProblem(asProblem(j, r));
+        // V795 (review W6): a past session's reference the wallet has since paid (or that its session's hold made stale) is refused:
+        // the page is read again, so the row offers a fresh Pay now for what is still owed, or none
+        if (asProblem(j, r).code === "HFA_REFERENCE_STALE") router.refresh();
         return;
       }
       if (isQuicktellerCheckout(j)) { setQt(j); setChoices(null); return; }

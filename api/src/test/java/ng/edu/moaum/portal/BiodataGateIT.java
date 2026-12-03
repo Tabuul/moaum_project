@@ -98,6 +98,10 @@ class BiodataGateIT {
                 assertThat(gated(it.get(student, path))).as(path).isFalse();
             }
             assertThat(gated(it.call(student, HttpMethod.POST, "/api/v1/me/fees/references", Map.of()))).isFalse();
+            // V795: the student's own wallet money paid on an outstanding fee, as a reference pays it (the wallet page itself stays the gate's)
+            assertThat(gated(it.call(student, HttpMethod.POST, "/api/v1/me/outstanding-fees/wallet", Map.of()))).isFalse();
+            assertThat(gated(it.call(student, HttpMethod.POST, "/api/v1/me/outstanding-fees/wallet-all", Map.of()))).isFalse();
+            assertThat(gated(it.get(student, "/api/v1/me/wallet"))).isTrue();
             ResponseEntity<Map> me = it.get(student, "/api/v1/me");
             assertThat(status(me)).isEqualTo(200);
             assertThat(me.getHeaders().getFirst("X-Biodata-Gate")).isEqualTo("REQUIRED");

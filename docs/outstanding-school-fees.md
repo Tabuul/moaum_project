@@ -159,11 +159,49 @@ at 2022/2023). The engine now assesses nothing before the first year and counts 
 enrolment's own level still stands. See `docs/session-2019-2020-merged.md`. V740 keeps money recorded on the admission session as a credit
 on a period with nothing assessed, and reads the card's "not yet assessed" note from the first year.
 
+## V795: the wallet pays these fees too
+
+*1 December 2026.* Money on the student's wallet pays the past sessions this card lists, not only the current session
+(`docs/wallet-pays-outstanding-fees.md`). The card (`GET /api/v1/me/outstanding-fees`) gains `wallet {balance, usable, blocks, total,
+autoApply, autoSources, onlinePayment, autoReach}`, its figures read only when the wallet holds money (otherwise a balance read and
+one cheap read of the automatic use),
+and shows **Use my wallet · ₦X** beside Pay now on the first owed row of a session;
+`POST /api/v1/me/outstanding-fees/wallet {session, amount?}` routes a session as the reference door does:
+a session on the historical account through `finance.apply_wallet_outstanding` (what the account owes, never more), the current
+session through the wallet's own Apply. *Apply to all, oldest first* (`…/wallet-all`) pays the past sessions oldest first, one
+transaction each, then the current session. Both are open while the biodata gate holds the student. A session under review, one with
+a payment on its way, and every session while the Bursar has historical fees "settled with the Bursary" are not paid from the wallet
+by the student. **The current session waits too:** while a card, bank or PAYDirect payment of it is on its way, its row reads *A
+payment is already on its way* (`blocks[current]` `PAYMENT_IN_PROGRESS`) and the wallet's Apply is refused
+(`WALLET_PAYMENT_IN_PROGRESS`); once it may pay, `finance.apply_wallet` retires the session's open references before it draws its
+own, so a reference the student began is never confirmed beside the wallet's payment, and the student draws a fresh one for any
+rest. A payment counts as on its way while the gateway sweep still asks about it or within the hanging desk's abandon hours (24 by
+default), not only for an hour after a card checkout.
+
+The reference doors and the wallet meet as follows (V795's review):
+- A reference of a past session is drawn under the session's overpay lock (`finance.historical_reference`), in a transaction of its own
+  before the card is read, so it waits for a wallet payment in flight and then finds the session paid (`HFA_NOTHING_OWED`), or the
+  wallet waits for it and retires it.
+- A past session's open reference is offered (*Pay by card*, the reference for the bank) only while its session still owes on this
+  account and the reference is not above what is owed.
+- The checkout, the WebPAY start page and the PAYDirect validation refuse a stale one (`finance.historical_reference_check`:
+  `HFA_REFERENCE_STALE`, when nothing is owed now or its amount is above what is owed; a session under review stops the wallet only, never
+  the student's own card or bank payment); the card reads
+  itself again and Pay now draws a fresh one.
+- A payment confirmed later still, on a reference the wallet retired, that leaves the session in credit is held for the Bursary, which
+  refunds what was paid twice by hand (`finance.wallet_retired_payment`); its notice says so instead of "settled in full".
+
+The reference door's route reads `finance.historical_session_owed` (one session, without JIT) instead of a raw `historical_account`
+statement; the answer is the same. A historical payment's confirmation now says what remains for the session from this account ("NGN
+x remains for S" or "settled in full"), not from today's position.
+
 ## Not changed, on purpose
 
 - Sessions before the Bursar's assessment start (`finance.historical_start()`) stay unassessed and unlisted — the University's word of
   25 October 2026; the card says so when the student entered before it.
-- `finance.position.has_arrears` and the registration gates are untouched: the brief keeps academic restrictions as they are.
+- `finance.position.has_arrears` and the registration gates are untouched: the brief keeps academic restrictions as they are. (V795
+  moves only the wallet refund's arrears test to the historical account; the gates and the Fees page's arrears line still read
+  `has_arrears`.)
 - `admissions.pg_current_session()`'s literal fallback ('2025/2026') is a separate defect.
 - A refund or a carried overpayment still stands with the Refunds & Credits desk, not the historical account.
 

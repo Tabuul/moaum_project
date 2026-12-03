@@ -24,7 +24,8 @@ The University's decisions of 15–16 November 2026, and what this build does wi
 2. **A wallet credit is the work of two officers, in bulk.** The Students Account Officer or a Bursary officer requests; a
    different Bursary officer approves. Refunds keep their own two-person rule. *Built.*
 3. **The wallet's overpaid money is used automatically** on the student's next school fees. *Not in this build* (§19): the student
-   applies it on the Wallet page, or asks there for a refund.
+   applies it on the Wallet page, or asks there for a refund. *In part from V795* (§20): the portal applies it on its own to the fees
+   the student owes for **past** sessions, oldest first; the current session's fees are still paid by the student's Apply.
 4. **A second payment of school fees already paid is stopped** where the portal can stop it. *Not in this build* (§19). Money a bank
    has already taken is always recorded.
 
@@ -165,7 +166,7 @@ study is not refused: they may spill over, and money on a wallet stays refundabl
    `overpayment_decision` **WALLET**, the request CREDITED under an approval batch `OCA/YYYY/NNNNNN`, and the student told
    (`LEGACY_CREDIT_POSTED`). **The approval pays no fees**: the credit stays on the wallet until the student applies it on the
    Wallet page (the Apply button, `finance.apply_wallet`) when they owe school fees and payment is open, or asks there for it as a
-   refund (§6.3).
+   refund (§6.3). From V795 the portal's automatic use also applies it to fees owed for past sessions (§20).
 
    A request that cannot be credited is **left with its reason and not tried again in that pass**: the requester's own
    (`LEGACY_CREDIT_SAME_OFFICER`: never credited by the person who asked), one that is held now (`OVERPAID_HELD`,
@@ -202,8 +203,11 @@ The credit is the student's own money on the wallet, under the source **Overpaid
 overpaid in. The student:
 
 - **applies it** on the Wallet page when they owe school fees and payment is open (the Apply button, which spends the wallet's
-  sources in the Bursar's order); the fees page says "₦X of overpaid school fees is on your wallet" beside the fees it may pay; or
-- **asks for it as a refund** on the Wallet page once the current session's fees are paid in full and no arrears stand.
+  sources in the Bursar's order); the fees page says "₦X of overpaid school fees is on your wallet" beside the fees it may pay (from
+  V795, "₦X of your own money is on your wallet"); from V795 it also pays fees owed for **past** sessions at any time, by the
+  student's Apply among *Fees owed from earlier sessions*, the Bursary's door or the automatic use (§20); or
+- **asks for it as a refund** on the Wallet page once the current session's fees are paid in full and no arrears stand (from V795 the
+  arrears are every session the historical account says is owed, whatever page asks).
 
 Two faults of the wallet's refund were put right for this money (found while reading `request_withdrawal` and
 `withdrawal_eligibility`): an "own money" refund was recorded under source `SELF` and then looked for there, where an OVERPAID
@@ -463,9 +467,51 @@ by `moaum.overpaid.enabled` (`MOAUM_OVERPAID_ENABLED`, on by default; off in the
 **Not in this build**, and not promised by any screen, notice or note of it:
 
 - the wallet's overpaid money **used automatically** on the student's next school fees (the student applies it, or asks for a
-  refund); a decision above the excess is therefore shown and kept back from refunds, not paid back into the session;
+  refund); a decision above the excess is therefore shown and kept back from refunds, not paid back into the session. V795 (§20)
+  applies it automatically to fees owed for past sessions only; the current session's automatic use is still to come;
 - the stopping of a **second payment** of school fees already paid: one open reference, "payment started", the bank's check and the
   checkout refusing a reference whose fees are paid, and the closing of sibling references on a confirmation. A repeated payment can
   still be made and is still recorded; this desk is where it is reconciled;
 - a past session's excess read from the historical account; a two-officer reversal of a wallet credit; arrears as a test before a
-  refund of an overpayment (the wallet's own refund keeps its arrears rule).
+  refund of an overpayment (the wallet's own refund keeps its arrears rule, which V795 reads from the historical account).
+
+## 20. Overpaid money on fees owed from earlier sessions (V795)
+
+*1 December 2026.* Decision 3 is delivered **for past sessions** (`docs/wallet-pays-outstanding-fees.md`). The owner's word of
+1 December 2026, over a student whose old-portal OUTSTANDING FEES payments sat on her wallet while she owed 2024/2025: own money on the
+wallet pays the fees owed for earlier sessions, and the portal applies it on its own.
+
+- **Automatically, oldest first.** While the Bursar's switch is on (it ships on; Sources & Wallets → Overview) and historical fees are
+  paid online, a job every fifteen minutes applies a student's `OVERPAID` and `LEGACY_OUTSTANDING` money to the school fees the
+  historical account says they owe for past sessions: one session a transaction, the oldest first and strictly (it waits while that
+  session is under review or has a payment on its way), first semester first. It reaches a student the historical summary keeps (in
+  study, on probation, graduated) whose summary says they owe or is being worked out again; an `OVERPAID` credit marks the student to
+  be worked out again. The Bursar may take `OVERPAID` off the automatic sources.
+- **Never the money kept for the current session.** For a past session, overpaid money counts less what the current session's
+  decisions are above the excess (`finance.overpaid_refundable`, §9): that part stays for the current session's fees. It is reserved
+  against the whole wallet: when the wallet owes on another source, no other source (the old e-wallet, a top-up) spends it on a past
+  session either, and the wallet's refund never pays it out (the review's default Q-F, the same on V781's refund and on V795's door).
+  The current session's Apply may use it, while the current session owes.
+- **By hand too.** The student presses Apply among *Fees owed from earlier sessions* on the Wallet page or *Use my wallet* on the
+  outstanding fees card; the Students Account Officer or the Bursar applies it with a reason from the NELFUND desk's lookup.
+- **Recorded as a wallet payment** of that session's fees (`School fees <S> (historical)`, channel `NELFUND wallet`), so every reader
+  counts it as it counts the Apply of §6.3. A cash refund of a wallet-paid reference is refused (`REFUND_WALLET_PAID`).
+- **An overpayment the wallet paid** (the review's default Q-A). `finance.decide_overpayments` never raises its refund against a
+  wallet-paid reference. When the session's portal payments, less what is refunded of them, do not cover the excess, the rest was paid
+  from the wallet:
+  - every naira the wallet paid the session of a nature the Bursar's refund policy allows (`refund_natures`: LOAN, SELF): the excess is
+    refunded in cash with no source, the reason naming the wallet's payment ("(paid from the wallet: MOAUM-FEE-…)");
+  - a grant's money (or money of unknown origin) among it: the student is held (counted held) and nothing is raised, to be decided by
+    hand. A grant never leaves as cash.
+
+  Carrying the excess into the next session (CARRY) is unchanged.
+- **A past session paid on the account's figure** may still show an "excess" on this desk, which reads the session at today's level
+  (§8), only where the session has fee lines at that level today, and then with its own figure: it is held `PAST_SESSION`, never
+  decided. A past session that truly owes less after the wallet paid it (a waiver, a lowered assessment, a correction found later)
+  shows a credit on the historical account (Historical Fees & Clearance → Students, *Credit / overpayment*), which the Bursary refunds
+  by hand against a school-fee payment of the session other than the wallet's. Reading a past session's excess from the historical
+  account remains a follow-up.
+- **Still not built:** the current session's automatic use, and the stopping of a second payment (decision 4).
+- **Tests.** `db/check.sql` V795 4b (kept-back money never on a past session; the current session may use it all), 5a–5c (the
+  automatic use), 22 (an overpayment the wallet paid, from a loan and from a grant) and 23b (kept-back money reserved against the whole
+  wallet, the refund too); `WalletPastFeesIT`; `OverpaidReconciliationIT` green unchanged.

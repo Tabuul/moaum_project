@@ -7,6 +7,8 @@
  * the statement prints with the official header; once the Bursary stage is cleared the financial clearance certificate prints with
  * the clearance's check code. V665: a waiver or adjustment proposed from an owing period, the waivers of the record, the payments outside
  * school fees in an owing session, and whether the award is approved with the final clearance to complete.
+ * V795: what is on the student's wallet and what of it may pay each owing session, with a link to the NELFUND desk's lookup, where
+ * the Bursary applies it.
  */
 import { useEffect, useState } from "react";
 import { Btn, LinkBtn, Note, Pil, Spinner } from "@/components/proto/ui";
@@ -24,6 +26,7 @@ import { AssessmentView } from "./AssessmentView";
 import { WaiverForm, WaiverView } from "./Waivers";
 import { EvidenceView } from "./Evidence";
 import { hfCall } from "./hf-call";
+import { historicalWalletHref, historicalWalletWords } from "@/lib/wallet-past";
 
 const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Lagos" }) : "—");
 
@@ -137,6 +140,12 @@ export function StudentAccount({ studentId, desk, onClose, onChanged }: { studen
               <span key="x" className="tnum sub2">{p.receipt_no ?? "—"}</span>,
             ])} />
           ) : <div className="sub2">No school-fee payment on record.</div>}
+          {historicalWalletWords(a.wallet) ? (
+            <div className="row row--tight mt-2" style={{ flexWrap: "wrap" }}>
+              <span className="sub2">{historicalWalletWords(a.wallet)}</span>
+              {historicalWalletHref(a.wallet) ? <LinkBtn kind="ghost" href={historicalWalletHref(a.wallet)!}>Look up the wallet</LinkBtn> : null}
+            </div>
+          ) : null}
           {a.otherPayments?.length ? (
             <>
               <div className="mt-2"><strong>Payments outside school fees in an owing session</strong></div>

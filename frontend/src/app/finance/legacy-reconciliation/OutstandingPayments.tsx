@@ -6,6 +6,8 @@
  * window that shows them, with the explicit confirmation; a Bursar officer other than the verifier credits the verified ones to the
  * students' wallets (one credit a payment, under a batch), or rejects, returns or reopens one with a reason. The server holds every
  * rule and works out every figure; nothing here is a balance.
+ * V795: a credited payment says what became of its money (applied to which sessions, with the receipts; what is still on the wallet;
+ * what the student owes from earlier sessions), and a filter lists the credited money still on the wallet while fees are owed.
  */
 import { useState } from "react";
 import type { Problem } from "@/lib/api";
@@ -20,6 +22,7 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import { num } from "@/lib/legacy-wallet";
 import { PAYMENT_HEADERS, PAYMENT_WORDS, naira, paymentRows, reconHref, type OutstandingPaymentFigures, type OutstandingPaymentRow, type PaymentStatus } from "@/lib/legacy-reconciliation";
+import { CREDITED_ON_WALLET, CREDITED_ON_WALLET_WORDS, creditedUseWords, pastOwedWords } from "@/lib/wallet-past";
 
 const BASE = "/api/bff/api/v1/finance/legacy-reconciliation/outstanding-payments";
 const n = (v: unknown) => Number(v ?? 0).toLocaleString("en-GB");
@@ -49,7 +52,7 @@ export function OutstandingPayments({ figures, rows, problem, filters, nav, refr
   const selectable = (r: OutstandingPaymentRow) => (verifies && (r.status === "WAITING" || r.status === "RETURNED")) || (credits && r.status === "VERIFIED");
   const shownSelectable = list.filter(selectable);
   const allPicked = shownSelectable.length > 0 && shownSelectable.every((r) => chosen.has(r.payment_id));
-  const statusWords = filters.status === "TO_VERIFY" ? "To verify (waiting or returned)" : filters.status ? PAYMENT_WORDS[filters.status as PaymentStatus]?.[0] ?? filters.status : "";
+  const statusWords = filters.status === "TO_VERIFY" ? "To verify (waiting or returned)" : filters.status === CREDITED_ON_WALLET ? CREDITED_ON_WALLET_WORDS : filters.status ? PAYMENT_WORDS[filters.status as PaymentStatus]?.[0] ?? filters.status : "";
   const scopeWords = [filters.session || "Every session", statusWords, filters.fac ? faculties.find(([c]) => c === filters.fac)?.[1] ?? filters.fac : "",
     filters.dept ? departments.find((u) => u.dept_code === filters.dept)?.department ?? filters.dept : ""].filter(Boolean).join(" · ");
   const f = figures;
@@ -88,6 +91,7 @@ export function OutstandingPayments({ figures, rows, problem, filters, nav, refr
                 <option value="">Any</option>
                 <option value="TO_VERIFY">To verify (waiting or returned)</option>
                 {(Object.keys(PAYMENT_WORDS) as PaymentStatus[]).map((k) => <option key={k} value={k}>{PAYMENT_WORDS[k][0]}</option>)}
+                <option value={CREDITED_ON_WALLET}>{CREDITED_ON_WALLET_WORDS}</option>
               </select>
             </Field>
             <Field id="op-session" label="Session" style={{ flex: "0 1 170px" }}>
@@ -131,9 +135,13 @@ export function OutstandingPayments({ figures, rows, problem, filters, nav, refr
               <span key="ses" className="tnum">{r.session}<div className="sub2">{r.semester ? `Semester ${r.semester}` : "Whole session"}</div></span>,
               <span key="p" className="sub2"><span className="tnum">{r.old_reference ?? r.reference}</span><div>{[r.method, r.paid_at ? day(r.paid_at) : ""].filter(Boolean).join(" · ")}</div></span>,
               <span key="a" className="tnum b600">{naira(r.amount)}</span>,
-              <span key="o" className={`tnum${num(r.owed) > 0 ? " ink-red" : " sub2"}`}>{naira(r.owed)}<div className="sub2">due {naira(r.due)}</div></span>,
+              <span key="o" className={`tnum${num(r.owed) > 0 ? " ink-red" : " sub2"}`}>{naira(r.owed)}<div className="sub2">due {naira(r.due)}</div>
+                {creditedUseWords(r).pastOwed ? <div className="sub2 ink-red">{creditedUseWords(r).pastOwed}</div> : null}</span>,
               <span key="st"><Pil kind={PAYMENT_WORDS[r.status][1]}>{PAYMENT_WORDS[r.status][0]}</Pil>
-                <div className="sub2">{r.status === "VERIFIED" ? `by ${r.verified_by ?? r.verified_office ?? ""} · ${day(r.verified_at)}` : r.status === "CREDITED" ? `${r.batch_ref ?? ""} · ${day(r.decided_at)}` : r.decided_at ? `${r.decided_by ?? ""} · ${day(r.decided_at)}` : ""}</div></span>,
+                <div className="sub2">{r.status === "VERIFIED" ? `by ${r.verified_by ?? r.verified_office ?? ""} · ${day(r.verified_at)}` : r.status === "CREDITED" ? `${r.batch_ref ?? ""} · ${day(r.decided_at)}` : r.decided_at ? `${r.decided_by ?? ""} · ${day(r.decided_at)}` : ""}</div>
+                {/* V795: what became of the credited money */}
+                {creditedUseWords(r).applied ? <div className="sub2">{creditedUseWords(r).applied}</div> : null}
+                {creditedUseWords(r).onWallet ? <div className="sub2 b600">{creditedUseWords(r).onWallet}</div> : null}</span>,
               <span key="x" className="row row--inline row--tight row--right"><Btn kind="ghost" size="sm" onClick={() => setOpen(r)}>Open</Btn><StudentOpen id={r.student_id} label="Record" kind="ghost" /></span>,
             ])} />
         ) : <PBody><div className="sub2">{rows ? "No payment matches the filters." : "Reading…"}</div></PBody>}
@@ -141,8 +149,10 @@ export function OutstandingPayments({ figures, rows, problem, filters, nav, refr
           <Note kind="info" title="What these payments are">
             The old portal took these payments as <b>OUTSTANDING FEES</b>. They came in with the old fees history and are kept as they were imported, apart from school
             fees: they do not count towards any session&rsquo;s fees. The Students Account Officer checks each one against the records and verifies it; a Bursar officer other
-            than the one who verified it credits it to the student&rsquo;s wallet, once, as the student&rsquo;s own money. The student is told and applies it to the fees from the
-            wallet page. <b>Owed on the session</b> is what the student still owes on that session&rsquo;s school fees today. On the ledger the credit is drawn from Opening
+            than the one who verified it credits it to the student&rsquo;s wallet, once, as the student&rsquo;s own money. The student is told; it pays the fees they owe, this
+            session&rsquo;s or an earlier one&rsquo;s (the oldest first), when the student presses Apply on the wallet page, when the Bursary applies it from the NELFUND desk&rsquo;s
+            lookup, or on its own when the Bursar has turned the automatic use on (for a student in study, on probation or graduated, while historical
+            fees are paid online). <b>Owed on the session</b> is what the student still owes on that session&rsquo;s school fees today. On the ledger the credit is drawn from Opening
             balance / suspense, as every old-portal credit is.
           </Note>
         </PBody>
@@ -209,7 +219,7 @@ function CreditModal({ rows, onClose, onDone }: { rows: OutstandingPaymentRow[];
         }}>Credit to the wallets</Btn></>}>
       {result ? (
         <>
-          {result.credited ? <Note kind="ok" title={`${n(result.credited)} credited under ${result.batch_ref}`}>{naira(result.amount)} credited as the students&rsquo; own money (source LEGACY_OUTSTANDING); each student is told and applies it to the fees from the wallet page.</Note>
+          {result.credited ? <Note kind="ok" title={`${n(result.credited)} credited under ${result.batch_ref}`}>{naira(result.amount)} credited as the students&rsquo; own money (source LEGACY_OUTSTANDING); each student is told, and it pays the fees they owe, earlier sessions first.</Note>
             : <Note kind="bad" title="Nothing was credited">Every payment was skipped, for the reason given against it.</Note>}
           {result.skipped_why.length ? <DTable pageSize={0} cols={["Student", "Number", "Payment", "Why skipped"]}
             rows={result.skipped_why.map((s, i) => [s.student || "—", <span key={`n${i}`} className="tnum">{s.number || ""}</span>, <span key={`r${i}`} className="tnum sub2">{s.reference || ""}</span>, s.why])} /> : null}
@@ -261,6 +271,13 @@ function PaymentModal({ row, credits, onClose, onChanged }: { row: OutstandingPa
         ["Session", row.session], ["Semester", row.semester ? String(row.semester) : "Whole session"], ["Imported as", row.note ?? "—"]]} />
       <div className="eyebrow" style={{ marginTop: "var(--s-3)" }}>The student&rsquo;s school fees on {row.session}</div>
       <KvGrid cls="grid--3" pairs={[["Fees due", naira(row.due)], ["Paid as school fees", naira(row.paid)], ["Owed today", naira(row.owed)]]} />
+      {row.status === "CREDITED" && (creditedUseWords(row).applied || creditedUseWords(row).onWallet || creditedUseWords(row).pastOwed || row.past_status) ? (
+        <>
+          <div className="eyebrow" style={{ marginTop: "var(--s-3)" }}>What became of the student&rsquo;s credited outstanding fees money</div>
+          <KvGrid cls="grid--3" pairs={[["Applied to fees", creditedUseWords(row).applied ?? "—"], ["On the wallet", creditedUseWords(row).onWallet ?? "—"],
+            ["Owed from earlier sessions", pastOwedWords(row)]]} />
+        </>
+      ) : null}
       <div className="eyebrow" style={{ marginTop: "var(--s-3)" }}>Where it stands</div>
       <KvGrid cls="grid--3" pairs={[["Verified", row.verified_at ? `${row.verified_by ?? ""} (${row.verified_office ?? ""}) · ${day(row.verified_at)}${row.verify_note ? ` · ${row.verify_note}` : ""}` : "—"],
         ["Bursar", row.decided_at ? `${row.decided_by ?? ""} (${row.decided_office ?? ""}) · ${day(row.decided_at)}` : "—"], ["Note", row.decision_note ?? "—"],

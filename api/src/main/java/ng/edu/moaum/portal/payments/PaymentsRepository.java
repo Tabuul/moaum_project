@@ -109,6 +109,13 @@ class PaymentsRepository {
         return jdbc.sql("SELECT registration.summer_reference_payable(:r)").param("r", reference).query(Boolean.class).single();
     }
 
+    /** V795: why a past session's school-fee reference (the historical door's) may no longer be paid — "HFA_REFERENCE_STALE: …" when nothing
+     *  is owed for its session now, its amount is above what is owed, or the session is under review; null when it may (or the reference is
+     *  another kind). finance.historical_reference_check runs without JIT */
+    String historicalStale(String reference) {
+        return jdbc.sql("SELECT finance.historical_reference_check(:r)").param("r", reference).query(String.class).optional().orElse(null);
+    }
+
     /** V752: whether a reference is a student's SIWES registration fee reference */
     boolean siwesReference(String reference) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM finance.payment_reference WHERE reference = upper(btrim(:r)) AND purpose LIKE 'SIWES registration fee%')")

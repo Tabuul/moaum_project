@@ -58,6 +58,9 @@ export interface StudentAccount {
   awaitingFinalClearance?: boolean;
   /** V683: the graduate's payment evidence, and where each verified one's payment stands */
   evidence?: (Evidence & { payment: string | null; payment_state: PaymentState | null })[];
+  /** V795: the wallet, and what of it one press would apply to each owing session (with the payments only); whether the account owes any
+   *  session (`owing`) and whether this office may open the NELFUND desk's lookup (`lookUp`: the PG offices may not) */
+  wallet?: { balance: Money; usable?: Record<string, Money> | null; number?: string | null; owing?: boolean | null; lookUp?: boolean | null } | null;
 }
 
 export type WaiverState = "PENDING_BURSAR_APPROVAL" | "APPROVED" | "REJECTED" | "WITHDRAWN" | "REVOKED";

@@ -2461,8 +2461,8 @@ Grading policy note: `policy.grade_band` A 70–100 (5), B 60–69 (4), C 50–5
 | Users / roles | Legacy fees bursar, super, admin; payment history `MIGRATORS` bursar, super, ict, admin. |
 | Navigation | Finance → Old Fees History → `/finance/legacy-fees`; Payment History Upload → `/finance/payments-history` (bursar). |
 | Dashboard | Result tiles Rows read / Settled / No such student / Nothing to settle. |
-| Main features | Template downloads; browser parsing; preview (first 200 rows); "Load n rows" in chunks of 500 / 400; idempotent on derived references (`MOAUM-LEG-…`, `MIGR-…`). |
-| Create | `POST /finance/legacy-fees {rows}`; `POST /finance/payments/import {rows}`. |
+| Main features | Template downloads; browser parsing; preview (first 200 rows); "Load n rows" in chunks of 500 / 400; idempotent on derived references (`MOAUM-LEG-…`, `MIGR-…`). V795: under *Start over*, *Sessions being loaded again* (Session, Deleted, Started over, Where it stands) with a note and **Reload complete** for the Bursar and the Super Administrator; until then the wallet does not pay such a session for a student whose record is not back. |
+| Create | `POST /finance/legacy-fees {rows}`; `POST /finance/payments/import {rows}`; V795: `POST /finance/legacy-fees/reload-done {session, note}` (read: `GET /finance/legacy-fees/reload-pending`). |
 | View | Preview table. |
 | Edit / Delete | None. |
 | Search | None. |
@@ -2514,12 +2514,12 @@ Grading policy note: `policy.grade_band` A 70–100 (5), B 60–69 (4), C 50–5
 
 | Point | Content |
 |---|---|
-| Purpose | An append-only student ledger fed by NELFUND, grants, Bursary credits and top-ups; applied to the session's school-fee balance (which confirms a reference on channel "NELFUND wallet"); a surplus withdrawn to a bank account once fees are cleared. |
+| Purpose | An append-only student ledger fed by NELFUND, grants, Bursary credits and top-ups; applied to the session's school-fee balance (which confirms a reference on channel "NELFUND wallet") and, from V795, to the school fees owed for past sessions as the historical account states them, oldest first (`docs/wallet-pays-outstanding-fees.md`); a surplus withdrawn to a bank account once the current session is paid and nothing is owed on the historical account for any session. |
 | Users / roles | Student (`OFFICE_student`). |
 | Navigation | Services → Wallet & Funding → `/student/wallet` (student, pgstudent). |
 | Dashboard | Tiles Wallet balance / Funded / Applied to your invoices / Outstanding on your account; funding by source cards. |
-| Main features | NELFUND status note (approved / not approved with the field to fix / pending); "Apply ₦x to {session}"; statement; top-up reference + PayByCard; withdrawal request (bank, account number, account name). |
-| Create | `POST /me/wallet/apply`, `/topup-reference`, `/withdrawal`. |
+| Main features | NELFUND status note (approved / not approved with the field to fix / pending); "Apply ₦x to my fees" (from V795 for what the wallet may pay the session, with a note naming what may not); V795: the panel "Fees owed from earlier sessions" ("Fees owed on your historical account" when it holds the page's session) (Session, Owed, Your wallet may pay, "Apply ₦x to {session}", the block's words, or "Nothing on your wallet: pay this session on your Fees page") and "Apply ₦x to all, oldest first"; statement; top-up reference + PayByCard; withdrawal request (bank, account number, account name). |
+| Create | `POST /me/wallet/apply`, `/topup-reference`, `/withdrawal`; V795: `POST /me/outstanding-fees/wallet`, `/me/outstanding-fees/wallet-all`. |
 | View | Statement (Date, Entry, Source, Reference, In, Out, Balance). |
 | Edit / Delete | None. |
 | Search | None. |
@@ -5114,7 +5114,7 @@ Finance → Funding Sources → /finance/sources
 ```text
 Finance → Sources & Wallets → /finance/nelfund ; NELFUND Applicants → ?tab=status ; Match a Remittance → ?tab=match
 ```
-**URL** `/finance/nelfund?tab=batches|match|status|withdrawals|sources|report&session=` · **Purpose** NELFUND remittances, suspense, the Fund's decisions, withdrawals, sources, the report. · **Who** bursar (menu); `bursary` bursar/admin/super, `registry` for matching. · **Layout** Session select and tabs; per tab as §3.41.
+**URL** `/finance/nelfund?tab=batches|match|status|withdrawals|sources|report&session=&number=` · **Purpose** NELFUND remittances, suspense, the Fund's decisions, withdrawals, sources, the report; V795: *Look up a student's wallet* (`number=` opens it on a student) lists the fees owed from earlier sessions with **Apply** and a reason for the Students Account Officer, the Bursar and the Super Administrator (*Stops it* in the office's words; a pill for how the automatic use stands for the student), and the Overview's wallet policy carries the Bursar's switch for the automatic use (said stopped while historical fees are settled with the Bursary). · **Who** bursar (menu); `bursary` bursar/admin/super, `registry` for matching. · **Layout** Session select and tabs; per tab as §3.41.
 
 | Field | Description | Required | Validation |
 |---|---|---|---|
@@ -5752,7 +5752,7 @@ Academic → My Documents → /student/documents   (/student/transcript redirect
 ```text
 Services → Wallet & Funding → /student/wallet
 ```
-**URL** `/student/wallet?session=` · **Purpose** Balance, sources, apply, top up, withdraw. · **Who** student, pgstudent. · **Layout** Tiles Wallet balance / Funded / Applied to your invoices / Outstanding on your account; funding by source; NELFUND status note; position note with "Apply ₦x to {session}"; "Wallet statement"; "Top up the wallet" (Amount; "Generate the reference"; PayByCard); "Withdraw to your bank account" (Amount, Bank, Account number, Account name; "Request the withdrawal"). · **Actions** `POST /me/wallet/apply`, `/topup-reference`, `/withdrawal`. · **Messages** "Your wallet covers what you owe"; "Not available yet" + reason; "Withdrawal of ₦x requested — the Bursary will review it."
+**URL** `/student/wallet?session=` · **Purpose** Balance, sources, apply, top up, withdraw. · **Who** student, pgstudent. · **Layout** Tiles Wallet balance / Funded / Applied to your invoices / Outstanding on your account; funding by source; NELFUND status note; position note with "Apply ₦x to {session}"; "Wallet statement"; "Top up the wallet" (Amount; "Generate the reference"; PayByCard); "Withdraw to your bank account" (Amount, Bank, Account number, Account name; "Request the withdrawal"). · **Actions** `POST /me/wallet/apply`, `/topup-reference`, `/withdrawal`; V795: `POST /me/outstanding-fees/wallet` (one session), `/me/outstanding-fees/wallet-all` (oldest first). · **Messages** "Your wallet covers what you owe"; "Not available yet" + reason; "Withdrawal of ₦x requested — the Bursary will review it."; V795: the panel "Fees owed from earlier sessions" (the automatic use in words, as it stands for the student; per session "Apply ₦x to {session}", "Payment under review", "A payment is already on its way", "Settled with the Bursary", "Your wallet's money cannot pay this session" or "Nothing on your wallet: pay this session on your Fees page"; "Not for the sessions above: …"); "₦x applied to your {session} school fees (receipt …)"; the refund panel titled "Refund of your own money", "NELFUND refund" or "Refund".
 
 > **Screenshot Required:** Wallet & Funding — `/student/wallet` — tiles, the sources and the statement.
 

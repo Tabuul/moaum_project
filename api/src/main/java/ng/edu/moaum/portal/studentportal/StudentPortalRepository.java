@@ -543,11 +543,22 @@ class StudentPortalRepository {
         // V665: the award approved and the final clearance under way — the record reads GRADUATED once the Bursar confirms it
         out.put("awaitingFinalClearance", jdbc.sql("SELECT records.awaiting_final_clearance(:s)").param("s", student).query(Boolean.class).optional().orElse(false));
         out.put("onlinePayment", jdbc.sql("SELECT online_payment FROM finance.historical_setting WHERE id = 1").query(Boolean.class).optional().orElse(false));
+        // V795 (W6): a reference is listed only while its session still owes what it asks — the wallet may have paid the session since it was
+        // drawn, and the checkout refuses it then (HFA_REFERENCE_STALE); the periods above are the account read now
+        Map<String, BigDecimal> owes = new java.util.HashMap<>();
+        for (Map<String, Object> p : periods) {
+            BigDecimal o = p.get("outstanding") == null ? BigDecimal.ZERO : new BigDecimal(String.valueOf(p.get("outstanding")));
+            if (o.signum() > 0) owes.merge(String.valueOf(p.get("session")), o, BigDecimal::add);
+        }
         out.put("open", jdbc.sql("""
                 SELECT r.reference, r.session, r.amount, r.expires_at FROM finance.payment_reference r
-                 WHERE r.student_id = :s AND r.confirmed_at IS NULL AND r.expires_at > now() AND r.purpose LIKE 'School fees % (historical)'
+                 WHERE r.student_id = :s AND r.confirmed_at IS NULL AND r.archived_at IS NULL AND r.expires_at > now() AND r.purpose LIKE 'School fees % (historical)'
                  ORDER BY r.generated_at DESC
-                """).param("s", student).query().listOfRows());
+                """).param("s", student).query().listOfRows().stream()
+                .filter(r -> {
+                    BigDecimal owed = owes.getOrDefault(String.valueOf(r.get("session")), BigDecimal.ZERO);
+                    return owed.compareTo(BigDecimal.ONE) >= 0 && new BigDecimal(String.valueOf(r.get("amount"))).compareTo(owed.add(new BigDecimal("0.005"))) <= 0;
+                }).toList());
         return out;
     }
 
@@ -681,10 +692,74 @@ class StudentPortalRepository {
         return jdbc.sql("SELECT finance.historical_reference(:s, :ses, :a)").param("s", student).param("ses", session).param("a", amount).query(String.class).single();
     }
 
-    /** V723: whether the session is on the student's historical account — the door a reference for it goes through */
+    /** V723: whether the session is on the student's historical account — the door a reference for it goes through, and (V795) the door
+     *  the wallet pays it through; V795: read for that one session without JIT (finance.historical_session_owed: periods = 0 when it is not
+     *  there), the same answer as the account read in full, which CI's PostgreSQL 17 would JIT-compile */
     boolean onHistoricalAccount(UUID student, String session) {
-        return Boolean.TRUE.equals(jdbc.sql("SELECT EXISTS (SELECT 1 FROM finance.historical_account(:s) x WHERE x.session = :ses)")
-                .param("s", student).param("ses", session).query(Boolean.class).single());
+        Integer periods = jdbc.sql("SELECT periods FROM finance.historical_session_owed(:s, :ses)")
+                .param("s", student).param("ses", session).query(Integer.class).optional().orElse(0);
+        return periods != null && periods > 0;
+    }
+
+    /* ── V795: wallet money settles the outstanding school fees of past sessions ── */
+
+    /** V795: everything on the student's wallet (finance.wallet_balance) — the one cheap read that decides whether the wallet is read further */
+    BigDecimal walletBalance(UUID student) {
+        return jdbc.sql("SELECT finance.wallet_balance(:s)").param("s", student).query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);
+    }
+
+    /** V795: the Bursar's switch — the portal applies the student's LEGACY_OUTSTANDING and OVERPAID money to past fees on its own — the
+     *  sources it may use ("LEGACY_OUTSTANDING,OVERPAID") and whether it reaches this student at all (finance.wallet_past_auto_reach: the
+     *  switch on, a record the historical summary keeps, not merged or deceased), in one cheap read */
+    Map<String, Object> walletPastAuto(UUID student) {
+        return jdbc.sql("""
+                SELECT ws.apply_past_auto AS auto, array_to_string(ws.apply_past_sources, ',') AS sources, finance.wallet_past_auto_reach(:s) AS reach
+                  FROM finance.wallet_setting ws WHERE ws.one
+                """).param("s", student).query().listOfRows().stream().findFirst().orElse(Map.of());
+    }
+
+    /** V795 (W15): whether a payment of the session's school fees is on its way (a card checkout the sweep still asks about, a bank-branch
+     *  claim, a PAYDirect notification not settled: finance.wallet_payment_on_its_way) — the wallet waits for it */
+    boolean walletPaymentOnItsWay(UUID student, String session) {
+        return Boolean.TRUE.equals(jdbc.sql("SELECT finance.wallet_payment_on_its_way(:s, :ses)").param("s", student).param("ses", session)
+                .query(Boolean.class).single());
+    }
+
+    /** V795 (W10): the student's historical summary worked out again after a wallet payment of past fees committed
+     *  (finance.wallet_past_refresh: the stale row's lock, then the summary) */
+    Integer walletPastRefresh(UUID student) {
+        return jdbc.sql("SELECT finance.wallet_past_refresh(:s)").param("s", student).query(Integer.class).single();
+    }
+
+    /** V795: each session the historical account says is owed, oldest first, with what the wallet may pay of it and what stops it now
+     *  (finance.wallet_past_payable: one more pass of the historical engine beside the card's own, the wallet's money and the holds read
+     *  once a session — paid only by a student whose wallet holds money while a past session is owed; the review's W29) */
+    List<Map<String, Object>> walletPastPayable(UUID student) {
+        return jdbc.sql("SELECT session, owed, usable, payable, block FROM finance.wallet_past_payable(:s)").param("s", student).query().listOfRows();
+    }
+
+    /** V795: the wallet's money that may pay one session's school fees, source by source (finance.wallet_usable: the wallet's own rows only) */
+    List<Map<String, Object>> walletUsable(UUID student, String session) {
+        return jdbc.sql("SELECT source_code, nature, usable FROM finance.wallet_usable(:s, :ses)").param("s", student).param("ses", session).query().listOfRows();
+    }
+
+    /** V795: the wallet applied to a past session's school fees through the historical account (finance.apply_wallet_outstanding): what was
+     *  applied, the reference, its receipt, what the session still owes */
+    Map<String, Object> applyWalletOutstanding(UUID student, String session, BigDecimal amount, String how) {
+        return jdbc.sql("SELECT applied, reference, receipt_no, outstanding_left FROM finance.apply_wallet_outstanding(:s, :ses, :a, :h)")
+                .param("s", student).param("ses", session).param("a", amount, Types.NUMERIC).param("h", how).query().singleRow();
+    }
+
+    /** the wallet applied to the current session's charge (finance.apply_wallet, V327): the reference it confirmed */
+    String applyWallet(UUID student, String session, BigDecimal amount) {
+        return jdbc.sql("SELECT finance.apply_wallet(:s, :ses, :a)").param("s", student).param("ses", session).param("a", amount, Types.NUMERIC)
+                .query(String.class).single();
+    }
+
+    /** a reference's amount and receipt number, read after it was confirmed */
+    Map<String, Object> referenceReceipt(String reference) {
+        return jdbc.sql("SELECT r.amount, r.receipt_no FROM finance.payment_reference r WHERE r.reference = :r").param("r", reference)
+                .query().listOfRows().stream().findFirst().orElse(Map.of());
     }
 
     Map<String, Object> pgStage(UUID student, String session) {
@@ -789,6 +864,15 @@ class StudentPortalRepository {
     /** V781: the wallet's own money from an overpayment (finance.overpaid_wallet_money) — asked only when the student has a WALLET decision */
     BigDecimal walletOverpaid(UUID student) {
         return jdbc.sql("SELECT finance.overpaid_wallet_money(:s)").param("s", student).query(BigDecimal.class).single();
+    }
+
+    /** V795: the student's own money on the wallet (SELF sources, less what a pending refund holds) — one student's wallet rows, read only when
+     *  the wallet holds anything */
+    BigDecimal walletOwn(UUID student) {
+        return jdbc.sql("""
+                SELECT CASE WHEN finance.wallet_balance(:s) < 0.01 THEN 0
+                            ELSE (SELECT coalesce(sum(greatest(b.available - b.held, 0)), 0) FROM finance.wallet_balances(:s) b WHERE b.nature = 'SELF') END
+                """).param("s", student).query(BigDecimal.class).single();
     }
 
     String newReference(UUID student, String session, BigDecimal amount, String purpose) {

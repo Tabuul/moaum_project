@@ -38,7 +38,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * deadlock error and keeps nothing of it. The desks, the student's SIWES registration and the portal's old fees writers (the upload, its
  * check and approval, the reset, the fee-history reconciliation, the withdrawal of doubles and the put-right) are run again here, up to
  * {@link #ATTEMPTS} tries in all. A confirmation of a payment (a gateway's, or the Bursary's by hand) is not: one that loses keeps nothing,
- * and the payment waits unconfirmed until it is confirmed again.
+ * and the payment waits unconfirmed until it is confirmed again. The Quickteller collections import is (V795's review, W5): it confirms
+ * its rows in the file's order in one transaction and could meet a wallet payment of past fees in a circle; one that loses recorded
+ * nothing, so the whole report is run again rather than handed back to the Bursar as an error.
  *
  * <p>The retry wraps the transaction, never runs inside one: a transaction PostgreSQL has ended is aborted, and nothing more can be done in
  * it. A door that was {@code @Transactional} hands its work to {@link #inTransaction} instead; called inside a transaction already,

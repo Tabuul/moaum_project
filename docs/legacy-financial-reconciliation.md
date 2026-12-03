@@ -66,7 +66,11 @@ one, two, whole session; the retired Payment History upload; the portal), the do
    unique); a second approval, or `decide_overpayments` carrying the same excess, finds the decision standing.
 5. **The student uses it** on the wallet page exactly as any wallet money — applied to a session's fees wholly or in part
    (`finance.apply_wallet`), the shortfall through the gateway, never below zero, every application a wallet debit and a confirmed
-   school-fees payment with its receipt, on the statement with the balance.
+   school-fees payment with its receipt, on the statement with the balance. From V795 it also pays the fees owed for past sessions,
+   as the historical account states them (`finance.apply_wallet_outstanding`), by the student's press, the Bursary's door or, for
+   overpaid and old-portal outstanding fees money of a student in study, on probation or graduated, the portal's automatic use
+   (`docs/wallet-pays-outstanding-fees.md`). For a past session, the part a decision above the excess keeps back for the current
+   session is never spent.
 
 **The ledger.** An `OVERPAID` credit is drawn from the school-fees income of the overpaid session (`gl_wallet_credit_account` →
 `gl_income_account('School fees')`, the session on the entry) into **2100 Student deposits & wallet**: the cash was booked when the

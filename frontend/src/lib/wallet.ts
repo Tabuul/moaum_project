@@ -1,4 +1,5 @@
 /** The funding wallet and the Bursary's desk, as the API states them (V033, V079). */
+import type { PastFees } from "./wallet-past.ts";
 export interface WalletEntry { origin?: string | null; legacy_reference?: string | null; legacy_paid_at?: string | null; id: string; at: string; session: string; kind: string; amount: number; reference: string | null; note: string | null; source_code: string | null; source_name: string | null; nature: string | null; balance: number }
 export interface FundStatus { session: string; number: string; state: string; reason: string | null; correctable: boolean; loaded_at: string }
 export interface Eligibility { eligible: boolean; balance: number; cleared: boolean; arrears: boolean; pending: boolean; reason: string; nelfund_refundable?: number; self_refundable?: number; grant_held?: number; nelfund_after_settlement?: boolean; refund_natures?: string;
@@ -30,6 +31,17 @@ export interface StudentWallet {
   /** V781: overpaid school fees on the wallet (every session's), and how much of them is kept for the current session's fees, which rose
    *  after they were credited — not refunded; each absent unless above nothing */
   overpaid?: number; overpaidKeptBack?: number;
+  /** V795: the sessions owed on the historical account (every one, the page's own included for a graduate whose award session it is),
+   *  what the wallet may pay each, what stops it, the automatic use as it stands for the student (autoApply, autoSources, onlinePayment,
+   *  autoReach) and the money that may not pay them (notForPast); absent on an older answer */
+  pastFees?: PastFees | null;
+  /** V795: the page's session owes on its position but is on the historical account (a graduate's award session): it is paid among
+   *  pastFees, never through POST /me/wallet/apply */
+  sessionOnHistoricalAccount?: boolean | null;
+  /** V795 (review W7): what POST /me/wallet/apply would apply now — what finance.wallet_usable lets the wallet pay of the page's session —
+   *  and the first reason it is less than the balance (ANOTHER_SESSION, UNKNOWN_ORIGIN, REFUND_PENDING, WALLET_OWES, UNDER_CORRECTION…);
+   *  and (W15) what stops the wallet on the session now; each absent on an older answer */
+  currentUsable?: number | null; currentWhyNot?: string | null; currentBlock?: string | null;
 }
 /** V714: what a wallet owes, and the reference to pay it */
 export interface WalletOwed { owed: number; swap_ref: string | null; reference: string | null; amount: number | null; expires_at: string | null }
@@ -40,7 +52,11 @@ export interface NelfundFigures {
   legacy_posted: number; legacy_posted_rows: number; legacy_review_rows: number; legacy_review_amount: number;
   students_shortfall: number; shortfall_amount: number; students_topup: number; students_paid_before_fund: number; grants_credited: number; self_credited: number;
 }
-export interface WalletPolicy { apply_order: string; topup_over_shortfall: boolean; refund_natures: string; updated_at: string | null; updated_office: string | null }
+export interface WalletPolicy { apply_order: string; topup_over_shortfall: boolean; refund_natures: string; updated_at: string | null; updated_office: string | null;
+  /** V795: the portal applies the student's own money to fees owed from earlier sessions on its own, and which money ({LEGACY_OUTSTANDING,OVERPAID}) */
+  apply_past_auto?: boolean | null; apply_past_sources?: string | string[] | null;
+  /** V795 (review W8): whether past sessions are paid online at all (historical_setting.online_payment): off, the automatic use stops */
+  onlinePayment?: boolean | null; online_payment?: boolean | null }
 export interface NelfundStudentRow {
   student_id: string; name: string; number: string; programme_code: string; programme: string; faculty_code: string | null; dept_code: string | null; level: number; status: string;
   nelfund_credited: number; nelfund_applied: number; nelfund_available: number; nelfund_refundable: number; other_credited: number; self_credited: number;

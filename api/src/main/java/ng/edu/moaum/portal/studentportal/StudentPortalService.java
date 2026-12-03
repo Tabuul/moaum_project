@@ -30,6 +30,8 @@ import ng.edu.moaum.portal.shared.Sessions;
 @Service
 public class StudentPortalService {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(StudentPortalService.class);
+
     private final StudentPortalRepository repo;
 
     private final CheckCodes codes;
@@ -525,6 +527,12 @@ public class StudentPortalService {
                 out.put("walletOverpaid", inWallet);
             }
         }
+        // V795: the student's own money on the wallet (the old portal's outstanding fees payments and e-wallet, overpaid school fees, top-ups,
+        // less what a refund awaiting the Bursary holds) — it pays any session's school fees, past ones included, from the wallet page
+        BigDecimal own = repo.walletOwn(id);
+        if (own != null && own.compareTo(new BigDecimal("0.01")) >= 0) {
+            out.put("walletOwn", own);
+        }
         // V379: a CCE student is pointed only to the sessions whose fee lines are theirs (never the full-time students' lines)
         out.put("sessions", ownCalendar(id) ? repo.sessionsWithChargesFor(id) : repo.sessionsWithCharges());   // V389: and a PG student
         out.put("window", repo.windowFor(id, "SCHOOL_FEES_PAYMENT", session, null));   // V288: open, scheduled, closed, or in the late period (V380: the CCE window for a CCE student)
@@ -717,8 +725,12 @@ public class StudentPortalService {
         }
         for (Map.Entry<String, List<Map<String, Object>>> e : opens.entrySet()) {
             List<Map<String, Object>> owed = rows.stream().filter(r -> e.getKey().equals(r.get("session")) && r.get("balance") != null && money(r.get("balance")).signum() > 0).toList();
+            // V795 (W6): a past session's reference is offered only while it is for what the account owes now — the wallet may have paid the
+            // session since it was drawn (the checkout refuses such a reference: HFA_REFERENCE_STALE)
+            BigDecimal sessionOwed = owed.stream().map(r -> money(r.get("balance"))).reduce(BigDecimal.ZERO, BigDecimal::add);
             for (Map<String, Object> ref : e.getValue()) {
                 BigDecimal amount = money(ref.get("amount"));
+                if (String.valueOf(ref.get("purpose")).endsWith("(historical)") && amount.compareTo(sessionOwed.add(new BigDecimal("0.005"))) > 0) continue;
                 Map<String, Object> target = owed.stream().filter(r -> r.get("reference") == null && money(r.get("balance")).compareTo(amount) == 0).findFirst()
                         .orElseGet(() -> owed.stream().filter(r -> r.get("reference") == null).findFirst().orElse(null));
                 if (target != null) target.put("reference", ref);
@@ -779,25 +791,270 @@ public class StudentPortalService {
         summary.put("paid", paidTotal);
         summary.put("beingAssessed", rows.stream().filter(r -> "BEING_ASSESSED".equals(r.get("status"))).count());
         out.put("summary", summary);
+        out.put("wallet", walletOn(id, rows, session, windowOpen, onlinePayment));
+        return out;
+    }
+
+    /* ── V795: wallet money settles the outstanding school fees of past sessions ── */
+
+    /** V795: a block for the current session's row — its payment window is closed (finance.apply_wallet goes through new_reference) */
+    static final String WINDOW_CLOSED = "WINDOW_CLOSED";
+    /** V795: a session the wallet holds no money for (NELFUND or a grant of another session, money unattributed, nothing left) */
+    static final String NOTHING_USABLE = "NOTHING_USABLE";
+    /** V795 (W15): a payment of the session is on its way (finance.wallet_payment_on_its_way): the wallet waits for it */
+    static final String PAYMENT_IN_PROGRESS = "PAYMENT_IN_PROGRESS";
+
+    /** V795: the automatic use's sources, "LEGACY_OUTSTANDING,OVERPAID" as a list */
+    static List<String> sourceList(Object joined) {
+        return joined == null || String.valueOf(joined).isBlank() ? List.of() : List.of(String.valueOf(joined).split(","));
+    }
+
+    private static boolean isOwedRow(Map<String, Object> r) {
+        return r.get("balance") != null && money(r.get("balance")).signum() > 0 && !"BEING_ASSESSED".equals(r.get("status"));
+    }
+
+    /**
+     * V795: what the wallet may pay of each owed session, for the card's "Use my wallet" — read only when the wallet holds money (one cheap
+     * read, finance.wallet_balance, for everyone else, so the dashboard costs nothing more for a student with an empty wallet). A past
+     * session's figure and block are the database's (finance.wallet_past_payable, read under the rules the door applies: one more pass of
+     * the historical engine beside the card's own, W29); the current session's is the money finance.wallet_usable says may pay it, its
+     * block the payment window or a payment on its way (W15). {@code total} is what "Apply to all, oldest first" would take at most
+     * (WalletPastPlan: own money counted once across the sessions). V795 (W8): the switch, its sources, the online payment and whether
+     * the automatic use reaches the student, so the card says money is applied on its own only when it is.
+     */
+    private Map<String, Object> walletOn(UUID id, List<Map<String, Object>> rows, String current, boolean windowOpen, boolean onlinePayment) {
+        Map<String, Object> w = new LinkedHashMap<>();
+        BigDecimal balance = repo.walletBalance(id);
+        w.put("balance", balance);
+        Map<String, BigDecimal> usable = new LinkedHashMap<>();
+        Map<String, String> blocks = new LinkedHashMap<>();
+        w.put("usable", usable);
+        w.put("blocks", blocks);
+        w.put("total", BigDecimal.ZERO);
+        // V795 (W8): the Bursar's switch, the sources it may use, the historical online payment and whether the automatic use reaches this
+        // student at all (finance.wallet_past_auto_reach: one cheap read) — the card says money is applied on its own only when all hold
+        Map<String, Object> auto = repo.walletPastAuto(id);
+        w.put("autoApply", Boolean.TRUE.equals(auto.get("auto")));
+        w.put("autoSources", sourceList(auto.get("sources")));
+        w.put("onlinePayment", onlinePayment);
+        w.put("autoReach", Boolean.TRUE.equals(auto.get("reach")));
+        if (balance == null || balance.compareTo(new BigDecimal("0.01")) < 0) {
+            return w;
+        }
+        // the sessions owed, in the card's order (past sessions oldest first from the historical account, then the current session)
+        Map<String, BigDecimal> owed = new LinkedHashMap<>();
+        java.util.Set<String> historical = new java.util.HashSet<>();
+        for (Map<String, Object> r : rows) {
+            if (!isOwedRow(r)) continue;
+            String ses = String.valueOf(r.get("session"));
+            owed.merge(ses, money(r.get("balance")), BigDecimal::add);
+            if ("HISTORICAL".equals(r.get("door"))) historical.add(ses);
+        }
+        if (owed.isEmpty()) {
+            return w;
+        }
+        Map<String, Map<String, Object>> past = new LinkedHashMap<>();
+        if (!historical.isEmpty()) {
+            for (Map<String, Object> p : repo.walletPastPayable(id)) {
+                past.put(String.valueOf(p.get("session")), p);
+            }
+        }
+        List<ng.edu.moaum.portal.shared.WalletPastPlan.Need> needs = new ArrayList<>();
+        for (Map.Entry<String, BigDecimal> e : owed.entrySet()) {
+            String ses = e.getKey();
+            BigDecimal bound = BigDecimal.ZERO, own = BigDecimal.ZERO;
+            for (Map<String, Object> u : repo.walletUsable(id, ses)) {
+                BigDecimal amt = money(u.get("usable"));
+                if (amt.signum() <= 0) continue;
+                if ("SELF".equals(String.valueOf(u.get("nature")))) own = own.add(amt); else bound = bound.add(amt);
+            }
+            String block;
+            BigDecimal canPay;
+            if (historical.contains(ses)) {
+                Map<String, Object> p = past.get(ses);
+                block = p == null ? null : (String) p.get("block");
+                canPay = p == null ? e.getValue().min(bound.add(own)) : money(p.get("usable")).min(e.getValue());
+            } else {
+                block = ses.equals(current) && !windowOpen ? WINDOW_CLOSED : null;
+                // V795 (W15): a card, bank or PAYDirect payment of the current session on its way stops the wallet, as on a past session
+                // (finance.apply_wallet refuses WALLET_PAYMENT_IN_PROGRESS)
+                if (block == null && repo.walletPaymentOnItsWay(id, ses)) block = PAYMENT_IN_PROGRESS;
+                canPay = e.getValue().min(bound.add(own));
+            }
+            if (block == null && canPay.compareTo(new BigDecimal("0.01")) < 0) block = NOTHING_USABLE;
+            usable.put(ses, canPay.max(BigDecimal.ZERO));
+            blocks.put(ses, block);
+            needs.add(new ng.edu.moaum.portal.shared.WalletPastPlan.Need(ses, e.getValue(), bound, own, block != null));
+        }
+        w.put("total", ng.edu.moaum.portal.shared.WalletPastPlan.of(needs, balance).total());
+        return w;
+    }
+
+    /** V795: the outcome of one session's wallet payment, as the card and the Bursary say it */
+    private Map<String, Object> appliedWords(String session, String door, BigDecimal amount, String reference, Object receipt, BigDecimal left) {
+        Map<String, Object> a = new LinkedHashMap<>();
+        a.put("session", session);
+        a.put("door", door);
+        a.put("amount", amount);
+        a.put("reference", reference);
+        a.put("receiptNo", receipt);
+        a.put("outstandingLeft", left);
+        return a;
+    }
+
+    /** V795: one session paid from the wallet, routed as a reference is (V723): a session on the historical account (every past session, and
+     *  the current one for a graduate whose award is of it) through finance.apply_wallet_outstanding, the student's current session
+     *  otherwise through finance.apply_wallet (its position, its window). Runs in the caller's transaction. */
+    private Map<String, Object> applyWalletTo(UUID id, String session, BigDecimal amount) {
+        if (session.equals(sessionFor(id)) && !repo.onHistoricalAccount(id, session)) {   // a past session never reads the account twice
+            String reference = repo.applyWallet(id, session, amount);
+            Map<String, Object> r = repo.referenceReceipt(reference);
+            BigDecimal left = money(repo.position(id, session).get("balance")).max(BigDecimal.ZERO);
+            return appliedWords(session, "CURRENT", money(r.get("amount")), reference, r.get("receipt_no"), left);
+        }
+        Map<String, Object> r = repo.applyWalletOutstanding(id, session, amount, "STUDENT");
+        return appliedWords(session, "HISTORICAL", money(r.get("applied")), String.valueOf(r.get("reference")), r.get("receipt_no"),
+                money(r.get("outstanding_left")));
+    }
+
+    /** V795: the student uses the wallet on one session's school fees (the card's and the wallet page's "Use my wallet"): the database
+     *  applies only what the session owes and the wallet may pay, under the student's locks, and refuses with its own words; the
+     *  outstanding fees read again, with what was applied. The review's W14: the payment commits in a transaction of its own BEFORE the
+     *  card is read (the session's receipt counter is never held while the page is read), run again on a deadlock; then the student's
+     *  historical summary is worked out again (W10) and the card read in a second transaction. Nothing after the commit can fail the
+     *  answer: a card that could not be read is answered {@code reread} with what was applied. */
+    public Map<String, Object> outstandingWallet(UUID id, String session, BigDecimal amount) {
+        if (session == null || !session.matches("^[0-9]{4}/[0-9]{4}$")) {
+            throw new DomainRuleViolation("HFA_PERIOD", "Choose the session to pay for.", new DomainRuleViolation.Remedy("Pick a row that shows a balance.", "You"));
+        }
+        if (amount != null && amount.signum() <= 0) {
+            throw new DomainRuleViolation("HFA_PAY_AMOUNT", "The amount to apply is above zero.", new DomainRuleViolation.Remedy("Leave it empty to apply as much as the session owes.", "You"));
+        }
+        Map<String, Object> applied = DeadlockRetry.inTransaction(ownTransaction, () -> applyWalletTo(id, session, amount));
+        Map<String, Object> out = cardAfterWallet(id, "HISTORICAL".equals(applied.get("door")), true);
+        out.put("applied", applied);
+        return out;
+    }
+
+    /** V795: after a wallet payment committed — the student's historical summary worked out again when a past session was paid (its own
+     *  short transaction, finance.wallet_past_refresh), then the outstanding fees read in a transaction of their own; a read that fails
+     *  is answered {@code reread: true} when {@code quiet} (the payment stands: the page reads again) */
+    private Map<String, Object> cardAfterWallet(UUID id, boolean refresh, boolean quiet) {
+        if (refresh) {
+            refreshSummary(id);
+        }
+        try {
+            return new LinkedHashMap<>(ownTransaction.execute(st -> outstandingFees(id)));
+        } catch (RuntimeException e) {
+            if (!quiet) throw e;
+            LOG.warn("outstanding fees: the card could not be read after a wallet payment of student {}: {}", id, e.getMessage());
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("reread", true);
+            return out;
+        }
+    }
+
+    /** V795 (W10): the student's historical summary worked out again after a wallet payment of past fees committed, so the Bursary's tile,
+     *  the desks and the automatic use's list no longer count the debt the wallet paid; a failure is only logged (the summary stays stale
+     *  and is worked out at its next read) */
+    private void refreshSummary(UUID id) {
+        try {
+            DeadlockRetry.inTransaction(ownTransaction, () -> repo.walletPastRefresh(id));
+        } catch (RuntimeException e) {
+            LOG.warn("outstanding fees: the historical summary of student {} could not be worked out again: {}", id, e.getMessage());
+        }
+    }
+
+    /** a database refusal's own code and words ("WALLET_PAST_UNDER_REVIEW: …"), or the domain rule's */
+    static String[] refusal(RuntimeException e) {
+        if (e instanceof DomainRuleViolation d) {
+            return new String[] {d.code(), d.getMessage()};
+        }
+        for (Throwable c = e; c != null; c = c.getCause() == c ? null : c.getCause()) {
+            if (c instanceof org.postgresql.util.PSQLException pg) {
+                String m = pg.getServerErrorMessage() == null ? pg.getMessage() : pg.getServerErrorMessage().getMessage();
+                java.util.regex.Matcher coded = m == null ? null : java.util.regex.Pattern.compile("^([A-Z][A-Z0-9_]{3,60}): (.+)$", java.util.regex.Pattern.DOTALL).matcher(m);
+                return coded != null && coded.matches() ? new String[] {coded.group(1), coded.group(2)} : new String[] {"DATABASE_REFUSED", m};
+            }
+        }
+        return new String[] {"REFUSED", e.getMessage()};
+    }
+
+    /** the refusals "Apply to all" passes over to the next session: the session is blocked, or nothing is owed or usable on it */
+    private static final java.util.Set<String> PASS_OVER = java.util.Set.of("WALLET_PAST_UNDER_REVIEW", "WALLET_PAYMENT_IN_PROGRESS", "WALLET_PAST_NOTHING_OWED",
+            "WALLET_NOTHING_TO_APPLY", "WALLET_PAST_NOT_ON_ACCOUNT", "HFA_ONLINE_OFF", "SCHOOL_FEES_PAYMENT_CLOSED", "WALLET_PAST_CLOSED");
+
+    /**
+     * V795: "Apply to all, oldest first" — every past session the card shows owed, oldest first, then the current session (the owner's
+     * order, Q2), each in a transaction of its own so a session refused never undoes one paid; a session refused for a block (under
+     * review, a payment on its way, the Bursar's switch, nothing usable for it) is passed over and the next tried, and it stops when the
+     * wallet is empty or on any other refusal. Nothing applied is still an answer: the reasons are in {@code skipped}.
+     */
+    public Map<String, Object> outstandingWalletAll(UUID id) {
+        Map<String, Object> before = ownTransaction.execute(st -> outstandingFees(id));
+        List<String> sessions = new ArrayList<>();
+        for (Map<String, Object> r : (List<Map<String, Object>>) before.get("rows")) {
+            String ses = String.valueOf(r.get("session"));
+            if (isOwedRow(r) && !sessions.contains(ses)) sessions.add(ses);
+        }
+        List<Map<String, Object>> applied = new ArrayList<>();
+        List<Map<String, Object>> skipped = new ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        boolean past = false;
+        for (String ses : sessions) {
+            try {
+                if (applied.size() + skipped.size() > 0 && repo.walletBalance(id).compareTo(new BigDecimal("0.01")) < 0) {
+                    break;
+                }
+                Map<String, Object> a = DeadlockRetry.inTransaction(ownTransaction, () -> applyWalletTo(id, ses, null));
+                applied.add(a);
+                total = total.add(money(a.get("amount")));
+                past |= "HISTORICAL".equals(a.get("door"));
+            } catch (RuntimeException e) {
+                // V795 (W16): once a session is paid nothing makes the answer an error — the payments stand, so the refusal is said in
+                // skipped and the loop stops; before anything is paid an uncoded failure is the error it always was
+                String[] why;
+                if (e instanceof org.springframework.dao.DataAccessException d && DeadlockRetry.passing(d)) {
+                    if (applied.isEmpty()) throw e;
+                    why = new String[] {"WALLET_BUSY", "The wallet is busy with another payment; try again in a moment."};
+                } else {
+                    why = refusal(e);
+                    boolean uncoded = why[0].equals("REFUSED") || why[0].equals("DATABASE_REFUSED");
+                    if (uncoded && applied.isEmpty()) throw e;
+                    if (uncoded) {
+                        why = new String[] {"DATABASE_REFUSED", why[1]};
+                        LOG.warn("outstanding fees: Apply to all stopped at {} for student {} after {} payment(s): {}", ses, id, applied.size(), why[1]);
+                    }
+                }
+                Map<String, Object> s = new LinkedHashMap<>();
+                s.put("session", ses);
+                s.put("code", why[0]);
+                s.put("detail", why[1]);
+                skipped.add(s);
+                if (!PASS_OVER.contains(why[0])) break;
+            }
+        }
+        Map<String, Object> out = cardAfterWallet(id, past, !applied.isEmpty());
+        out.put("applied", applied);
+        out.put("skipped", skipped);
+        out.put("appliedTotal", total);
         return out;
     }
 
     /** V720: a reference for one outstanding fee — a past session through the historical door (any student; the database caps it at
      *  the balance), the current session through the fees page's own (its window, its position); the outstanding fees read again */
-    @Transactional
     public Map<String, Object> outstandingReference(UUID id, String session, BigDecimal amount) {
         if (session == null || !session.matches("^[0-9]{4}/[0-9]{4}$")) {
             throw new DomainRuleViolation("HFA_PERIOD", "Choose the session to pay for.", new DomainRuleViolation.Remedy("Pick a row that shows a balance.", "You"));
         }
         // V723: routed by the row's door — a session on the historical account (every past session, and the current one for a
-        // graduate whose award is of it) through the historical door; the current session otherwise through the fees page's own
-        String reference;
-        if (!repo.onHistoricalAccount(id, session) && session.equals(sessionFor(id))) {
-            reference = String.valueOf(newReference(id, session, amount).get("reference"));
-        } else {
-            reference = repo.historicalReference(id, session, amount);
-        }
-        Map<String, Object> out = new LinkedHashMap<>(outstandingFees(id));
+        // graduate whose award is of it) through the historical door; the current session otherwise through the fees page's own.
+        // V795 (W6): the reference is drawn and committed in a transaction of its own before the page is read — a wallet payment of the
+        // session at the same instant either waits for it and retires it, or comes first and the draw is refused (HFA_NOTHING_OWED)
+        String reference = DeadlockRetry.inTransaction(ownTransaction, () -> !repo.onHistoricalAccount(id, session) && session.equals(sessionFor(id))
+                ? String.valueOf(newReference(id, session, amount).get("reference"))
+                : repo.historicalReference(id, session, amount));
+        Map<String, Object> out = new LinkedHashMap<>(ownTransaction.execute(st -> outstandingFees(id)));
         out.put("reference", reference);
         return out;
     }
@@ -848,13 +1105,13 @@ public class StudentPortalService {
     }
 
     /** V654: a reference for an approved historical balance — the database refuses anything but a graduate's balance owed */
-    @Transactional
     public Map<String, Object> historicalReference(UUID id, String session, BigDecimal amount) {
         if (session == null || !session.matches("^[0-9]{4}/[0-9]{4}$")) {
             throw new DomainRuleViolation("HFA_PERIOD", "Choose the session to pay for.", new DomainRuleViolation.Remedy("Pick a session that shows a balance.", "You"));
         }
-        String reference = repo.historicalReference(id, session, amount);
-        Map<String, Object> out = new LinkedHashMap<>(repo.historicalFees(id));
+        // V795 (W6): drawn and committed in a transaction of its own before the page is read (as on the outstanding fees)
+        String reference = DeadlockRetry.inTransaction(ownTransaction, () -> repo.historicalReference(id, session, amount));
+        Map<String, Object> out = new LinkedHashMap<>(ownTransaction.execute(st -> repo.historicalFees(id)));
         out.put("reference", reference);
         return out;
     }

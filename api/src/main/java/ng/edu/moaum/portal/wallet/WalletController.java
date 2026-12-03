@@ -11,6 +11,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import ng.edu.moaum.portal.shared.AuditContext;
+import ng.edu.moaum.portal.shared.AuditContextHolder;
+
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -59,8 +62,14 @@ class WalletController {
                              @NotBlank @Size(max = 40) String accountNo, @NotBlank @Size(max = 160) String accountName, @Size(max = 40) String source) {
     }
 
-    /** V327: the wallet policy — the order the sources settle a charge in, whether a top-up may exceed the shortfall, which natures may be refunded */
-    public record PolicyIn(List<String> applyOrder, Boolean topupOverShortfall, List<String> refundNatures) {
+    /** V327: the wallet policy — the order the sources settle a charge in, whether a top-up may exceed the shortfall, which natures may be refunded;
+     *  V795: and whether the portal applies the student's own money (LEGACY_OUTSTANDING, OVERPAID) to past fees on its own */
+    public record PolicyIn(List<String> applyOrder, Boolean topupOverShortfall, List<String> refundNatures, Boolean applyPastAuto, List<String> applyPastSources) {
+    }
+
+    /** V795: the Bursary's door — the wallet applied to a past session's school fees, by one officer with a reason */
+    public record ApplyPastIn(@NotBlank @Size(max = 40) String number, @NotBlank @Size(max = 9) String session, BigDecimal amount,
+                              @NotBlank @Size(max = 400) String reason) {
     }
 
     /** V540: a payout recorded with the bank transfer reference and the date the money left */
@@ -146,13 +155,53 @@ class WalletController {
     @PutMapping("/api/v1/nelfund/policy")
     @PreAuthorize("hasAnyAuthority('OFFICE_bursar','OFFICE_super')")
     Map<String, Object> setPolicy(@RequestBody PolicyIn in) {
-        return service.setPolicy(in.applyOrder(), in.topupOverShortfall(), in.refundNatures());
+        return service.setPolicy(in.applyOrder(), in.topupOverShortfall(), in.refundNatures(), in.applyPastAuto(), in.applyPastSources());
     }
 
     @GetMapping("/api/v1/nelfund/student/statement")
     @PreAuthorize(READERS)
     Map<String, Object> studentLedger(@RequestParam String number, @RequestParam(required = false) String session) {
-        return service.studentLedger(number, session);
+        return service.studentLedger(number, session, office());
+    }
+
+    /** V795: "Apply the wallet to fees owed" — the Students Account Officer or the Bursar applies a student's wallet money to a past
+     *  session's school fees (one officer, a reason of ten characters or more; the database checks the office again) */
+    @PostMapping("/api/v1/nelfund/student/apply-past")
+    @PreAuthorize("hasAnyAuthority('OFFICE_bursar','OFFICE_studentaccounts','OFFICE_super')")
+    Map<String, Object> applyPast(@Valid @RequestBody ApplyPastIn body) {
+        // the payment is run again on a deadlock inside, in its own transaction; nothing after it commits is run again (V795 review, W14)
+        return service.applyPast(body.number(), body.session(), body.amount(), body.reason(), office());
+    }
+
+    /** V795 (W3): the school-fee payments confirmed after the wallet had paid their session — held for the Bursary (open ones; ?open=false
+     *  the settled too) */
+    @GetMapping("/api/v1/nelfund/wallet-past/late-payments")
+    @PreAuthorize(READERS)
+    List<Map<String, Object>> latePayments(@RequestParam(defaultValue = "true") boolean open) {
+        return service.latePayments(open);
+    }
+
+    /** V795 (W3): settled once the Bursary has refunded what was paid twice, by hand, against the payment's own reference */
+    @PostMapping("/api/v1/nelfund/wallet-past/late-payments/{id}/settle")
+    @PreAuthorize("hasAnyAuthority('OFFICE_bursar','OFFICE_studentaccounts','OFFICE_super')")
+    Map<String, Object> settleLatePayment(@PathVariable UUID id, @RequestBody Note body) {
+        return service.settleLatePayment(id, body == null ? null : body.note());
+    }
+
+    /** a note of what was done */
+    public record Note(@Size(max = 1000) String note) {
+    }
+
+    /** V795: the dashboards' tile — own money on wallets while past fees are owed, and what the wallet has paid on past sessions */
+    @GetMapping("/api/v1/nelfund/wallet-past/figures")
+    @PreAuthorize(READERS)
+    Map<String, Object> pastFigures() {
+        return service.pastFigures();
+    }
+
+    /** the office the request acts in */
+    private static String office() {
+        return AuditContextHolder.current().map(AuditContext::actorOffice).orElse(null);
     }
 
     @PostMapping("/api/v1/nelfund/batches")

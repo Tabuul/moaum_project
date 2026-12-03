@@ -61,6 +61,9 @@ export interface Fees {
   /** V781: overpaid school fees on the wallet (the student applies them on the Wallet page, or asks for a refund there); absent unless
    *  the student has a wallet credit of them */
   walletOverpaid?: number;
+  /** V795: the student's own money on the wallet (old-portal outstanding fees payments, overpaid school fees, the old e-wallet, top-ups),
+   *  less what a pending refund holds; it pays any session's fees, past ones included; absent below ₦0.01 */
+  walletOwn?: number;
 }
 export interface Semester { session: string; semester: number; units: number; gpa: number | null; cgpa: number | null; published_count: number; registered_count: number;
   cur: number; cue: number; wgp: number; tcr: number; tce: number; twgp: number; lcgpa: number | null;

@@ -432,6 +432,37 @@ class FinanceController {
                 .param("c", body.confirm()).query().singleRow());
     }
 
+    /** V795 (the review's W4): the sessions whose old-portal school-fee records a "Start over" deleted, and whether the Bursar has said their
+     *  reload is complete — while one is open the wallet does not pay that session for a student whose reset record is not back
+     *  (finance.legacy_reload_pending); open ones first, newest first */
+    @GetMapping("/legacy-fees/reload-pending")
+    @PreAuthorize(READERS)
+    @Transactional(readOnly = true)
+    java.util.List<Map<String, Object>> reloadPending() {
+        return jdbc.sql("""
+                SELECT m.session, m.reset_at AS "resetAt", m.reset_by AS "resetBy", m.records, m.cleared_at AS "clearedAt",
+                       m.cleared_by AS "clearedBy", m.cleared_office AS "clearedOffice", m.cleared_note AS "clearedNote"
+                  FROM finance.legacy_reload_pending m
+                 ORDER BY m.cleared_at IS NOT NULL, m.reset_at DESC
+                 LIMIT 100
+                """).query().listOfRows();
+    }
+
+    public record ReloadDone(String session, String note) { }
+
+    /** V795 (W4): the Bursar says the reload of a session's old-portal records is complete (finance.legacy_reload_done: the Bursar or the
+     *  Super Administrator, a note of ten characters or more, something open) — the wallet pays the session again */
+    @PostMapping("/legacy-fees/reload-done")
+    @PreAuthorize(BURSARY)
+    Map<String, Object> reloadDone(@RequestBody ReloadDone body) {
+        return DeadlockRetry.inTransaction(tx, () -> jdbc.sql("""
+                SELECT m.session, m.reset_at AS "resetAt", m.reset_by AS "resetBy", m.records, m.cleared_at AS "clearedAt",
+                       m.cleared_by AS "clearedBy", m.cleared_office AS "clearedOffice", m.cleared_note AS "clearedNote"
+                  FROM finance.legacy_reload_done((:s)::text, (:n)::text) m
+                """).param("s", body == null || body.session() == null || body.session().isBlank() ? null : body.session().trim())
+                .param("n", body == null ? null : body.note()).query().singleRow());
+    }
+
     /* ── the schedule ── */
 
     @GetMapping("/sessions/{session}/{year}/schedule")

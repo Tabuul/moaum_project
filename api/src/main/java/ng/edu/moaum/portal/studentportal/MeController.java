@@ -323,6 +323,21 @@ class MeController {
         return portal.outstandingReference(id(auth), body == null ? null : body.session(), body == null ? null : body.amount());
     }
 
+    /** V795: the wallet used on one session's outstanding school fees — a past session through the historical account
+     *  (finance.apply_wallet_outstanding), the current session through finance.apply_wallet; the amount is optional (as much as the
+     *  session owes and the wallet may pay) */
+    @PostMapping("/outstanding-fees/wallet")
+    Map<String, Object> outstandingWallet(Authentication auth, @RequestBody NewReference body) {
+        // the payment is run again on a deadlock inside, in its own transaction; nothing after it commits is run again
+        return portal.outstandingWallet(id(auth), body == null ? null : body.session(), body == null ? null : body.amount());
+    }
+
+    /** V795: "Apply to all, oldest first" — every past session owed, oldest first, then the current session, each paid on its own */
+    @PostMapping("/outstanding-fees/wallet-all")
+    Map<String, Object> outstandingWalletAll(Authentication auth) {
+        return portal.outstandingWalletAll(id(auth));
+    }
+
     /** V654: a graduate's historical school fees — the official amounts by session and semester — and a reference to pay a balance */
     @GetMapping("/historical-fees")
     Map<String, Object> historicalFees(Authentication auth) {

@@ -21,6 +21,7 @@ import javax.crypto.spec.SecretKeySpec;
 import ng.edu.moaum.portal.shared.ClientAddress;
 import ng.edu.moaum.portal.shared.AuditContext;
 import ng.edu.moaum.portal.shared.AuditContextHolder;
+import ng.edu.moaum.portal.shared.DeadlockRetry;
 import ng.edu.moaum.portal.shared.DomainRuleViolation;
 import ng.edu.moaum.portal.shared.NotFound;
 
@@ -301,6 +302,13 @@ public class PaymentsService {
             throw new DomainRuleViolation("SIWES_REFERENCE_STALE", "This reference can no longer be paid: the SIWES registration fee is already paid, SIWES registration is closed, or you are not eligible.",
                     new DomainRuleViolation.Remedy("The SIWES page says where you stand and draws a reference while the fee is owed. A payment already made is never charged again.", "You"));
         }
+        /* V795: a past session's school-fee reference (the historical door's) is taken to a gateway only while it is for what the account owes
+           now and the session is not under review — the wallet may have paid the session since it was drawn */
+        String historicalStale = "FEES".equals(r.kind()) ? repo.historicalStale(r.reference()) : null;
+        if (historicalStale != null) {
+            throw new DomainRuleViolation("HFA_REFERENCE_STALE", words(historicalStale),
+                    new DomainRuleViolation.Remedy("Draw a new reference from the outstanding fees for what is owed now. A payment already made is never charged again.", "You"));
+        }
         if (transfer(r) && !repo.transferPayable(r.reference())) {
             throw new DomainRuleViolation("TRANSFER_REFERENCE_STALE", "This reference is no longer for what you owe. Pay the transfer fee from the transfer page.",
                     new DomainRuleViolation.Remedy("The transfer page draws the reference for the balance owed now. A payment already made is never charged again.", "You"));
@@ -515,6 +523,12 @@ public class PaymentsService {
         return "FEES".equals(r.kind()) && repo.siwesReference(r.reference());
     }
 
+    /** a database refusal's words without its code ("HFA_REFERENCE_STALE: nothing is owed …" → "Nothing is owed …") */
+    private static String words(String coded) {
+        String w = coded == null ? "" : coded.replaceFirst("^[A-Z][A-Z0-9_]+: ", "");
+        return w.isEmpty() ? w : Character.toUpperCase(w.charAt(0)) + w.substring(1);
+    }
+
     /** the fee as the gateway names it to the payer */
     private String nameOf(PaymentsRepository.Reference r) {
         return gst(r) ? "GST fee" : transfer(r) ? "inter-departmental transfer fee" : summer(r) ? "Summer Semester fees"
@@ -591,6 +605,11 @@ public class PaymentsService {
         // V752: as at the checkout, a SIWES reference is paid only while the window is open, the student eligible and the fee unpaid
         if (siwes(r) && !repo.siwesPayable(r.reference())) {
             return notice("This reference can no longer be paid", "The SIWES registration fee is already paid, SIWES registration is closed, or you are not eligible; the SIWES page says which. A payment already made is never charged again.");
+        }
+        // V795: as at the checkout, a past session's school-fee reference is paid only while it is for what the account owes now
+        String historicalStale = "FEES".equals(r.kind()) ? repo.historicalStale(r.reference()) : null;
+        if (historicalStale != null) {
+            return notice("This reference is no longer for what you owe", words(historicalStale) + ". Draw a new reference from your outstanding fees. A payment already made is never charged again.");
         }
         // V727: as at the checkout, a transfer fee reference is paid only while it is for what the application owes now
         if (transfer(r) && !repo.transferPayable(r.reference())) {
@@ -906,7 +925,11 @@ public class PaymentsService {
         // V766: a transfer application fee reference is paid at the bank only while its application is a draft with the fee unsettled
         // (finance.paydirect_customer already says so; this holds the door whatever the customer's answer says)
         boolean staleIut = c.valid() && !reference.isEmpty() && reference.startsWith("MOAUM-IUTAPP-") && !laneRepo.iutPayable(reference);
-        boolean valid = c.valid() && !staleTransfer && !staleSummer && !staleSiwes && !staleIut;
+        // V795: a past session's school-fee reference is paid at the bank only while it is for what the account owes now and the session is
+        // not under review (the wallet may have paid the session since it was drawn)
+        String staleHistorical = c.valid() && !reference.isEmpty() && !staleTransfer && !staleSummer && !staleSiwes && !staleIut
+                ? laneRepo.historicalStale(reference) : null;
+        boolean valid = c.valid() && !staleTransfer && !staleSummer && !staleSiwes && !staleIut && staleHistorical == null;
         Map<String, Object> said = new LinkedHashMap<>();
         said.put("merchantReference", m.field("MerchantReference"));
         said.put("paymentItemCode", m.field("PaymentItemCode"));
@@ -920,6 +943,8 @@ public class PaymentsService {
             said.put("why", "SIWES_REFERENCE_STALE: the SIWES registration fee is already paid, SIWES registration is closed, or the student is not eligible");
         } else if (staleIut) {
             said.put("why", "IUT_REFERENCE_STALE: the application fee is already settled or no longer charged, or the application was withdrawn or decided");
+        } else if (staleHistorical != null) {
+            said.put("why", staleHistorical);
         } else if (c.why() != null) {
             said.put("why", c.why());
         }
@@ -1250,14 +1275,17 @@ public class PaymentsService {
         return repo.gatewayTestReferences(reference).get(0);
     }
 
-    /** the Quickteller collections report, matched by reference and confirmed; a short payment is kept open */
+    /** the Quickteller collections report, matched by reference and confirmed; a short payment is kept open. V795 (the review's W5): run
+     *  again on a deadlock — the report confirms its rows in the file's order in one transaction, and a confirmation of one session's
+     *  reference holds that session's receipt counter to the end, so a report naming a later session before an earlier one could meet a
+     *  wallet payment (the automatic use, a student's press) in a circle; the import that loses recorded nothing, so it is run again whole */
     public Map<String, Object> importPaydirect(java.util.List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
             throw new DomainRuleViolation("QUICKTELLER_IMPORT_ROWS", "The report is rows: the reference (PRN), the amount, and a settlement reference.",
                     new DomainRuleViolation.Remedy("Export the collections report from the Interswitch dashboard and paste or upload its rows.", "Bursary"));
         }
         String rowsJson = mapper.writeValueAsString(rows);
-        return AuditContextHolder.with(AuditContextHolder.required(), () -> tx.execute(st -> repo.importPaydirect(rowsJson)));
+        return AuditContextHolder.with(AuditContextHolder.required(), () -> DeadlockRetry.inTransaction(tx, () -> repo.importPaydirect(rowsJson)));
     }
 
     private Map<String, Object> post(String url, String body, String authorization) {

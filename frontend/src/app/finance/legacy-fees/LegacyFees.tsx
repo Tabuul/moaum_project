@@ -12,7 +12,8 @@ import { notify, notifyProblem } from "@/components/proto/Toast";
  *  bank before an excess is decided, and a payment the bank never received withdrawn by two Bursary officers. V607: the Students
  *  Account Officer's file (with its item codes) is sent to the Bursar and loaded only when the Bursar approves it. V609: the Bursary's
  *  file is loaded as an upload (its name and what it states, then each part with its first row), and the Upload history queries
- *  every upload — the Bursary's, the officer's for approval, each start over. */
+ *  every upload — the Bursary's, the officer's for approval, each start over. V795 (review W4): the sessions a start over deleted
+ *  school-fee records of are listed under it, and the Bursar marks each reload complete (the wallet waits on such a session until then). */
 import { useRef, useState } from "react";
 import { reasonHeader } from "@/lib/reason";
 import type { Problem } from "@/lib/api";
@@ -32,6 +33,7 @@ import { OldFeesNotReceived } from "./OldFeesNotReceived";
 import { OldFeesOverpaid } from "./OldFeesOverpaid";
 import { OldFeesPaymentHistoryLeft } from "./OldFeesPaymentHistoryLeft";
 import { OldFeesReconciliation } from "./OldFeesReconciliation";
+import { OldFeesReloadPending } from "./OldFeesReloadPending";
 import { OldFeesUploads } from "./OldFeesUploads";
 import { OldFeesUploadHistory } from "./OldFeesUploadHistory";
 /** the Bursary: what needs the bank's word or moves money, the ledger and the go-live reset */
@@ -453,6 +455,8 @@ export function LegacyFees({ actingOffice }: { actingOffice: string | null }) {
               ) : null}
             </div>
           ) : null}
+          {/* V795: the sessions being loaded again; the wallet waits on them until the Bursar (or Super) marks the reload complete */}
+          <OldFeesReloadPending may={actingOffice === "bursar" || actingOffice === "super"} tick={changed} onChanged={bump} />
         </PBody>
       </Panel>
     </>

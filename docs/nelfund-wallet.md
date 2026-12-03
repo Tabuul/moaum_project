@@ -30,12 +30,17 @@ student could top the wallet up for no reason at all. There was no door for the 
 `finance.wallet_balances(student)` and `finance.wallet_balances_session(student, session)`: per source — credited,
 applied, reversed, refunded, held for a pending refund, available. A credit written without a source (before V327)
 reads as UNATTRIBUTED: it may be applied to fees, last; it is never refunded. The pooled `finance.wallet_balance`
-remains as the sum.
+remains as the sum. (From V795 unattributed money pays the current session only, never a past one; between sessions, while no
+session is current, the session the University last ran; see the last section.)
 
 ### The funding waterfall
 `finance.apply_wallet` settles the charge source by source in the order the policy states — loan, grant, own money
 by default — writing one APPLIED entry per source consumed with its `source_code`, one payment reference, one
-confirmation; the split is on the note. Every naira that paid a fee is traceable to where it came from.
+confirmation; the split is on the note. Every naira that paid a fee is traceable to where it came from. From V795 it spends
+only what `finance.wallet_usable` allows (never money a pending refund holds; a loan or a grant only for the session it was
+credited for), waits while a payment of the session is on its way (`WALLET_PAYMENT_IN_PROGRESS`), and retires the session's open
+school-fee references before it draws its own; a past session is paid through `finance.apply_wallet_outstanding` instead (the last
+section).
 
 ### The conditional top-up
 `finance.topup_eligibility(student, session)` answers: due, paid, outstanding, wallet available (and by source), the
@@ -45,7 +50,7 @@ exact shortfall, the maximum top-up, the school-fees window, and one reason when
 |---|---|
 | `NO_CHARGE_STATED` | no fee schedule for the session |
 | `FEES_SETTLED` | nothing outstanding |
-| `NO_SHORTFALL` | the wallet covers what is outstanding — apply it |
+| `NO_SHORTFALL` | the wallet covers what is outstanding — apply it (from V795: what `finance.wallet_usable` lets the wallet pay of the session, not every source's balance, so another session's loan no longer hides a shortfall) |
 | `WINDOW_CLOSED` | school-fees payment is not open (V288 window) |
 | `STUDENT_INACTIVE` | not in study |
 | `ALLOWED` | a top-up for exactly the shortfall |
@@ -148,7 +153,8 @@ already confirmed is answered "already confirmed").
   the student through the wallet.
 - A payment with no session and no date that falls in a session is rejected until an officer resolves it.
 - Credits written before V327 without a source remain unattributed: applied last, never refunded, until the Bursary
-  re-states them (reset the wallet and credit it again with its source).
+  re-states them (reset the wallet and credit it again with its source). From V795 a wallet whose money paid fees that stand, or
+  that holds the old portal's money, is not reset (`WALLET_RESET_APPLIED`, `WALLET_RESET_LEGACY`).
 
 ## The wallet on the general ledger (V545)
 
@@ -204,7 +210,8 @@ approved request (`docs/overpaid-school-fees.md`). What the wallet now does for 
   (`WALLET_REFUND_ONE_SOURCE` when none does, with what each may give), is capped at that source's figure, and the approval counts
   its own hold back. Payment (`pay_withdrawal`) is unchanged and debits the source asked of; its journal is Dr 2100 / Cr 1020 on the day
   paid. The migration moved refunds waiting under the wrong source to the one source that holds the money, and counted the rest.
-- **Refundable once the session asked is paid in full** with no arrears: before the next session's fees are stated its charge is
+- **Refundable once the session asked is paid in full** with no arrears (from V795 the arrears are every session the historical account says is owed, whatever page asks, not
+  `position.has_arrears`; the last section): before the next session's fees are stated its charge is
   nothing, so the money is refundable; once they are stated the student applies it (Apply) or asks for the refund when they are
   paid.
 - **Kept back from refunds.** If the current session's charge rose after a decision, what the decisions are above the excess is not
@@ -216,3 +223,44 @@ approved request (`docs/overpaid-school-fees.md`). What the wallet now does for 
   source's name.
 - **Tests.** `NelfundWalletIT` (`eligibility.sources`, a SELF refund's source, the hand credit refused), `OverpaidReconciliationIT`
   (a refund of source OVERPAID requested, approved by another officer and paid), `db/check.sql` V781.
+
+## Fees owed from earlier sessions (V795)
+
+*1 December 2026.* The wallet pays the school fees a student owes for past sessions, not only the current session's. Full account:
+`docs/wallet-pays-outstanding-fees.md`. What changes here:
+
+- **Which money may pay a session** (`finance.wallet_usable(student, session)`, read by every door and page): the student's own money
+  (`LEGACY_OUTSTANDING`, `OVERPAID` less what a decision above the excess keeps back for the current session, `LEGACY_WALLET`, a top-up)
+  pays any session; a loan or a grant only what was credited for that session; money of unknown origin the current session only
+  (between sessions, the one the University last ran); never what a refund awaiting the Bursary holds; never old-portal money whose
+  credited payment has a swap or an archive open (`UNDER_CORRECTION`); never more in all than the wallet holds, and, for any session
+  but the current one, never the overpaid money kept back for the current session, whichever source would take it.
+- **A past session** is paid through `finance.apply_wallet_outstanding(student, session, amount, how, reason)`, never `apply_wallet`:
+  the amount the historical account owes for it, a payment `School fees <S> (historical)` on the channel `NELFUND wallet`, one APPLIED
+  entry per source. `apply_wallet` refuses a session on the historical account (`WALLET_PAST_USE_OUTSTANDING`). The student presses
+  Apply on the wallet page or *Use my wallet* on the outstanding fees card; the Students Account Officer or the Bursar applies it for the
+  student from *Look up a student's wallet*, with a reason; and the portal applies old-portal outstanding fees payments and overpaid
+  school fees on its own, oldest session first, while the Bursar's switch is on.
+- **The policy** gains `apply_past_auto` (true) and `apply_past_sources` (`{LEGACY_OUTSTANDING,OVERPAID}`), set by the Bursar on the
+  Overview tab (`finance.set_wallet_past_policy`).
+- **Refunds.** The arrears test is the whole historical account, whichever session's page asks (`finance.withdrawal_eligibility`),
+  and the student's own money is refunded from another session's page only while the current session is paid in full. The reason
+  names the session and the amount owed: "NGN x is owed for S; nothing is refunded until it is paid (by the wallet where your own money
+  may pay it, otherwise on your Fees page)."; the Wallet page adds what the student can do. The old portal's money
+  (`LEGACY_OUTSTANDING`, `LEGACY_WALLET`) is refundable over every session, as overpaid school fees are; a top-up never above what it
+  still holds over every session; never the overpaid money kept back for the current session. `finance.request_withdrawal` refuses a
+  session not on the calendar (`WALLET_REFUND_SESSION`), and `finance.approve_withdrawal` checks the current session again.
+  `finance.nelfund_student_rows` reads the historical summary, never an account a row, and refunds nothing for a student whose summary
+  is being worked out again ("What is owed for earlier sessions is being worked out again; nothing is refunded until it is known.").
+- **Never twice.** `finance.reset_wallet` takes the wallet lock and refuses a wallet with an APPLIED payment standing
+  (`WALLET_RESET_APPLIED`) or an old-portal credit (`WALLET_RESET_LEGACY`); `finance.propose_refund` refuses a cash refund of a
+  wallet-paid reference (`REFUND_WALLET_PAID`). An overpayment the wallet paid is refunded in cash by `finance.decide_overpayments`
+  only when every naira the wallet paid the session is of a nature the refund policy allows (`refund_natures`: LOAN, SELF), the reason
+  naming the wallet's payment; one a grant's money paid is held, so a grant never leaves as cash (the review's default Q-A).
+- **The API.** `GET /api/v1/me/wallet` gains `pastFees` (with `notForPast`, `autoSources`, `onlinePayment`, `autoReach`),
+  `sessionOnHistoricalAccount`, `currentUsable`, `currentWhyNot` and `currentBlock`, and opens on the student's own calendar;
+  `POST /api/v1/me/wallet/apply` answers `applied` and `split`; `GET /api/v1/nelfund/student/statement` gains `pastFees` (each row with
+  `studentBlock` and `bursaryPayable`), `balances`, `canApplyPast`; new `POST /api/v1/nelfund/student/apply-past`,
+  `GET /api/v1/nelfund/wallet-past/figures`, `GET /api/v1/nelfund/wallet-past/late-payments` and `POST …/late-payments/{id}/settle`;
+  `GET`/`PUT /api/v1/nelfund/policy` gain the switch (and, read only, `online_payment`).
+- **Tests.** `db/check.sql` V795 (43 properties), `WalletPastFeesIT` (14 tests); `NelfundWalletIT` green unchanged.

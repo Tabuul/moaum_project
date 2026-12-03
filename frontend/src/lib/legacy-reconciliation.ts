@@ -1,6 +1,6 @@
 /** Legacy financial reconciliation (V625): the shapes /api/v1/finance/legacy-reconciliation returns, the words its states are shown
  *  in, and the reports' rows (S/N first). Every figure is the server's; nothing here works out a balance or an amount. */
-import { num } from "./legacy-wallet";
+import { num } from "./legacy-wallet.ts";
 
 /** the outstanding fees of a session, student by student, as the reconciliation classifies them */
 export type OutstandingState = "OWES" | "CREDIT" | "CREDIT_DECIDED" | "SETTLED" | "NO_FEE_STATED";
@@ -74,6 +74,9 @@ export interface OutstandingPaymentRow {
   amount: number | string; paid_at: string | null; method: string | null; note: string | null; status: PaymentStatus; due: number | string | null; paid: number | string | null;
   owed: number | string | null; verified_by: string | null; verified_office: string | null; verified_at: string | null; verify_note: string | null; decided_by: string | null;
   decided_office: string | null; decided_at: string | null; decision_note: string | null; batch_ref: string | null; wallet_reference: string | null; credited_amount: number | string | null;
+  /** V795: what became of the credited money (finance.legacy_outstanding_wallet_use): applied to which sessions with the receipts, still on
+   *  the wallet, and what the student owes from earlier sessions on the historical summary; absent on an older answer */
+  applied_to?: string | null; on_wallet?: number | string | null; past_owed?: number | string | null; past_status?: string | null;
 }
 
 export interface OutstandingPaymentFigures {
@@ -86,12 +89,21 @@ export interface OutstandingPaymentFigures {
 
 /** the outstanding fees payments report, S/N first */
 export const PAYMENT_HEADERS = ["S/N", "Student", "Matric No.", "Faculty", "Department", "Programme", "Session", "Semester", "Reference", "Old payment number", "Method",
-  "Paid on", "Amount", "Fees due (session)", "Paid as school fees (session)", "Owed on the session", "Status", "Verified by", "Verified on", "Bursar", "Decided on", "Note", "Batch"];
+  "Paid on", "Amount", "Fees due (session)", "Paid as school fees (session)", "Owed on the session", "Status", "Verified by", "Verified on", "Bursar", "Decided on", "Note", "Batch",
+  "Credited outstanding fees money applied (per student)", "Credited outstanding fees money still on the wallet (per student)", "Owed from earlier sessions (per student)"];
+/** V795: the three wallet figures are the student's (finance.legacy_outstanding_wallet_use), not the payment's: they are written once a
+ *  student, on the student's first credited payment of the report, so a sum of the column is a sum over students */
 export function paymentRows(rows: OutstandingPaymentRow[]): (string | number)[][] {
-  return rows.map((r, i) => [i + 1, r.student, r.matric_no ?? r.admission_no ?? "", r.faculty ?? r.faculty_code ?? "", r.department ?? r.dept_code ?? "", r.programme ?? r.programme_code ?? "",
-    r.session, r.semester ?? "", r.reference, r.old_reference ?? "", r.method ?? "", r.paid_at ? whenDay(r.paid_at) : "", num(r.amount), num(r.due), num(r.paid), num(r.owed),
-    PAYMENT_WORDS[r.status]?.[0] ?? r.status, r.verified_by ?? "", r.verified_at ? whenDay(r.verified_at) : "", r.decided_by ?? "", r.decided_at ? whenDay(r.decided_at) : "",
-    r.decision_note ?? r.verify_note ?? "", r.batch_ref ?? ""]);
+  const told = new Set<string>();
+  return rows.map((r, i) => {
+    const first = r.status === "CREDITED" && !told.has(r.student_id);
+    if (first) told.add(r.student_id);
+    return [i + 1, r.student, r.matric_no ?? r.admission_no ?? "", r.faculty ?? r.faculty_code ?? "", r.department ?? r.dept_code ?? "", r.programme ?? r.programme_code ?? "",
+      r.session, r.semester ?? "", r.reference, r.old_reference ?? "", r.method ?? "", r.paid_at ? whenDay(r.paid_at) : "", num(r.amount), num(r.due), num(r.paid), num(r.owed),
+      PAYMENT_WORDS[r.status]?.[0] ?? r.status, r.verified_by ?? "", r.verified_at ? whenDay(r.verified_at) : "", r.decided_by ?? "", r.decided_at ? whenDay(r.decided_at) : "",
+      r.decision_note ?? r.verify_note ?? "", r.batch_ref ?? "",
+      first ? (r.applied_to ?? "").replace(/NGN /g, "₦") : "", first && r.on_wallet != null ? num(r.on_wallet) : "", first && r.past_owed != null ? num(r.past_owed) : ""];
+  });
 }
 
 /** one student's legacy picture, as /students/{id} returns it */

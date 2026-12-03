@@ -427,6 +427,37 @@ class HistoricalFeesController {
                 .param("grad", blank(graduation), Types.VARCHAR).param("fin", fin, Types.VARCHAR).param("flt", flt, Types.VARCHAR).param("q", q, Types.VARCHAR);
     }
 
+    /** V795: the student's wallet balance and, for each session the account shows owed, what of the wallet may pay it (least of the session's
+     *  balance and the money finance.wallet_usable says may pay that session) — read only when the wallet holds money */
+    private Map<String, Object> walletOf(UUID id, Map<String, Object> st, List<Map<String, Object>> periods) {
+        Map<String, Object> w = new LinkedHashMap<>();
+        BigDecimal balance = jdbc.sql("SELECT finance.wallet_balance(:s)").param("s", id).query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);
+        w.put("balance", balance);
+        w.put("number", st.get("matric_no") != null ? st.get("matric_no") : st.get("admission_no"));
+        Map<String, BigDecimal> owed = new LinkedHashMap<>();
+        for (Map<String, Object> p : periods == null ? List.<Map<String, Object>>of() : periods) {
+            Object o = p.get("outstanding");
+            BigDecimal b = o == null ? BigDecimal.ZERO : new BigDecimal(String.valueOf(o));
+            if (b.signum() > 0) owed.merge(String.valueOf(p.get("session")), b, BigDecimal::add);
+        }
+        Map<String, BigDecimal> usable = new LinkedHashMap<>();
+        if (balance.compareTo(new BigDecimal("0.01")) >= 0 && !owed.isEmpty()) {
+            // finance.wallet_usable_by_session: what the wallet may pay of each session named, each figure standing alone
+            for (Map<String, Object> r : jdbc.sql("SELECT session, usable FROM finance.wallet_usable_by_session(:s, string_to_array(:n, ','))")
+                    .param("s", id).param("n", String.join(",", owed.keySet())).query().listOfRows()) {
+                String ses = String.valueOf(r.get("session"));
+                BigDecimal may = r.get("usable") == null ? BigDecimal.ZERO : new BigDecimal(String.valueOf(r.get("usable")));
+                usable.put(ses, may.max(BigDecimal.ZERO).min(owed.getOrDefault(ses, BigDecimal.ZERO)));
+            }
+        }
+        w.put("usable", usable);
+        // V795 (W27): whether the office may open the NELFUND desk's lookup (the School of Postgraduate Studies' offices read this account
+        // but not that desk), and whether the account owes anything now (the line says so when it does not)
+        w.put("lookUp", !pgOnly());
+        w.put("owing", !owed.isEmpty());
+        return w;
+    }
+
     /** a student's historical account, live: the periods, the session totals, the assessments with their timeline, the payments, the
      *  corrections, the old-portal numbers, the final clearance */
     @GetMapping("/students/{id}")
@@ -485,6 +516,9 @@ class HistoricalFeesController {
             // V665: payments outside school fees in a session the student owes, for the Bursary to look at
             out.put("otherPayments", jdbc.sql("SELECT o.* FROM finance.historical_other_payments(ARRAY[CAST(:id AS uuid)]) o ORDER BY o.session, o.confirmed_at")
                     .param("id", id).query().listOfRows());
+            // V795: the student's wallet and what of it may pay each session owed here — the wallet's own rows only (finance.wallet_usable,
+            // per owing session), so the officer sees money that could settle these sessions before asking the student to pay
+            out.put("wallet", walletOf(id, st, (List<Map<String, Object>>) out.get("periods")));
         }
         out.put("waivers", jdbc.sql("""
                 SELECT w.id, w.reference, w.session, w.semester, w.kind, w.amount, w.reason, w.authority, w.state, w.created_at, w.created_office,

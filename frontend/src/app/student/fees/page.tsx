@@ -12,6 +12,7 @@ import type { MyArchive } from "@/lib/payment-archive";
 import { HistoricalFeesStudent, type HistoricalFees } from "./HistoricalFeesStudent";
 import type { OutstandingFees } from "@/lib/outstanding-fees";
 import { OutstandingFeesCard } from "../OutstandingFees";
+import { outstandingOwed } from "@/lib/wallet-past";
 
 /** s/fees — the charge computed from the schedule, the payments, and what the scheme releases */
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -30,13 +31,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     api<MyArchive[]>("/api/v1/me/payment-archives"),   // V670: payments on this account archived for review by the Bursary
     api<OutstandingFees>("/api/v1/me/outstanding-fees"),   // V720: every outstanding fee of the record, past and current, each payable
   ]);
+  // V795 (review W26): the own-money note reads the student's current session and what it and the past sessions owe now
+  const owedNow = outstanding.ok ? outstandingOwed(outstanding.data) : null;
+  const ownFacts = outstanding.ok && owedNow ? { currentSession: outstanding.data.session, currentOwed: owedNow.current, pastOwed: owedNow.past,
+    windowOpen: outstanding.data.windowOpen, onlinePayment: outstanding.data.onlinePayment } : null;
   return (
     <Shell route="s/fees" me={loaded.me} sub={`${fees.ok ? fees.data.session : session} session`}>
       {archives.ok ? <PaymentsUnderReview items={archives.data} /> : null}
       {corrections.ok ? <PaymentCorrections items={corrections.data} /> : null}
       {outstanding.ok ? <OutstandingFeesCard data={outstanding.data} generatedBy={loaded.me?.name ?? null} /> : null}
       {historical.ok && historical.data.periods.length ? <HistoricalFeesStudent data={historical.data} /> : null}
-      {fees.ok ? <FeesScreen s={loaded.student} fees={fees.data} paid={typeof q.paid === "string" ? q.paid : null} /> : <ProblemNotice problem={fees.problem} />}
+      {fees.ok ? <FeesScreen s={loaded.student} fees={fees.data} paid={typeof q.paid === "string" ? q.paid : null}
+        ownFacts={ownFacts} /> : <ProblemNotice problem={fees.problem} />}
     </Shell>
   );
 }

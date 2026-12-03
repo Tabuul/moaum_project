@@ -1,6 +1,7 @@
 /** Every outstanding school fee of a student's record (V720): the past sessions and semesters as the historical engine assesses
  *  them, the current session as the fees position reads it — one list from GET /api/v1/me/outstanding-fees — with the words the
  *  dashboard shows for each status, the summary, and the report rows. */
+import type { OutstandingWallet } from "./wallet-past.ts";
 
 export type Money = number | string;
 export type OutstandingStatus = "UNPAID" | "PARTIALLY_PAID" | "PAYMENT_PENDING" | "PAID" | "CREDIT" | "BEING_ASSESSED";
@@ -52,6 +53,8 @@ export interface OutstandingFees {
   rows: OutstandingRow[];
   summary: OutstandingSummary;
   reference?: string;
+  /** V795: what of the wallet one press would apply to each owed session, what stops it, and what Apply to all would apply at most */
+  wallet?: OutstandingWallet | null;
 }
 
 export const STATUS_WORDS: Record<OutstandingStatus, [string, Tone]> = {

@@ -25,6 +25,129 @@ class WalletRepository {
         return jdbc.sql("SELECT policy.university_current_session()").query(String.class).optional().orElseGet(Sessions::byDate);
     }
 
+    /** V795: the session the student stands in on their own calendar (people.student_current_session: a postgraduate student's School of
+     *  Postgraduate Studies session, a CCE student's Centre session, an MBBS student's own), the University's when it names none */
+    String studentSession(UUID student) {
+        return jdbc.sql("SELECT people.student_current_session(:s)").param("s", student).query(String.class).optional().orElseGet(this::currentSession);
+    }
+
+    /* ── V795: wallet money settles the outstanding school fees of past sessions ── */
+
+    /** V795: each session the historical account says is owed, oldest first, with what the wallet may pay of it and what stops it now
+     *  (finance.wallet_past_payable: one historical_account read — a page open, never a list). V795 (W30): given the page's session, its row
+     *  is there whenever it is on the account, owed or not ({@code periods} > 0) — the page
+     *  reads whether its session is paid through the historical account from this one read; {@code bursary_payable}: the Bursary's door may */
+    List<Map<String, Object>> pastPayable(UUID student, String session) {
+        return jdbc.sql("SELECT session, owed, usable, payable, bursary_payable, block, periods FROM finance.wallet_past_payable(:s, :n)")
+                .param("s", student).param("n", session, Types.VARCHAR).query().listOfRows();
+    }
+
+    /** V795: the wallet's money that may pay one session's school fees, source by source (finance.wallet_usable), with what it holds and why a
+     *  source gives less */
+    List<Map<String, Object>> usable(UUID student, String session) {
+        return jdbc.sql("SELECT source_code, source_name, nature, available, usable, why_not FROM finance.wallet_usable(:s, :n)")
+                .param("s", student).param("n", session).query().listOfRows();
+    }
+
+    /** V795 (W15): whether a payment of the session's school fees is on its way (finance.wallet_payment_on_its_way) */
+    boolean paymentOnItsWay(UUID student, String session) {
+        return Boolean.TRUE.equals(jdbc.sql("SELECT finance.wallet_payment_on_its_way(:s, :n)").param("s", student).param("n", session)
+                .query(Boolean.class).single());
+    }
+
+    /** V795 (W8): the automatic use's switch, its sources ("LEGACY_OUTSTANDING,OVERPAID"), the historical online payment, and whether the
+     *  automatic use reaches this student at all (finance.wallet_past_auto_reach) — one cheap read */
+    Map<String, Object> pastAuto(UUID student) {
+        return jdbc.sql("""
+                SELECT ws.apply_past_auto AS auto, array_to_string(ws.apply_past_sources, ',') AS sources,
+                       coalesce((SELECT h.online_payment FROM finance.historical_setting h WHERE h.id = 1), false) AS online,
+                       finance.wallet_past_auto_reach(:s) AS reach
+                  FROM finance.wallet_setting ws WHERE ws.one
+                """).param("s", student).query().listOfRows().stream().findFirst().orElse(Map.of());
+    }
+
+    /** V795 (W10): the student's historical summary worked out again after a wallet payment of past fees committed */
+    Integer pastRefresh(UUID student) {
+        return jdbc.sql("SELECT finance.wallet_past_refresh(:s)").param("s", student).query(Integer.class).single();
+    }
+
+    /** V795 (W7): what a wallet payment of the current session applied — the confirmed reference's amount — and its split by source */
+    Map<String, Object> appliedOf(String reference) {
+        return jdbc.sql("""
+                SELECT r.amount,
+                       (SELECT string_agg(x.source_code || ' ' || to_char(x.amount, 'FM999999999990.00'), '; ' ORDER BY x.source_code)
+                          FROM (SELECT e.source_code, sum(e.amount) AS amount FROM finance.wallet_entry e
+                                 WHERE e.reference = r.reference AND e.kind = 'APPLIED' GROUP BY e.source_code) x) AS split
+                  FROM finance.payment_reference r WHERE r.reference = :r
+                """).param("r", reference).query().listOfRows().stream().findFirst().orElse(Map.of());
+    }
+
+    /** V795 (W3): the school-fee payments received after the wallet had paid their session (finance.wallet_retired_payment), open first */
+    List<Map<String, Object>> latePayments(boolean openOnly) {
+        return jdbc.sql("""
+                SELECT t.id, t.reference, t.student_id AS "studentId", coalesce(s.matric_no, s.admission_no) AS number,
+                       s.surname || ', ' || s.other_names AS name, t.session, t.amount, t.credit, t.wallet_references AS "walletReferences",
+                       t.found_at AS "foundAt", t.settled_at AS "settledAt", t.settled_by AS "settledBy", t.settled_office AS "settledOffice",
+                       t.settle_note AS "settleNote"
+                  FROM finance.wallet_retired_payment t LEFT JOIN people.student s ON s.id = t.student_id
+                 WHERE NOT :open OR t.settled_at IS NULL
+                 ORDER BY t.settled_at IS NOT NULL, t.found_at DESC
+                 LIMIT 500
+                """).param("open", openOnly).query().listOfRows().stream().map(WalletRepository::withArrays).toList();
+    }
+
+    Map<String, Object> latePayment(UUID id) {
+        return jdbc.sql("""
+                SELECT t.id, t.reference, t.student_id AS "studentId", coalesce(s.matric_no, s.admission_no) AS number,
+                       s.surname || ', ' || s.other_names AS name, t.session, t.amount, t.credit, t.wallet_references AS "walletReferences",
+                       t.found_at AS "foundAt", t.settled_at AS "settledAt", t.settled_by AS "settledBy", t.settled_office AS "settledOffice",
+                       t.settle_note AS "settleNote"
+                  FROM finance.wallet_retired_payment t LEFT JOIN people.student s ON s.id = t.student_id
+                 WHERE t.id = :id
+                """).param("id", id).query().listOfRows().stream().map(WalletRepository::withArrays).findFirst().orElseThrow();
+    }
+
+    boolean latePaymentExists(UUID id) {
+        return Boolean.TRUE.equals(jdbc.sql("SELECT EXISTS (SELECT 1 FROM finance.wallet_retired_payment WHERE id = :id)").param("id", id).query(Boolean.class).single());
+    }
+
+    void settleLatePayment(UUID id, String note) {
+        jdbc.sql("SELECT (finance.wallet_retired_payment_settle(:id, :n)).id").param("id", id).param("n", note, Types.VARCHAR).query().listOfRows();
+    }
+
+    /** a text[] column as a JSON list */
+    private static Map<String, Object> withArrays(Map<String, Object> row) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>(row);
+        if (m.get("walletReferences") instanceof java.sql.Array a) {
+            try {
+                m.put("walletReferences", List.of((Object[]) a.getArray()));
+            } catch (java.sql.SQLException e) {
+                m.put("walletReferences", List.of());
+            }
+        }
+        return m;
+    }
+
+    /** V795: the Bursary's door — the wallet applied to a past session's school fees by one officer, with a reason
+     *  (finance.apply_wallet_outstanding, 'BURSARY'): what was applied, the reference, its receipt, what the session still owes */
+    Map<String, Object> applyPast(UUID student, String session, BigDecimal amount, String reason) {
+        return jdbc.sql("SELECT applied, reference, receipt_no, outstanding_left, split FROM finance.apply_wallet_outstanding(:s, :n, :a, 'BURSARY', :r)")
+                .param("s", student).param("n", session).param("a", amount, Types.NUMERIC).param("r", reason).query().singleRow();
+    }
+
+    /** V795: the dashboards' tile — the students whose own money sits on the wallet while the historical summary says past fees are owed, and
+     *  what the wallet has paid of past sessions' fees (finance.wallet_past_figures: one grouped pass), with the Bursar's switch */
+    Map<String, Object> pastFigures() {
+        return jdbc.sql("""
+                SELECT f.holders, f.own_money, f.applied_past, f.applied_payments, f.applied_students, f.stale_holders, f.auto_money,
+                       (SELECT apply_past_auto FROM finance.wallet_setting WHERE one) AS auto_apply,
+                       (SELECT array_to_string(apply_past_sources, ',') FROM finance.wallet_setting WHERE one) AS auto_sources,
+                       coalesce((SELECT h.online_payment FROM finance.historical_setting h WHERE h.id = 1), false) AS online_payment,
+                       (SELECT count(*)::int FROM finance.wallet_retired_payment t WHERE t.settled_at IS NULL) AS late_payments
+                  FROM finance.wallet_past_figures() f
+                """).query().singleRow();
+    }
+
     /* ── the student ── */
 
     BigDecimal balance(UUID student) {
@@ -50,13 +173,26 @@ class WalletRepository {
     }
 
     /** V327: the policy the Bursar keeps */
+    /** V795: and the automatic use of the student's own money on past fees — the switch and the sources it may use */
+    private static final String POLICY_COLUMNS = "apply_order::text AS apply_order, topup_over_shortfall, refund_natures::text AS refund_natures, "
+            + "apply_past_auto, apply_past_sources::text AS apply_past_sources, updated_at, updated_office, "
+            // V795 (W8): the historical fees' online payment, which stops the student's press and the automatic use (read here, set on its desk)
+            + "coalesce((SELECT h.online_payment FROM finance.historical_setting h WHERE h.id = 1), false) AS online_payment";
+
     Map<String, Object> policy() {
-        return jdbc.sql("SELECT apply_order::text AS apply_order, topup_over_shortfall, refund_natures::text AS refund_natures, updated_at, updated_office FROM finance.wallet_setting WHERE one").query().singleRow();
+        return jdbc.sql("SELECT " + POLICY_COLUMNS + " FROM finance.wallet_setting WHERE one").query().singleRow();
     }
 
     Map<String, Object> setPolicy(String order, Boolean over, String refund) {
-        return jdbc.sql("SELECT apply_order::text AS apply_order, topup_over_shortfall, refund_natures::text AS refund_natures, updated_at, updated_office FROM finance.set_wallet_policy(CASE WHEN :o::text IS NULL THEN NULL ELSE string_to_array(:o, ',') END, :v, CASE WHEN :r::text IS NULL THEN NULL ELSE string_to_array(:r, ',') END)")
+        return jdbc.sql("SELECT " + POLICY_COLUMNS + " FROM finance.set_wallet_policy(CASE WHEN :o::text IS NULL THEN NULL ELSE string_to_array(:o, ',') END, :v, CASE WHEN :r::text IS NULL THEN NULL ELSE string_to_array(:r, ',') END)")
                 .param("o", order, Types.VARCHAR).param("v", over, Types.BOOLEAN).param("r", refund, Types.VARCHAR).query().singleRow();
+    }
+
+    /** V795: the Bursar turns the automatic use of the student's own money on past fees on or off, and names its sources (of LEGACY_OUTSTANDING
+     *  and OVERPAID; null leaves either as it is: finance.set_wallet_past_policy) */
+    Map<String, Object> setPastPolicy(Boolean on, String sources) {
+        return jdbc.sql("SELECT " + POLICY_COLUMNS + " FROM finance.set_wallet_past_policy(:on, CASE WHEN :src::text IS NULL THEN NULL ELSE string_to_array(:src, ',') END)")
+                .param("on", on, Types.BOOLEAN).param("src", sources, Types.VARCHAR).query().singleRow();
     }
 
     /** V327: the Bursary's figures over the funded population of a session */
@@ -134,6 +270,18 @@ class WalletRepository {
 
     Map<String, Object> eligibility(UUID student, String session) {
         return jdbc.sql("SELECT * FROM finance.withdrawal_eligibility(:s, :n)").param("s", student).param("n", session).query().singleRow();
+    }
+
+    /** V795: the refund's eligibility given what the historical account owes before the session (read once by the page, wallet_past_payable) */
+    Map<String, Object> eligibilityWith(UUID student, String session, BigDecimal pastOwed, List<String> pastSessions) {
+        return jdbc.sql("SELECT * FROM finance.withdrawal_eligibility_with(:s, :n, :o, string_to_array(:ps, ','))").param("s", student).param("n", session)
+                .param("o", pastOwed).param("ps", String.join(",", pastSessions)).query().singleRow();
+    }
+
+    /** V795: what each source may give back as a refund now, given what the historical account owes before the session */
+    List<Map<String, Object>> withdrawalSourcesWith(UUID student, String session, BigDecimal pastOwed, List<String> pastSessions) {
+        return jdbc.sql("SELECT source_code AS code, source_name AS name, nature, refundable FROM finance.withdrawal_sources_with(:s, :n, :o, string_to_array(:ps, ','))")
+                .param("s", student).param("n", session).param("o", pastOwed).param("ps", String.join(",", pastSessions)).query().listOfRows();
     }
 
     /** V781: what each source of the wallet may give back as a refund now — the page's figure for each, which the server never exceeds

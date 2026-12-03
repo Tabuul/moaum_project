@@ -55,7 +55,10 @@ paid from the old wallet with no top-up on file — counted on the desk, never c
    index on the credit. The student is told (`LEGACY_WALLET_POSTED`).
 5. The student **applies it to the session's fees** on the wallet page, wholly or in part, exactly as any wallet money: one
    school-fees reference confirmed from the wallet (channel `NELFUND wallet`), the shortfall paid through the gateway. The fee
-   position, the clearances and the examination card read it as paid.
+   position, the clearances and the examination card read it as paid. From V795 it also pays the fees owed for **earlier
+   sessions**, as the historical account states them, oldest first: the student presses Apply among *Fees owed from earlier
+   sessions* or *Use my wallet* on the outstanding fees card, or the Students Account Officer or the Bursar applies it with a reason
+   (§9). It is never applied automatically.
 
 **Reports.** Excel and PDF with S/N first (the brief's §54 columns); the figures; the batches. The full record's Fees and payments
 tab shows the old wallet: topped up, paid from it, balance, posted, applied, left.
@@ -150,3 +153,25 @@ V625) are two sources of one wallet and stay apart. This desk is unchanged. What
 - Its statement line is plain: "Overpaid school fees of {session} credited to your wallet ({reference})", with no officer and no
   evidence. The migration made the notes already on wallets plain (the evidence stays on the request).
 - The student applies it on the Wallet page exactly as any wallet money (Apply), or asks there for it as a refund of that source.
+  From V795 it also pays fees owed for earlier sessions, and the portal applies it to them on its own while the Bursar's automatic
+  use is on, for a student in study, on probation or graduated (§9). For a past session, the part a decision above the excess keeps
+  back for the current session is never spent, by this source or another on the same wallet.
+
+## 9. Fees owed from earlier sessions (V795)
+
+*1 December 2026.* The old e-wallet's credit is the student's own money, and from V795 it pays the school fees owed for past sessions
+as well as the current session's (`docs/wallet-pays-outstanding-fees.md`):
+
+- **Past sessions, oldest first,** on the historical account's figure: a payment `School fees <S> (historical)` on the channel
+  `NELFUND wallet`, one APPLIED entry of source `LEGACY_WALLET` (after any old-portal outstanding fees payment and overpaid school
+  fees on the same wallet, before a top-up). The ledger is the same as for the current session: Dr 2100 / Cr school fees, tagged with
+  the past session.
+- **Never automatic.** The portal's automatic use applies only old-portal outstanding fees payments and overpaid school fees; the old
+  e-wallet's money is applied when the student presses Apply or the Bursary applies it from *Look up a student's wallet*.
+- **Refundable from any session's page.** `LEGACY_WALLET` money is counted over every session for a refund (as overpaid school fees
+  are since V781), once the student's current session is paid and the historical account owes nothing for any session, whichever
+  session's page asks (the owner's Q7 as given; the approval checks again); before V795 the page saw only the money of its own
+  session. A refund is asked on a session of the calendar (`WALLET_REFUND_SESSION` otherwise).
+- **Not reset.** A wallet holding a `LEGACY_WALLET` credit is not reset (`WALLET_RESET_LEGACY`): the reset would delete the credit and
+  the balance would read unposted and could be posted again. The notice `LEGACY_WALLET_POSTED` says the money may pay fees owed from
+  earlier sessions too, where the University has not reworded it.

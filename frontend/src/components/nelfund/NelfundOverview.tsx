@@ -1,7 +1,8 @@
 "use client";
 /** The Bursary's NELFUND questions answered for a session (V327): received, funded, applied, remaining, refundable, refunds by state,
  *  the old portal's money posted or waiting, who is short and by how much — and the one policy the Bursar keeps: the order the sources
- *  settle a charge in, whether a top-up may exceed the shortfall, which natures may be refunded. */
+ *  settle a charge in, whether a top-up may exceed the shortfall, which natures may be refunded.
+ *  V795: and whether the portal applies students' own money to fees owed from earlier sessions on its own (absent on an older answer). */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { reasonHeader } from "@/lib/reason";
@@ -10,6 +11,7 @@ import { Btn, KvGrid, Note, Panel, PBody, Pil, Tiles } from "@/components/proto/
 import { Field, money } from "@/components/proto/blocks";
 import type { Problem } from "@/lib/api";
 import type { NelfundFigures, WalletPolicy } from "@/lib/wallet";
+import { AUTO_SOURCE_CHOICES, AUTO_SOURCE_OFFICE_WORDS, autoPolicyWords, pastPolicyProblem, sourceList } from "@/lib/wallet-past";
 
 const NAT: Record<string, string> = { LOAN: "Loans (NELFUND)", GRANT: "Grants (scholarships, sponsors)", SELF: "The student's own money" };
 const parseArr = (s: string | null | undefined): string[] => (s ?? "").replace(/[{}"]/g, "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -21,14 +23,19 @@ export function NelfundOverview({ figures, policy, session, canSet, onStudents }
   const [order, setOrder] = useState<string[]>(parseArr(policy.apply_order));
   const [over, setOver] = useState<boolean>(policy.topup_over_shortfall);
   const [refund, setRefund] = useState<string[]>(parseArr(policy.refund_natures));
+  // V795: the automatic use of own money on past fees; null when the API does not state it (then nothing is sent)
+  const autoKnown = typeof policy.apply_past_auto === "boolean";
+  const [auto, setAuto] = useState<boolean>(policy.apply_past_auto === true);
+  const [pastSources, setPastSources] = useState<string[]>(sourceList(policy.apply_past_sources));
+  const pastProblem = autoKnown ? pastPolicyProblem(auto, pastSources) : null;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
 
   async function save() {
     setBusy(true); setProblem(null);
     try {
-      const r = await fetch("/api/bff/api/v1/nelfund/policy", { method: "PUT", headers: { "Content-Type": "application/json", "X-Reason": reasonHeader("Wallet policy set: the order sources settle a charge, top-up above the shortfall, refundable natures") },
-        body: JSON.stringify({ applyOrder: order, topupOverShortfall: over, refundNatures: refund }) });
+      const r = await fetch("/api/bff/api/v1/nelfund/policy", { method: "PUT", headers: { "Content-Type": "application/json", "X-Reason": reasonHeader(`Wallet policy set: the order sources settle a charge, top-up above the shortfall, refundable natures${autoKnown ? `, own money applied to past fees ${auto ? "automatically" : "only on Apply"}` : ""}`) },
+        body: JSON.stringify({ applyOrder: order, topupOverShortfall: over, refundNatures: refund, ...(autoKnown ? { applyPastAuto: auto, applyPastSources: pastSources } : {}) }) });
       const j = await r.json().catch(() => null);
       if (!r.ok) { setProblem(j ?? { status: r.status, title: r.statusText }); notifyProblem(j ?? { status: r.status, title: r.statusText }); return; }
       notify("Wallet policy saved"); router.refresh();
@@ -89,7 +96,21 @@ export function NelfundOverview({ figures, policy, session, canSet, onStudents }
                 {(["LOAN", "SELF"] as const).map((k) => <label key={k} className="row row--inline row--tight"><input type="checkbox" disabled={!canSet} checked={refund.includes(k)} onChange={(e) => setRefund(e.target.checked ? [...refund, k] : refund.filter((x) => x !== k))} /> {NAT[k]}</label>)}
               </span>
             </Field>
-            {canSet ? <Btn kind="primary" disabled={busy} onClick={() => void save()}>Save the policy</Btn> : <div className="sub2">The Bursar sets the policy.</div>}
+            {autoKnown ? (
+              <Field id="wp-past" label="Students' own money on fees owed from earlier sessions" hint={pastProblem ?? autoPolicyWords(auto, pastSources, policy.onlinePayment ?? policy.online_payment)}>
+                <select id="wp-past" className="ctl" value={auto ? "auto" : "press"} disabled={!canSet} onChange={(e) => setAuto(e.target.value === "auto")}>
+                  <option value="auto">Applied automatically, oldest session first</option>
+                  <option value="press">Applied only when the student or the Bursary presses Apply</option>
+                </select>
+                {auto ? (
+                  <span className="row row--inline row--tight mt-1" style={{ flexWrap: "wrap" }}>
+                    {AUTO_SOURCE_CHOICES.map((k) => <label key={k} className="row row--inline row--tight"><input type="checkbox" disabled={!canSet} checked={pastSources.includes(k)}
+                      onChange={(e) => setPastSources(e.target.checked ? [...pastSources, k] : pastSources.filter((x) => x !== k))} /> {AUTO_SOURCE_OFFICE_WORDS[k]}</label>)}
+                  </span>
+                ) : null}
+              </Field>
+            ) : null}
+            {canSet ? <Btn kind="primary" disabled={busy || pastProblem !== null} onClick={() => void save()}>Save the policy</Btn> : <div className="sub2">The Bursar sets the policy.</div>}
           </PBody>
         </Panel>
       </div>

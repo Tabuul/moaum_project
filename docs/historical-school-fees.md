@@ -140,7 +140,13 @@ out again:
   before they read, which works out the stale students first, then up to the rest of the 500 graduates with no summary;
 - for the student, when an assessment is saved or decided, and when an officer opens the student's account;
 - for everyone, on demand: "Work out every graduate", or `finance.historical_refresh(NULL)` — needed after a past session's fee
-  lines change, which nothing marks stale.
+  lines change, which nothing marks stale for the desk;
+- from V795, for the students holding their own money on the wallet (the wallet's automatic use and the Bursary's wallet figures read
+  this summary): marked when a school-fee line of a session up to the current one is stated, changed or ended
+  (`trg_wallet_past_fee_lines_*`), when own money is credited to the wallet (`trg_wallet_past_stale`), and once as V795 was applied;
+  a student of the population whose confirmed school-fee record is deleted (the old fees reset) is marked too
+  (`trg_historical_stale_payment_del`);
+  and the student's summary is worked out again after a wallet payment of past fees commits (`finance.wallet_past_refresh`).
 
 On the live-shaped copy, 5,000 graduates are worked out in about 2.7 s; a read that picks up 500 new graduates adds about 0.3 s,
 and one with nothing to pick up 15–45 ms.
@@ -235,3 +241,47 @@ their current one is **listed and never decided there** (hold `PAST_SESSION`: "N
 read as the student stands today"), and what a graduate paid above a charge that no longer applies is held `CLOSED_FOR_FEES`
 ("Graduated: nothing is charged for this session — refund the payment on Refunds & Credits"). This account is the reader of a past
 session; deciding a past session's excess from it is not part of V781.
+
+## The wallet pays a session on this account (V795)
+
+*1 December 2026.* Money on a student's wallet pays what this account says a past session owes (`docs/wallet-pays-outstanding-fees.md`).
+The wallet's door, `finance.apply_wallet_outstanding`, is beside `finance.historical_reference`, not through it: it reads the session's
+`sum(outstanding)` under the student's locks (`finance.historical_session_owed`), never pays more, writes a payment of the same purpose
+(`School fees <S> (historical)`) confirmed at once on the channel `NELFUND wallet`, and the account allocates it first semester first as
+it allocates any payment of the session. It retires the session's open references first, so a reference the graduate might still pay at
+the bank is never confirmed beside it, and it waits while a payment of the session is on its way. What changes on this desk:
+
+- **The Bursar's online-payment switch** (`online_payment` off: settled with the Bursary) stops the student's wallet press and the
+  automatic use as it stops the gateway door; the Bursary's own door on the NELFUND desk still applies the wallet.
+- **A session under review is not paid from the wallet:** payment evidence open, a school-fees payment archived and not settled, an
+  assessment in draft, awaiting the Bursar or returned for correction, a waiver awaiting the Bursar, a period the account says
+  requires review; and from the review of V795, a reallocation or a swap of a payment of the session open, evidence verified against a
+  payment that does not yet count, the old portal's records of the session being reloaded after a reset, an old-portal OUTSTANDING
+  FEES payment of the session still on the legacy desk, or a payment received twice held for the Bursary. Once the review ends, the
+  wallet pays it.
+- **A payment on its way** stops the wallet while the gateway sweep still asks about it, or within the hanging desk's abandon hours
+  (24 by default), and while a bank-branch claim or a PAYDirect notification stands.
+- **The pay door and the wallet.** `finance.historical_reference` takes the session's overpay lock first, so a reference is never drawn
+  beside a wallet payment in flight. An open reference is listed for the student only while its session owes on this account and it
+  is not above what is owed. The checkout, the WebPAY start page and the PAYDirect validation refuse a stale one
+  (`finance.historical_reference_check`, `HFA_REFERENCE_STALE`).
+- **Payment under review** (`finance.historical_review`, read by a student's account here and by the student's outstanding fees card)
+  is no longer set by an old-portal OUTSTANDING FEES payment the Bursary has credited to the wallet: that money is the wallet's, and
+  pays the session from there. The account's payments outside school fees still list it.
+- **A student's account** (`GET /api/v1/finance/historical/students/{id}`, `wallet`) says what is on the wallet and what of it may pay
+  each owing session ("₦X on the wallet, usable for these sessions: …"; "none of it may pay the sessions owed now"; or, when the account
+  owes nothing (`owing` false), "this account owes nothing for any session"). **Look up the wallet** opens the NELFUND desk's lookup on
+  the student, where the Students Account Officer or the Bursar applies it with a reason; it is shown only to an office the lookup
+  admits (`lookUp`), not to the School of Postgraduate Studies' offices, which read this account but not that desk.
+- **The confirmation notice** of a historical payment (the wallet's and the gateway's) says what remains for the session from this
+  account, never "settled in full" from today's position. A gateway or bank payment confirmed after the wallet paid its session,
+  leaving the session in credit here, says the Bursary refunds what was paid twice, and is held for the Bursary
+  (`finance.wallet_retired_payment`).
+- **The wallet refund's arrears test** is what this account owes for every session on it, whichever session's page asks (it was
+  `position.has_arrears`), and the student's current session must be paid first.
+- **The automatic use** finds its students from this account's summary (`historical_summary.outstanding > 0`, or a student marked stale)
+  and pays each one's past sessions from their old-portal outstanding fees payments and overpaid school fees, while the Bursar's switch
+  is on and historical fees are paid online: one session a transaction, strictly oldest first (it waits on a held oldest session). It
+  reaches only the population this summary is kept for. A wallet payment marks the student stale, as every payment does; after the
+  payment commits, the API works the student's summary out again (`finance.wallet_past_refresh`: the stale row's lock, then
+  `finance.historical_refresh`), so a student the wallet has paid is no longer listed by the job or counted owing on the desks.

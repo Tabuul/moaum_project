@@ -1,7 +1,11 @@
 "use client";
 
-/** tNelfund, tNelMatch, tNelStatus — proto/part37, part49: remittances split against the register, suspense that is owned, the Fund's decisions. */
-import { useState } from "react";
+/** tNelfund, tNelMatch, tNelStatus — proto/part37, part49: remittances split against the register, suspense that is owned, the Fund's decisions.
+ *  V795: the lookup shows the fees a student owes from earlier sessions and what the wallet may pay each; the Students Account Officer
+ *  and the Bursar apply it (one officer, a reason, a confirmation naming the session, the amount and the money). ?number= opens it.
+ *  V795 review: "Stops it" in the office's words; the automatic use as it stands for the student; the page's session on the historical
+ *  account shown once; a refused Apply looks the student up again (the figures moved). */
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryNav } from "@/lib/query-nav";
 import type { Problem } from "@/lib/api";
@@ -17,17 +21,23 @@ import { Btn, LinkBtn, Note, Panel, PBody, Pil, Tabs, Tiles, Two } from "@/compo
 import { DTable } from "@/components/proto/DTable";
 import { Field, day, money } from "@/components/proto/blocks";
 import { ProblemNotice } from "@/components/ProblemNotice";
+import { appliedWords, autoPill, bursaryApplyProblem, bursaryConfirmWords, bursaryMayApply, heldSources, lookupSessionOnAccount, officeStopsWords, oldestFirst, splitWords,
+  type Applied, type PastFees, type WalletSource } from "@/lib/wallet-past";
 
 interface LedgerEntry { id: string; at: string; session: string; kind: string; amount: number; reference: string | null; note: string | null; balance: number }
-interface StudentLedger { student: { name: string; number: string; matric_no: string | null; admission_no: string | null; status: string }; session: string; balance: number; statement: LedgerEntry[]; position: { balance: number; paid_in_full: boolean } }
+interface StudentLedger { student: { name: string; number: string; matric_no: string | null; admission_no: string | null; status: string }; session: string; balance: number; statement: LedgerEntry[]; position: { balance: number; paid_in_full: boolean };
+  /** V795: the past sessions owed and what the wallet may pay each; the wallet by source; whether this office may apply it */
+  pastFees?: PastFees | null; balances?: (WalletSource & { held?: number | string })[]; canApplyPast?: boolean }
 
 const LKIND: Record<string, [string, "ok" | "info" | "bad" | "grey"]> = { CREDIT: ["Credit", "ok"], TOPUP: ["Top-up", "ok"], APPLIED: ["Applied to fees", "info"], REVERSED: ["Reversed to source", "bad"], REFUND: ["Withdrawn to bank", "grey"] };
 
 const NAT: Record<string, [string, "ok" | "info" | "grey"]> = { LOAN: ["Loan", "info"], GRANT: ["Grant", "ok"], SELF: ["Own money", "grey"] };
 
-export function Nelfund({ d, report, tab, sessions, actingOffice, figures = null, students = null, legacy = null }: {
+export function Nelfund({ d, report, tab, sessions, actingOffice, figures = null, students = null, legacy = null, lookupNumber = null }: {
   d: NelfundDesk; report: FundingReport | null; tab: string; sessions: string[]; actingOffice: string | null;
   figures?: { figures: NelfundFigures; policy: WalletPolicy } | null; students?: { rows: NelfundStudentRow[]; total: number; page: number; size: number; filter: string; q: string } | null; legacy?: NelfundLegacyPage | null;
+  /** V795: a student's number to look up on opening (a link from the historical fees desk) */
+  lookupNumber?: string | null;
 }) {
   const router = useRouter();
   const queryNav = useQueryNav();
@@ -38,8 +48,10 @@ export function Nelfund({ d, report, tab, sessions, actingOffice, figures = null
   const [said, setSaid] = useState<string | null>(null);
   const [batch, setBatch] = useState({ ref: "", receivedOn: "", note: "", text: "" });
   const [credit, setCredit] = useState({ number: "", amount: "", reason: "", source: "" });
-  const [lookup, setLookup] = useState("");
+  const [lookup, setLookup] = useState(lookupNumber ?? "");
   const [ledger, setLedger] = useState<StudentLedger | null>(null);
+  // V795: the Bursary's door on a past session — the amount (blank: what the wallet may pay) and the reason, per session
+  const [pastForm, setPastForm] = useState<Record<string, { amount: string; reason: string }>>({});
   const [statusText, setStatusText] = useState("");
   const [fix, setFix] = useState<Record<string, { number: string; note: string }>>({});
   const [src, setSrc] = useState({ code: "", name: "", nature: "GRANT", sponsor: "", account: "", note: "", sort: "50" });
@@ -99,11 +111,12 @@ export function Nelfund({ d, report, tab, sessions, actingOffice, figures = null
     }
   }
 
-  async function lookUp(number: string) {
+  /** `keep`: the refusal just shown stays on screen (a look-up again after a refused Apply) */
+  async function lookUp(number: string, keep = false) {
     const n = number.trim();
     if (!n) return;
     setBusy(true);
-    setProblem(null);
+    if (!keep) setProblem(null);
     try {
       const r = await fetch(`/api/bff/api/v1/nelfund/student/statement?number=${encodeURIComponent(n)}&session=${encodeURIComponent(d.session)}`);
       const j = await r.json().catch(() => null);
@@ -111,6 +124,35 @@ export function Nelfund({ d, report, tab, sessions, actingOffice, figures = null
       setLedger(j as StudentLedger);
     } finally {
       setBusy(false);
+    }
+  }
+
+  // V795: a link that names a student opens the lookup on them, once
+  const looked = useRef(false);
+  useEffect(() => {
+    if (looked.current || !lookupNumber) return;
+    looked.current = true;
+    void (async () => { await lookUp(lookupNumber); })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the link is read once, on opening
+  }, [lookupNumber]);
+
+  async function applyPast(session: string, owed: number, usable: number | null) {
+    if (!ledger) return;
+    const f = pastForm[session] ?? { amount: "", reason: "" };
+    const amount = f.amount.trim() ? Number(f.amount) : Math.min(owed, usable ?? 0);
+    const bad = bursaryApplyProblem({ amount, owed, usable, reason: f.reason, session });
+    if (bad) { setProblem({ status: 400, title: bad }); notifyProblem({ status: 400, title: bad }); return; }
+    if (!window.confirm(bursaryConfirmWords(ledger.student.name, session, amount, ledger.balances ?? []))) return;
+    const j = await send("/api/bff/api/v1/nelfund/student/apply-past", { number: ledger.student.number, session, amount, reason: f.reason.trim() },
+      `Wallet applied to the ${session} school fees of ${ledger.student.number}: ${f.reason.trim()}`);
+    if (j) {
+      const a = j.applied as (Applied & { split?: string | null }) | undefined;
+      setSaid(a ? `${ledger.student.name}: ${appliedWords(a, "the")}${splitWords(a.split, ledger.balances ?? []) ? ` ${splitWords(a.split, ledger.balances ?? [])}` : ""}` : `Applied to ${ledger.student.name}'s ${session} school fees.`);
+      setPastForm((x) => ({ ...x, [session]: { amount: "", reason: "" } }));
+      if (j.ledger && typeof j.ledger === "object") setLedger(j.ledger as StudentLedger); else void lookUp(ledger.student.number);
+    } else {
+      // refused: what the wallet may pay or what is owed may have moved (the automatic use, the student's own press): read it again
+      void lookUp(ledger.student.number, true);
     }
   }
 
@@ -212,11 +254,13 @@ export function Nelfund({ d, report, tab, sessions, actingOffice, figures = null
                     <span className="tnum sub2">{ledger.student.number}</span>
                     <Pil kind="grey">{ledger.student.status}</Pil>
                     <span className="sub2">Wallet balance <b className="tnum">{money(Number(ledger.balance))}</b></span>
-                    <span className="sub2">Outstanding for {ledger.session} <b className={`tnum${Number(ledger.position.balance) ? " ink-red" : ""}`}>{money(Number(ledger.position.balance))}</b></span>
+                    {lookupSessionOnAccount(ledger.pastFees, ledger.session)
+                      ? <span className="sub2">Outstanding for {ledger.session}: on the historical account, below</span>
+                      : <span className="sub2">Outstanding for {ledger.session} <b className={`tnum${Number(ledger.position.balance) ? " ink-red" : ""}`}>{money(Number(ledger.position.balance))}</b></span>}
                     {bursary ? (
                       <Btn kind="ghost" disabled={busy} onClick={async () => {
                         const who = ledger.student.number;
-                        if (!window.confirm(`Wipe ${ledger.student.name}'s wallet to zero?\n\nEvery credit, top-up, applied entry and withdrawal is deleted and the balance starts afresh. This cannot be undone.`)) return;
+                        if (!window.confirm(`Wipe ${ledger.student.name}'s wallet to zero?\n\nEvery credit, top-up, applied entry and withdrawal is deleted and the balance starts afresh. This cannot be undone.\n\nA wallet whose money paid school fees that stand, or that holds money of the old portal, is not reset: the portal refuses it.`)) return;
                         const why = window.prompt("Why is the wallet being reset? It goes on the record.");
                         if (!why || !why.trim()) return;
                         const j = await send("/api/bff/api/v1/nelfund/reset", { number: who, reason: why.trim() }, `Wallet reset to zero: ${who}`);
@@ -224,6 +268,36 @@ export function Nelfund({ d, report, tab, sessions, actingOffice, figures = null
                       }}>Reset wallet to zero</Btn>
                     ) : null}
                   </div>
+                  {ledger.pastFees && ledger.pastFees.sessions.length ? (
+                    <div className="mb-3">
+                      <div className="row row--base mb-1" style={{ gap: "var(--s-3)", flexWrap: "wrap" }}>
+                        <strong>Fees owed from earlier sessions</strong>
+                        <span className="sub2">{money(Number(ledger.pastFees.owed))} owed on the historical account</span>
+                        {(() => { const pill = autoPill(ledger.pastFees, ledger.pastFees.sessions, ledger.balances ? heldSources(ledger.balances) : null); return pill ? <Pil kind={pill[1]}>{pill[0]}</Pil> : null; })()}
+                      </div>
+                      <DTable cols={["Session|mid", "Owed|num", "Wallet may pay|num", "Stops it", ...(ledger.canApplyPast ? ["Apply the wallet to fees owed|num"] : [])]} rows={oldestFirst(ledger.pastFees.sessions).map((r) => {
+                        const usable = r.usable == null ? null : Number(r.usable);
+                        const f = pastForm[r.session] ?? { amount: "", reason: "" };
+                        const may = bursaryMayApply(r) && (usable ?? 0) >= 0.01;
+                        return [
+                          <b key="s" className="tnum">{r.session}</b>,
+                          <span key="o" className="tnum ink-red">{money(Number(r.owed))}</span>,
+                          <span key="u" className="tnum">{usable == null ? "—" : money(usable)}</span>,
+                          <span key="b" className="sub2">{officeStopsWords(r, ledger.balance)}</span>,
+                          ...(ledger.canApplyPast ? [may ? (
+                            <span key="x" className="row row--tight row--right" style={{ flexWrap: "wrap" }}>
+                              <input className="ctl tnum" style={{ width: 120 }} inputMode="decimal" aria-label={`Amount to apply to ${r.session}`} placeholder={String(Math.min(Number(r.owed), usable ?? 0))}
+                                value={f.amount} onChange={(e) => setPastForm({ ...pastForm, [r.session]: { ...f, amount: e.target.value.replace(/[^0-9.]/g, "") } })} />
+                              <input className="ctl" style={{ width: 220 }} aria-label={`Reason for applying the wallet to ${r.session}`} placeholder="Reason, ten characters or more"
+                                value={f.reason} onChange={(e) => setPastForm({ ...pastForm, [r.session]: { ...f, reason: e.target.value } })} />
+                              <Btn kind="primary" aria-label={`Apply the wallet to ${r.session}`} disabled={busy || f.reason.trim().length < 10} onClick={() => void applyPast(r.session, Number(r.owed), usable)}>Apply</Btn>
+                            </span>
+                          ) : <span key="x" className="sub2">—</span>] : []),
+                        ];
+                      })} />
+                      <div className="sub2 mt-1">Own money pays any session; NELFUND money and a grant only the session they were paid for. No money leaves the University, so one officer applies it, with a reason, and the student is told.</div>
+                    </div>
+                  ) : null}
                   {ledger.statement.length ? (
                     <DTable cols={["Date|mid", "Entry", "Reference|mid", "In|num", "Out|num", "Balance|num"]} rows={ledger.statement.map((e) => [
                       <span className="sub2 tnum" key="d">{day(e.at)}</span>,

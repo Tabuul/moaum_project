@@ -3,9 +3,16 @@
 /** studentWallet — proto/part37.html: every naira to its source (V033, V079, V327). The balance by source — NELFUND available, used,
  *  reserved and refundable; a scholarship or sponsor; the student's own money — the session's fees and what is outstanding, a top-up
  *  only for the shortfall the server itself works out, the statement, applying the wallet to the invoice, and — once the fees are
- *  settled — a refund of the Fund's money that arrived after they were paid, or of the student's own leftover; never a grant. */
+ *  settled — a refund of the Fund's money that arrived after they were paid, or of the student's own leftover; never a grant.
+ *  V795: the fees owed from earlier sessions (the historical account), each with what the wallet may pay it and an Apply, oldest first,
+ *  and Apply to all; the student's own money pays any session, NELFUND and a grant only their own, and the page says so.
+ *  V795 review: the current session's Apply offers and reports only what the wallet may pay this session; a page session on the
+ *  historical account (a graduate's award session) is paid among the rows, never counted twice; a refusal after the figures moved
+ *  reads the page again; the automatic use is promised only where it would apply; the refund's arrears say what the page can do. */
 import { useState } from "react";
 import { topupWord, type RefundSource, type SourceBalance, type StudentWallet } from "@/lib/wallet";
+import { applyAllResultWords, applyAllWords, appliedWords, arrearsAction, autoWords, blockDetail, currentApply, currentAppliedWords, heldSources, notForPastWords, oldestFirst, owedTile,
+  pastApplyAmount, pastPanelTitle, pastRowWords, refreshOnRefusal, refundTitle, splitWords, walletCases, type Applied } from "@/lib/wallet-past";
 import { Btn, KvGrid, LinkBtn, Note, Panel, PBody, Pil, Tiles, Two } from "@/components/proto/ui";
 import { DTable } from "@/components/proto/DTable";
 import { Field } from "@/components/proto/blocks";
@@ -56,7 +63,39 @@ export function Wallet({ w, holder }: { w: StudentWallet; holder?: string | null
   const refundOf = refundSource === "NELFUND" ? "the Fund's money" : refundSource === "OVERPAID" ? "your overpaid school fees" : refundSource === "SELF" ? "your own money" : sourceName(refundSource);
   const overpaid = Number(w.overpaid ?? 0);
   const keptBack = Number(w.overpaidKeptBack ?? 0);
-  const canApply = bal > 0 && owed > 0;
+  // V795 (review W7, W13): the current session's Apply pays what the wallet may pay this session (finance.wallet_usable), never the whole
+  // balance; a page session on the historical account has none (it is paid among the rows below)
+  const cur = currentApply(w);
+  const canApply = cur.can;
+  // V795: the past sessions owed on the historical account, oldest first, each with what the wallet may pay it now
+  const pf = w.pastFees ?? null;
+  const pastRows = oldestFirst(pf?.sessions ?? []);
+  const pastOwed = Number(pf?.owed ?? 0);
+  const cases = walletCases(cur.owed, pf);
+  const tile = owedTile(owed, cur.onAccount, pastRows, w.session);
+  const pastTitle = pastPanelTitle(pastRows, w.session);
+  const anyPress = pastRows.some((r) => pastApplyAmount(r) > 0);
+  const allWords = applyAllWords(pastRows, w.session, cur.owed, canApply, cases.current ? null : pf?.usable);
+  const notForPast = notForPastWords(pf?.notForPast, w.balances);
+  const arrears = arrearsAction(elig, pastRows, w.balance);
+  const [allSaid, setAllSaid] = useState<{ ok: boolean; title: string; text: string } | null>(null);
+
+  async function applyPast(session: string, amount: number) {
+    if (!window.confirm(`Apply ${naira(amount)} of your wallet to your ${session} school fees?\n\nIt is recorded as a payment of that session's fees, with a receipt on your Fees page, and is not undone from here.`)) return;
+    // a refusal that means the figures moved (the automatic use ran, another tab paid) reads the page again, so the next press is true
+    const r = await act(`past:${session}`, "POST", "/me/outstanding-fees/wallet", { session, amount }, `Wallet applied to the ${session} outstanding school fees`, "", { refreshOn: refreshOnRefusal });
+    if (r) { setAllSaid(null); setSaid(r.applied ? appliedWords(r.applied as Applied) : `${naira(amount)} applied to your ${session} school fees.`); }
+  }
+  async function applyAll() {
+    if (!window.confirm("Apply your wallet to every session you owe, the oldest first and this session last?\n\nEach session paid is recorded as a payment of its fees, with a receipt on your Fees page, and is not undone from here.")) return;
+    // any refusal reads the page again: earlier sessions may already stand paid (review W16)
+    const r = await act("past:all", "POST", "/me/outstanding-fees/wallet-all", {}, "Wallet applied to the outstanding school fees, oldest session first", "", { refreshOn: () => true });
+    if (r) { setSaid(null); setAllSaid(applyAllResultWords(r as Parameters<typeof applyAllResultWords>[0])); }
+  }
+  async function applyCurrent() {
+    const r = await act("apply", "POST", "/me/wallet/apply", { session: w.session }, `Wallet applied to the ${w.session} charge`, "", { refreshOn: refreshOnRefusal });
+    if (r) { setAllSaid(null); const from = splitWords(typeof r.split === "string" ? r.split : null, w.balances); setSaid(`${currentAppliedWords(r, w.session)}${from ? ` ${from}` : ""}`); }
+  }
 
   function printStatement() {
     const head = ["S/N", "Date", "Session", "Entry", "Source", "Reference", "In", "Out", "Balance"];
@@ -82,7 +121,7 @@ export function Wallet({ w, holder }: { w: StudentWallet; holder?: string | null
       <Tiles items={[
         ["School fees", naira(w.position.due), null, w.session],
         ["Amount already paid", naira(w.position.paid), null, w.position.paid_in_full ? "Settled in full" : `${w.position.instalments_paid} instalment${w.position.instalments_paid === 1 ? "" : "s"} counted`],
-        ["Outstanding school fees", naira(owed), owed ? "var(--red-ink)" : null, owed ? "Still owed for the session" : "Nothing owing"],
+        ["Outstanding school fees", naira(tile.value), tile.red ? "var(--red-ink)" : null, tile.sub],
         ["NELFUND shortfall", naira(t.shortfall), Number(t.shortfall) ? "var(--red-ink)" : null, Number(t.shortfall) ? "What your funding does not cover" : "Your funding covers what is outstanding"],
       ]} />
       {problem ? <ProblemNotice problem={problem} /> : null}
@@ -101,10 +140,11 @@ export function Wallet({ w, holder }: { w: StudentWallet; holder?: string | null
         </Note>
       ) : null}
       {said ? <Note kind="ok" title={said}>On the record; the receipt is on your Fees page.</Note> : null}
+      {allSaid ? <Note kind={allSaid.ok ? "ok" : "info"} title={allSaid.title}>{allSaid.text}{allSaid.ok ? " The receipts are on your Fees page." : ""}</Note> : null}
       {/* V781: overpaid school fees credited by the Bursary — the student applies them to school fees, or asks for them as a refund */}
       {overpaid > 0 ? (
         <Note kind="ok" title={`${naira(overpaid)} of overpaid school fees is on your wallet`}>
-          Press Apply to use it on your school fees when you owe them and payment is open. You may also ask for it as a refund below once your {w.session} fees are paid.
+          Press Apply to use it on school fees you owe: this session&rsquo;s while payment is open, an earlier session&rsquo;s at any time. You may also ask for it as a refund below once your fees are paid.
           {keptBack >= 1 ? <span className="blk">{naira(keptBack)} of it is kept for your {w.session} school fees, which rose after it was credited; that part is not refunded.</span> : null}
         </Note>
       ) : null}
@@ -114,13 +154,44 @@ export function Wallet({ w, holder }: { w: StudentWallet; holder?: string | null
         </Note>
       ) : null}
 
-      {owed ? (canApply ? (
-        <Note kind="ok" title="Your funding covers part or all of what you owe" action={<Btn kind="primary" disabled={busy !== null} onClick={async () => { const r = await act("apply", "POST", "/me/wallet/apply", { session: w.session }, `Wallet applied to the ${w.session} charge`, ""); if (r) setSaid(`${naira(Math.min(bal, owed))} applied to your ${w.session} fees.`); }}>Apply {naira(Math.min(bal, owed))} to my fees</Btn>}>
-          Wallet {naira(bal)} · outstanding {naira(owed)} for {w.session}. The loan is used first, then a grant, then your own money.
+      {cases.current && canApply ? (
+        <Note kind="ok" title="Your funding covers part or all of what you owe" action={<Btn kind="primary" disabled={busy !== null} onClick={() => void applyCurrent()}>{cur.label}</Btn>}>
+          {cur.note} The loan is used first, then a grant, then your own money.
+          {cases.past ? ` ${pastTitle} are listed below${allWords ? "; Apply to all pays the oldest first" : ""}.` : null}
         </Note>
-      ) : null) : (
-        <Note kind="ok" title="Nothing outstanding">Your {w.session} charges are settled. The receipts on your Fees page show which source paid.</Note>
-      )}
+      ) : cases.current && cur.nothing ? (
+        <Note kind="info" title={cur.block ? "A payment of this session is on its way" : "Your wallet cannot pay this session now"}>
+          {cur.nothing}{cur.block ? null : <> Pay it on your Fees page. <LinkBtn kind="ghost" size="sm" href="/student/fees">Fees page</LinkBtn></>}
+        </Note>
+      ) : null}
+      {cases.past ? (
+        <Panel title={pastTitle} right={<Pil kind="bad">{naira(pastOwed)}</Pil>}>
+          <PBody>
+            <div className="sub2">{autoWords(pf, { rows: pastRows, held: heldSources(w.balances), canPress: anyPress })} A session&rsquo;s payments settle its first semester first.</div>
+          </PBody>
+          <DTable cols={["Session|mid", "Owed|num", "Your wallet may pay|num", "|num"]} rows={pastRows.map((r) => {
+            const x = pastRowWords(r, w.balance);
+            const why = x.fees ? null : blockDetail(r.block);
+            return [
+              <b key="s" className="tnum">{r.session}</b>,
+              <span key="o" className="tnum ink-red">{naira(r.owed)}</span>,
+              <span key="u" className="tnum">{r.usable == null ? "—" : naira(r.usable)}</span>,
+              x.can ? <Btn key="a" kind="primary" size="sm" disabled={busy !== null} onClick={() => void applyPast(r.session, x.amount)}>{x.label}</Btn>
+                : x.fees ? <LinkBtn key="a" kind="ghost" size="sm" href="/student/fees">{x.label}</LinkBtn>
+                : <span key="a" className="sub2">{x.label}{why ? <span className="blk">{why}</span> : null}</span>,
+            ];
+          })} />
+          {allWords || notForPast.length ? (
+            <PBody>
+              {allWords ? <div className={notForPast.length ? "mb-2" : ""}><Btn kind="go" disabled={busy !== null} onClick={() => void applyAll()}>{allWords}</Btn></div> : null}
+              {notForPast.length ? <div className="sub2">Not for the sessions above: {notForPast.join(" ")}</div> : null}
+            </PBody>
+          ) : null}
+        </Panel>
+      ) : null}
+      {cases.nothing ? (
+        <Note kind="ok" title="Nothing outstanding">Your {w.session} charges are settled{pf ? " and nothing is owed from earlier sessions" : ""}. The receipts on your Fees page show which source paid.</Note>
+      ) : null}
 
       <Panel title={t.allowed ? "Additional payment required" : "Top-up"} right={<Pil kind={t.allowed ? "warn" : "grey"}>{t.allowed ? `Top up ${naira(t.max_topup)}` : "Not required"}</Pil>}>
         <PBody>
@@ -145,7 +216,7 @@ export function Wallet({ w, holder }: { w: StudentWallet; holder?: string | null
       </Panel>
 
       <div className="grid grid--2">
-        <Panel title={choices.some((c) => c.code === "OVERPAID") ? "Refund" : "NELFUND refund"} right={choices.length ? <Pil kind="ok">Eligible</Pil> : <Pil kind="grey">Not available</Pil>}>
+        <Panel title={refundTitle(choices, w.balances)} right={choices.length ? <Pil kind="ok">Eligible</Pil> : <Pil kind="grey">Not available</Pil>}>
           <PBody>
             {wdl ? (
               <Note kind={wdl.state === "PAID" ? "ok" : wdl.state === "REJECTED" ? "bad" : "info"} title={wdl.state === "REQUESTED" ? "Your refund request is with the Bursary" : wdl.state === "APPROVED" ? "Approved — awaiting payment" : wdl.state === "PAID" ? "Refund paid" : "Refund request not approved"}>
@@ -168,7 +239,9 @@ export function Wallet({ w, holder }: { w: StudentWallet; holder?: string | null
                 }}>APPLY FOR REFUND</Btn>
               </>
             ) : (
-              <Note kind="info" title={Number(elig.grant_held) && !nelRefundable && !selfRefundable ? "A grant is not refunded to you" : "Not available yet"}>{elig.reason}</Note>
+              <Note kind="info" title={Number(elig.grant_held) && !nelRefundable && !selfRefundable ? "A grant is not refunded to you" : "Not available yet"}>
+                {elig.reason}{arrears ? <> {arrears.text}{arrears.fees ? <> <LinkBtn kind="ghost" size="sm" href="/student/fees">Fees page</LinkBtn></> : null}</> : null}
+              </Note>
             )}
           </PBody>
         </Panel>
@@ -178,7 +251,7 @@ export function Wallet({ w, holder }: { w: StudentWallet; holder?: string | null
               <Two key="s" a={<span>{b.source_name}</span>} b={<Pil kind={NATURE[b.nature]?.[1] ?? "grey"}>{NATURE[b.nature]?.[0] ?? b.nature}</Pil>} />,
               <span key="c" className="tnum">{naira(b.credited)}</span>, <span key="a" className="tnum">{naira(b.applied)}</span>, <span key="r" className="tnum">{naira(b.refunded)}</span>, <b key="v" className="tnum">{naira(b.available)}</b>,
             ])} /> : <div className="sub2">No funding on your wallet yet.</div>}
-            <div className="sub2 mt-2">The Fund&rsquo;s money and your own are refundable once the session&rsquo;s fees are settled; a scholarship or a sponsor&rsquo;s grant is not. <LinkBtn kind="ghost" size="sm" href="/student/fees">Fees page</LinkBtn></div>
+            <div className="sub2 mt-2">The Fund&rsquo;s money and your own are refundable once your fees are settled; a scholarship or a sponsor&rsquo;s grant is not. Your own money also pays fees owed from earlier sessions; the Fund&rsquo;s money and a grant pay only the session they were paid for. <LinkBtn kind="ghost" size="sm" href="/student/fees">Fees page</LinkBtn></div>
           </PBody>
         </Panel>
       </div>

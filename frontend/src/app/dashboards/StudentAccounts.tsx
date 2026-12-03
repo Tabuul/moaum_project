@@ -12,6 +12,7 @@ import type { ReconFigures } from "@/lib/legacy-reconciliation";
 import { HistoricalFeesDashPanel } from "@/components/finance/HistoricalFeesDashPanel";
 import { OverpaidFeesDashPanel } from "@/components/finance/OverpaidFeesDashPanel";
 import { WalletDebtsPanel } from "@/components/finance/WalletDebtsPanel";
+import { WalletPastDashPanel } from "@/components/finance/WalletPastDashPanel";
 import { PasswordResetDashPanel } from "@/components/support/PasswordResetDashPanel";
 
 /** the NELFUND desk's figures as the Bursary reads them (finance.nelfund_desk_figures, V327) */
@@ -95,6 +96,8 @@ export async function StudentAccountsDashboard({ session }: { session: string })
           ) : null}
         </>
       ) : null}
+      {/* V795: students' own money on wallets while past fees are owed, what wallets have paid of past fees, the automatic use */}
+      <WalletPastDashPanel />
       {/* V781: students paid above their charge, by cause — the officer requests the wallet credit, a Bursary officer approves */}
       <Suspense fallback={null}><OverpaidFeesDashPanel session={session} mode="request" /></Suspense>
       {/* V654: the historical fee review — the officer assesses, the Bursar approves */}

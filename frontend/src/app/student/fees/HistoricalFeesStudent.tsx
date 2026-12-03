@@ -15,6 +15,7 @@ import { HistoricalAccount, HistoricalTotals } from "@/components/finance/Histor
 import { bySession, naira, num, type Evidence, type Period } from "@/lib/historical-fees";
 import { HistoricalEvidence } from "./HistoricalEvidence";
 import { PayByCard, useAct } from "../common";
+import { refreshOnRefusal } from "@/lib/wallet-past";
 
 export interface HistoricalFees {
   periods: Period[]; graduated: boolean; graduationSession: string | null; onlinePayment: boolean;
@@ -35,7 +36,8 @@ export function HistoricalFeesStudent({ data }: { data: HistoricalFees }) {
   const amt = Number(amount.replace(/[^0-9.]/g, ""));
 
   async function pay() {
-    const j = await act("hist", "POST", "/me/historical-fees/references", { session, amount: amt }, `Historical school fees reference for ${session}`, "");
+    // V795 (review W6): the wallet may have paid the session a moment before (HFA_NOTHING_OWED): the page is read again
+    const j = await act("hist", "POST", "/me/historical-fees/references", { session, amount: amt }, `Historical school fees reference for ${session}`, "", { refreshOn: refreshOnRefusal });
     if (j && typeof j.reference === "string") setMade({ reference: j.reference, amount: amt });
   }
 

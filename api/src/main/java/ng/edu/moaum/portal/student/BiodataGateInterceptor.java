@@ -49,6 +49,8 @@ class BiodataGateInterceptor implements HandlerInterceptor, WebMvcConfigurer {
             "/api/v1/me/fees", "/api/v1/me/fees/references", "/api/v1/me/historical-fees", "/api/v1/me/historical-fees/references",
             "/api/v1/me/outstanding-fees", "/api/v1/me/outstanding-fees/references", "/api/v1/payments/checkout", "/api/v1/payments/verify",
             "/api/v1/payments/gateways",
+            // V795: the student's own wallet money paid on an outstanding fee, as a reference pays it
+            "/api/v1/me/outstanding-fees/wallet", "/api/v1/me/outstanding-fees/wallet-all",
             // V749: the blood group the card waits on is a biodata item, and the biodata is open here (the fee gate reads this list
             // too); the forced password change (V485) still comes first
             "/api/v1/me/blood-group");

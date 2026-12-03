@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1031
+\set EXPECTED 1076
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -20867,6 +20867,8 @@ BEGIN
     PERFORM set_config('moaum.actor_office', 'studentaccounts', true);
     PERFORM set_config('moaum.reason', 'CHECK V583', true);
     INSERT INTO policy.academic_session (id, name, starts_on, ends_on) VALUES (gen_random_uuid(), ses, DATE '2395-10-01', DATE '2396-08-31');
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on) VALUES (gen_random_uuid(), '2396/2397', DATE '2396-10-01', DATE '2397-08-31') ON CONFLICT (name) DO NOTHING;
+    INSERT INTO finance.historical_setting (id, assess_from) VALUES (1, '2396/2397') ON CONFLICT (id) DO UPDATE SET assess_from = EXCLUDED.assess_from;   -- V795: the wallet's Apply pays a session that is not on the historical account (a past one is paid from that account): the account here starts after this block's session
     SELECT p.code INTO prog FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND p.dept_code IS NOT NULL ORDER BY p.code LIMIT 1;
     INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at) VALUES
         (a, 'MOAUM/ADM/95/958301', 'MOAUM/CHK/LW/95/9831', 'CHECKV583', 'Balance', prog, 'UTME', ses, 100, 200, 'ACTIVE', now()),
@@ -23096,6 +23098,8 @@ BEGIN
     VALUES (gen_random_uuid(), p2, 'bursar', 'institution', NULL, 'check V625', gen_random_uuid(), current_date - 1, NULL);
     INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES
         (gen_random_uuid(), S, date '9625-10-01', date '9626-09-30', 'PLANNED'), (gen_random_uuid(), T, date '9626-10-01', date '9627-09-30', 'PLANNED') ON CONFLICT (name) DO NOTHING;
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on) VALUES (gen_random_uuid(), '9627/9628', DATE '9627-10-01', DATE '9628-08-31') ON CONFLICT (name) DO NOTHING;
+    INSERT INTO finance.historical_setting (id, assess_from) VALUES (1, '9627/9628') ON CONFLICT (id) DO UPDATE SET assess_from = EXCLUDED.assess_from;   -- V795: the wallet's Apply pays a session that is not on the historical account (a past one is paid from that account): the account here starts after this block's session
     SELECT p.code INTO v_prog FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND p.dept_code IS NOT NULL ORDER BY p.code LIMIT 1;
     INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at) VALUES
         (s_over, 'MOAUM/ADM/25/962501', 'MOAUM/CHK/LR/25/6251', 'CHECKV625', 'Overpaid', v_prog, 'UTME', S, 100, 200, 'ACTIVE', now()),
@@ -32617,6 +32621,8 @@ BEGIN
     PERFORM set_config('moaum.actor_office', 'studentaccounts', true);
     PERFORM set_config('moaum.reason', 'CHECK V736', true);
     INSERT INTO policy.academic_session (id, name, starts_on, ends_on) VALUES (gen_random_uuid(), ses, DATE '2736-10-01', DATE '2737-08-31');
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on) VALUES (gen_random_uuid(), '2737/2738', DATE '2737-10-01', DATE '2738-08-31') ON CONFLICT (name) DO NOTHING;
+    INSERT INTO finance.historical_setting (id, assess_from) VALUES (1, '2737/2738') ON CONFLICT (id) DO UPDATE SET assess_from = EXCLUDED.assess_from;   -- V795: the wallet's Apply pays a session that is not on the historical account (a past one is paid from that account): the account here starts after this block's session
     SELECT p.code INTO prog FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND p.dept_code IS NOT NULL ORDER BY p.code LIMIT 1;
     INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at)
     SELECT v.id, 'MOAUM/ADM/73/97360' || v.n, 'MOAUM/CHK/LW/73/9736' || v.n, 'CHECKV736', v.nm, prog, 'UTME', ses, 100, 200, 'ACTIVE', now()
@@ -52241,6 +52247,1605 @@ BEGIN
       coalesce(m_fs = 'select answers from credit 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN | issues 1 | retry still refused 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | entry APPROVED | money true', false), m_fs);
   PERFORM pg_temp.assert('V796: when paying a course from the credit fails at the end of a batch of decisions, the decision stands, credited in full and nothing applied, with a Summer issue; the Retry pays the course from the credit',
       coalesce(m_fv = 'decision answers decided 1 credited 5000.00 applied 0 refused 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:DUE:false | credits DECISION/5000.00/OPEN | issues 1 | the selection of ZZV 301 REJECTED | retry still refused 0 | charges PROGRAMME:PAID:true,ZZV 301:CANCELLED:false,ZZV 401:PAID:true,ZZV 402:PAID:true | credits DECISION/5000.00/APPLIED | money true', false), m_fv);
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+-- V795: wallet money settles the outstanding school fees of past sessions (the owner, 1 December 2026). Made-up students of made-up sessions:
+-- 9793/9794 and 9794/9795 past, 9795/9796 the calendar's current (the block makes it so), the historical account from 9793/9794, a
+-- programme of their own with 100, 200 and 300 Level lines. The screenshot first — two old-portal OUTSTANDING FEES payments (131,460 and
+-- 56,460) of 9794/9795 credited to the wallet, 9795/9796 settled — then the cap, the sources, the holds, the order and the automatic use,
+-- the routing, a session under review, a payment on its way, the Bursar's switch, the readers, money never counted twice, the refund's
+-- arrears test, the records, and the functions' own settings. Every block undoes its writes.
+-- ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+-- helpers for the V795 checks (pg_temp: they live for the psql session)
+CREATE OR REPLACE FUNCTION pg_temp.zw_act(p_person uuid, p_office text) RETURNS void LANGUAGE sql AS $$
+    SELECT set_config('moaum.actor_id', p_person::text, true), set_config('moaum.actor_office', p_office, true) $$;
+
+-- a person holding an office
+CREATE OR REPLACE FUNCTION pg_temp.zw_person(p_label text, p_office text) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid := gen_random_uuid();
+BEGIN
+    IF nullif(current_setting('moaum.actor_id', true), '') IS NULL THEN
+        PERFORM set_config('moaum.actor_id', '00000000-0000-0000-0000-000000000000', true); PERFORM set_config('moaum.actor_office', 'bursar', true);
+    END IF;
+    PERFORM set_config('moaum.reason', 'CHECK V795', true);
+    INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (v, 'CHK/795/' || p_label, 'CHECKV795', p_label);
+    INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from, valid_to)
+    VALUES (gen_random_uuid(), v, p_office, 'institution', NULL, 'check V795', gen_random_uuid(), current_date - 1, NULL);
+    RETURN v;
+END $$;
+
+-- the world: the three sessions, the historical account from 9793/9794 with online payment on, the wallet's switches as shipped, two
+-- programmes of the block's own. Fee lines: P1 — 9793/9794 at 100 Level 80,000 (50,000 + 30,000); 9794/9795 at 100 Level 150,000 (90,000 +
+-- 60,000) and at 200 Level 120,000 (70,000 + 50,000); 9795/9796 at 200 and 300 Level 100,000 each (60,000 + 40,000). P2 — 9794/9795 at 100
+-- Level 200,000 (120,000 + 80,000); 9795/9796 at 200 Level 100,000 (60,000 + 40,000). Returns {P1, P2}.
+CREATE OR REPLACE FUNCTION pg_temp.zw_world() RETURNS text[] LANGUAGE plpgsql AS $$
+DECLARE v_dept text; v_fac text; p1 text; p2 text;
+BEGIN
+    IF nullif(current_setting('moaum.actor_id', true), '') IS NULL THEN
+        PERFORM set_config('moaum.actor_id', '00000000-0000-0000-0000-000000000000', true); PERFORM set_config('moaum.actor_office', 'bursar', true);
+    END IF;
+    PERFORM set_config('moaum.reason', 'CHECK V795', true);
+    UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE state = 'CURRENT';
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state, senate_minute) VALUES
+        (gen_random_uuid(), '9792/9793', date '9792-10-01', date '9793-09-30', 'CLOSED', NULL),
+        (gen_random_uuid(), '9793/9794', date '9793-10-01', date '9794-09-30', 'CLOSED', NULL),
+        (gen_random_uuid(), '9794/9795', date '9794-10-01', date '9795-09-30', 'CLOSED', NULL),
+        (gen_random_uuid(), '9795/9796', date '9795-10-01', date '9796-09-30', 'CURRENT', 'SEN/9795/01')
+    ON CONFLICT (name) DO UPDATE SET state = EXCLUDED.state, senate_minute = EXCLUDED.senate_minute;
+    INSERT INTO policy.semester (id, session, number, state) VALUES (gen_random_uuid(), '9795/9796', 1, 'OPEN'), (gen_random_uuid(), '9795/9796', 2, 'OPEN')
+    ON CONFLICT (session, number) DO NOTHING;
+    INSERT INTO finance.historical_setting (id, assess_from, online_payment) VALUES (1, '9793/9794', true)
+    ON CONFLICT (id) DO UPDATE SET assess_from = EXCLUDED.assess_from, online_payment = true;
+    UPDATE finance.wallet_setting SET apply_past_auto = true, apply_past_sources = ARRAY['LEGACY_OUTSTANDING', 'OVERPAID'],
+           apply_order = ARRAY['LOAN', 'GRANT', 'SELF'], refund_natures = ARRAY['LOAN', 'SELF'] WHERE one;
+    SELECT dept_code, faculty_code INTO v_dept, v_fac FROM ref.programme
+     WHERE category = 'UNDER GRADUATE' AND NOT coalesce(archived, false) AND dept_code IS NOT NULL ORDER BY code LIMIT 1;
+    SELECT 'C' || lpad(x::text, 5, '0') INTO p1 FROM generate_series(90000, 99999) x
+     WHERE NOT EXISTS (SELECT 1 FROM ref.programme p WHERE p.code = 'C' || lpad(x::text, 5, '0')) ORDER BY x DESC LIMIT 1;
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level) VALUES (p1, 'B.Sc. CHECK V795 ONE', v_dept, v_fac, 'UNDER GRADUATE', 0, 400);
+    SELECT 'C' || lpad(x::text, 5, '0') INTO p2 FROM generate_series(90000, 99999) x
+     WHERE NOT EXISTS (SELECT 1 FROM ref.programme p WHERE p.code = 'C' || lpad(x::text, 5, '0')) ORDER BY x DESC LIMIT 1;
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level) VALUES (p2, 'B.Sc. CHECK V795 TWO', v_dept, v_fac, 'UNDER GRADUATE', 0, 400);
+    INSERT INTO finance.fee_schedule (session, item, amount, level, programme_code, semester) VALUES
+        ('9793/9794', 'CHECK V795 school fees', 50000, 100, p1, 1), ('9793/9794', 'CHECK V795 school fees', 30000, 100, p1, 2),
+        ('9794/9795', 'CHECK V795 school fees', 90000, 100, p1, 1), ('9794/9795', 'CHECK V795 school fees', 60000, 100, p1, 2),
+        ('9794/9795', 'CHECK V795 school fees', 70000, 200, p1, 1), ('9794/9795', 'CHECK V795 school fees', 50000, 200, p1, 2),
+        ('9795/9796', 'CHECK V795 school fees', 60000, 200, p1, 1), ('9795/9796', 'CHECK V795 school fees', 40000, 200, p1, 2),
+        ('9795/9796', 'CHECK V795 school fees', 60000, 300, p1, 1), ('9795/9796', 'CHECK V795 school fees', 40000, 300, p1, 2),
+        ('9794/9795', 'CHECK V795 school fees', 120000, 100, p2, 1), ('9794/9795', 'CHECK V795 school fees', 80000, 100, p2, 2),
+        ('9795/9796', 'CHECK V795 school fees', 60000, 200, p2, 1), ('9795/9796', 'CHECK V795 school fees', 40000, 200, p2, 2);
+    RETURN ARRAY[p1, p2];
+END $$;
+
+-- a student of the block (an e-mail address, so the notices are queued)
+CREATE OR REPLACE FUNCTION pg_temp.zw_student(p_n int, p_prog text, p_entry text, p_level int, p_mode text DEFAULT 'UTME', p_status text DEFAULT 'ACTIVE') RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at)
+    VALUES (v, 'MOAUM/ADM/95/' || lpad(p_n::text, 6, '0'), 'MOAUM/ZZW/95/' || p_n, 'CHECKV795', 'Student ' || p_n, p_prog, p_mode, p_entry,
+            CASE WHEN p_mode = 'DIRECT_ENTRY' THEN 200 ELSE 100 END, p_level, p_status, now());
+    INSERT INTO people.student_contact (student_id, email, phone) VALUES (v, 'zw' || p_n || '@check.invalid', '0800795' || lpad(p_n::text, 4, '0'));
+    RETURN v;
+END $$;
+
+-- a confirmed school-fees payment of the portal
+CREATE OR REPLACE FUNCTION pg_temp.zw_paid(p_student uuid, p_session text, p_amount numeric, p_tag text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_ref text := 'MOAUM-FEE-ZW-' || upper(p_tag);
+BEGIN
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no, note)
+    VALUES (p_student, p_session, v_ref, 'School fees ' || p_session, p_amount, now() - interval '10 days', now() - interval '9 days', now() - interval '10 days',
+            nullif(current_setting('moaum.actor_id', true), '')::uuid, 'Quickteller WEB', 'RCT-ZW-' || upper(p_tag), 'check V795');
+    RETURN v_ref;
+END $$;
+
+-- an old-portal OUTSTANDING FEES payment, verified by one officer and credited to the wallet by another (V631's desk); returns the payment's id
+CREATE OR REPLACE FUNCTION pg_temp.zw_outstanding(p_student uuid, p_session text, p_amount numeric, p_tag text, p_verifier uuid, p_bursar uuid) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v_id uuid; v_was_actor text := current_setting('moaum.actor_id', true); v_was_office text := current_setting('moaum.actor_office', true); c record;
+BEGIN
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no, note)
+    VALUES (p_student, p_session, 'MOAUM-LEG-ZW-' || upper(p_tag), 'OUTSTANDING FEES', p_amount, now() - interval '400 days', now() - interval '400 days',
+            now() - interval '400 days', nullif(v_was_actor, '')::uuid, 'Legacy', 'LEG-ZW-' || upper(p_tag), 'Imported from the old portal · CARD')
+    RETURNING id INTO v_id;
+    PERFORM pg_temp.zw_act(p_verifier, 'studentaccounts');
+    PERFORM finance.legacy_outstanding_payment_verify(ARRAY[v_id], 'check V795: the old portal''s statement shows it');
+    PERFORM pg_temp.zw_act(p_bursar, 'bursar');
+    SELECT * INTO c FROM finance.legacy_outstanding_payment_credit(ARRAY[v_id], 'check V795');
+    IF c.credited <> 1 THEN RAISE EXCEPTION 'zw_outstanding: not credited (%)', c.skipped_why; END IF;
+    PERFORM set_config('moaum.actor_id', v_was_actor, true); PERFORM set_config('moaum.actor_office', v_was_office, true);
+    RETURN v_id;
+END $$;
+
+-- a wallet entry written as its desk writes it (a credit of a source, a top-up)
+CREATE OR REPLACE FUNCTION pg_temp.zw_credit(p_student uuid, p_session text, p_kind text, p_amount numeric, p_source text, p_note text DEFAULT 'check V795') RETURNS uuid LANGUAGE sql AS $$
+    INSERT INTO finance.wallet_entry (student_id, session, kind, amount, reference, note, source_code)
+    VALUES (p_student, p_session, p_kind, p_amount, 'ZW-' || left(md5(random()::text), 10), p_note, p_source) RETURNING id $$;
+
+-- what a call raised: '<code>' (the text before the first colon), or 'OK'
+CREATE OR REPLACE FUNCTION pg_temp.zw_try(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE p_sql;
+    RETURN 'OK';
+EXCEPTION WHEN OTHERS THEN
+    RETURN coalesce(substring(SQLERRM FROM '^([A-Z_]+):'), SQLSTATE || ' ' || left(SQLERRM, 80));
+END $$;
+
+-- a session's periods on the historical account: 's1 <status> <outstanding>, s2 …'
+CREATE OR REPLACE FUNCTION pg_temp.zw_acct(p_student uuid, p_session text) RETURNS text LANGUAGE sql AS $$
+    SELECT string_agg('s' || x.semester || ' ' || x.status || ' ' || coalesce(x.outstanding::text, '-'), ', ' ORDER BY x.semester)
+      FROM finance.historical_account(p_student) x WHERE x.session = p_session $$;
+
+-- ── V795 · 1. The screenshot. X entered 9794/9795 at 100 Level (owing 150,000 there on the historical account) and is at 200 Level in
+--          9795/9796, paid in full; the old portal took two OUTSTANDING FEES payments of 9794/9795 (131,460 and 56,460) that the Bursary
+--          verified and credited to the wallet. Before: the wallet's Apply finds nothing in 9795/9796, the refund names 9794/9795 and the
+--          150,000, the credited payments put nothing under review. The student applies the wallet to 9794/9795: one confirmed reference of
+--          the historical door's purpose on the wallet's channel with a receipt of 9794's series, its APPLIED entries summing to it, 9794/9795
+--          cleared, 37,920 left and refundable from the current session's page, a second press refused. Y (owing 200,000 for 9794/9795, the
+--          same credits) applies all 187,920, 12,080 left on the second semester, and the payment's notice says what remains from the
+--          historical account ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; x uuid; y uuid; r record; ry record; r_txt text; ry_txt text;
+    before_apply text; before_reason text; before_review text; before_payable text; ref_row text; entries text; acct_after text; bal numeric;
+    elig_after text; sources_after text; again text; told text; acct_y text; bal_y numeric; told_y text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world();
+    sa := pg_temp.zw_person('1SA', 'studentaccounts'); b1 := pg_temp.zw_person('1B1', 'bursar');
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    x := pg_temp.zw_student(1, P[1], B, 200); y := pg_temp.zw_student(2, P[2], B, 200);
+    PERFORM pg_temp.zw_paid(x, C, 100000, '1X'); PERFORM pg_temp.zw_paid(y, C, 100000, '1Y');
+    PERFORM pg_temp.zw_outstanding(x, B, 131460, '1XA', sa, b1); PERFORM pg_temp.zw_outstanding(x, B, 56460, '1XB', sa, b1);
+    PERFORM pg_temp.zw_outstanding(y, B, 131460, '1YA', sa, b1); PERFORM pg_temp.zw_outstanding(y, B, 56460, '1YB', sa, b1);
+    -- before
+    PERFORM pg_temp.zw_act(x, 'student');
+    before_apply := pg_temp.zw_try(format('SELECT finance.apply_wallet(%L, %L, NULL)', x, C));
+    before_reason := (SELECT w.eligible || ':' || w.arrears || ':' || w.reason FROM finance.withdrawal_eligibility(x, C) w);
+    before_review := (SELECT coalesce(string_agg(DISTINCT v.review, ','), 'none') FROM finance.historical_review(ARRAY[x]) v WHERE v.session = B);
+    before_payable := (SELECT string_agg(p.session || ' ' || p.owed || ' ' || p.usable || ' ' || p.payable || ' ' || coalesce(p.block, '-'), '; ') FROM finance.wallet_past_payable(x) p);
+    -- the student applies it
+    SELECT * INTO r FROM finance.apply_wallet_outstanding(x, B, NULL, 'STUDENT');
+    r_txt := r.applied || '/' || r.outstanding_left;
+    ref_row := (SELECT p.session || '|' || p.purpose || '|' || p.channel || '|' || p.amount || '|' || (p.receipt_no LIKE 'RCT-9794-%') || '|' || (p.confirmed_at IS NOT NULL)
+                  FROM finance.payment_reference p WHERE p.reference = r.reference);
+    entries := (SELECT string_agg(e.session || ' ' || coalesce(e.source_code, '-') || ' ' || e.amount, '; ' ORDER BY e.source_code)
+                  FROM finance.wallet_entry e WHERE e.reference = r.reference AND e.kind = 'APPLIED')
+               || ' = ' || ((SELECT sum(e.amount) FROM finance.wallet_entry e WHERE e.reference = r.reference AND e.kind = 'APPLIED') = (SELECT p.amount FROM finance.payment_reference p WHERE p.reference = r.reference));
+    acct_after := pg_temp.zw_acct(x, B);
+    bal := finance.wallet_balance(x);
+    elig_after := (SELECT w.eligible || ':' || w.arrears || ':' || w.self_refundable FROM finance.withdrawal_eligibility(x, C) w);
+    sources_after := (SELECT string_agg(s.source_code || ' ' || s.refundable, '; ') FROM finance.withdrawal_sources(x, C) s);
+    again := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', x, B));
+    told := (SELECT string_agg(n.channel, ',' ORDER BY n.channel) FROM platform.notice n WHERE n.about_id = x AND n.template_key = 'WALLET_PAST_FEES_APPLIED');
+    -- Y owes more than the wallet holds
+    PERFORM pg_temp.zw_act(y, 'student');
+    SELECT * INTO ry FROM finance.apply_wallet_outstanding(y, B, NULL, 'STUDENT');
+    ry_txt := ry.applied || '/' || ry.outstanding_left;
+    acct_y := pg_temp.zw_acct(y, B);
+    bal_y := finance.wallet_balance(y);
+    told_y := (SELECT n.body FROM platform.notice n WHERE n.about_id = y AND n.channel = 'EMAIL' AND n.subject = 'Your payment is confirmed' ORDER BY n.created_at DESC LIMIT 1);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (1a): the screenshot before — the wallet''s Apply finds nothing in the current session, the refund names 9794/9795 and the NGN 150,000 the historical account owes (not "a previous session"), the credited OUTSTANDING FEES payments put nothing under review, and the wallet may pay 150,000 of it',
+      coalesce(v_err IS NULL AND before_apply = 'WALLET_NOTHING_TO_APPLY'
+               AND before_reason = 'false:true:NGN 150,000.00 is owed for 9794/9795; nothing is refunded until it is paid (by the wallet where your own money may pay it, otherwise on your Fees page).'
+               AND before_review = 'none' AND before_payable = '9794/9795 150000.00 150000.00 true -', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', before_apply, before_reason, before_review, before_payable));
+  PERFORM pg_temp.assert('V795 (1b): the student''s press pays 9794/9795 from the old portal''s money — one confirmed reference ''School fees 9794/9795 (historical)'' on the wallet''s channel with a receipt of 9794''s series, its APPLIED entries (session 9794/9795, LEGACY_OUTSTANDING) summing to it, both semesters cleared, 37,920 left on the wallet, nothing left owed',
+      coalesce(v_err IS NULL AND r_txt = '150000.00/0'
+               AND ref_row = '9794/9795|School fees 9794/9795 (historical)|NELFUND wallet|150000.00|true|true'
+               AND entries = '9794/9795 LEGACY_OUTSTANDING 150000.00 = true' AND acct_after = 's1 CLEARED 0, s2 CLEARED 0' AND bal = 37920, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', r_txt, ref_row, entries, acct_after, bal));
+  PERFORM pg_temp.assert('V795 (1c): after the press nothing is owed before the current session, so the 37,920 left of the old portal''s money is refundable from the current session''s page; a second press is refused (WALLET_PAST_NOTHING_OWED) and the student is told by e-mail, SMS and the portal',
+      coalesce(v_err IS NULL AND elig_after = 'true:false:37920.00' AND sources_after = 'LEGACY_OUTSTANDING 37920.00' AND again = 'WALLET_PAST_NOTHING_OWED'
+               AND told IS NOT NULL AND told LIKE '%EMAIL%' AND told LIKE '%SMS%', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', elig_after, sources_after, again, told));
+  PERFORM pg_temp.assert('V795 (1d): owing 200,000 with 187,920 on the wallet, all of it is applied (first semester cleared, 12,080 left on the second), the wallet holds nothing, and the payment''s e-mail words what remains from the historical account (never "settled in full" from today''s level)',
+      coalesce(v_err IS NULL AND ry_txt = '187920.00/12080.00' AND acct_y = 's1 CLEARED 0, s2 PARTIALLY_PAID 12080.00' AND bal_y = 0
+               AND told_y LIKE '%NGN 12080.00 remains for 9794/9795.%', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', ry_txt, acct_y, bal_y, told_y));
+END $$;
+
+-- what a call raised, with its SQLSTATE: '<sqlstate> <code>', or 'OK'
+CREATE OR REPLACE FUNCTION pg_temp.zw_state(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE p_sql;
+    RETURN 'OK';
+EXCEPTION WHEN OTHERS THEN
+    RETURN SQLSTATE || ' ' || coalesce(substring(SQLERRM FROM '^([A-Z_]+):'), left(SQLERRM, 80));
+END $$;
+
+-- a student of the block who entered 9794/9795, is at 200 Level in 9795/9796 and has paid it, with an old-portal OUTSTANDING FEES payment of
+-- 9794/9795 credited to the wallet (the screenshot's shape, one payment) when p_credit is above nothing
+CREATE OR REPLACE FUNCTION pg_temp.zw_holder(p_n int, p_prog text, p_credit numeric, p_verifier uuid, p_bursar uuid) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid;
+BEGIN
+    v := pg_temp.zw_student(p_n, p_prog, '9794/9795', 200);
+    PERFORM pg_temp.zw_paid(v, '9795/9796', 100000, p_n || 'C');
+    IF p_credit > 0 THEN PERFORM pg_temp.zw_outstanding(v, '9794/9795', p_credit, p_n || 'O', p_verifier, p_bursar); END IF;
+    RETURN v;
+END $$;
+
+-- ── V795 · 2. The cap and the amount. Z owes 150,000 for 9794/9795 with 187,920 on the wallet: an amount above what is owed is refused with
+--          the historical door's words, and nothing (0) too; 40,000 asked is applied exactly (the first semester part paid); the rest with no
+--          amount named is what is still owed, and no more — 150,000 in all on the session, 37,920 left ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; sa uuid; b1 uuid; z uuid; over text; zero text; r1 text; acct1 text; pay1 text; r2 text; acct2 text; tot numeric; bal numeric; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('2SA', 'studentaccounts'); b1 := pg_temp.zw_person('2B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    z := pg_temp.zw_holder(21, P[1], 187920, sa, b1);
+    PERFORM pg_temp.zw_act(z, 'student');
+    over := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, 150000.01, ''STUDENT'')', z, B));
+    zero := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, 0, ''STUDENT'')', z, B));
+    r1 := (SELECT a.applied || '/' || a.outstanding_left FROM finance.apply_wallet_outstanding(z, B, 40000, 'STUDENT') a);
+    acct1 := pg_temp.zw_acct(z, B);
+    pay1 := (SELECT p.owed || '/' || p.usable FROM finance.wallet_past_payable(z) p);
+    r2 := (SELECT a.applied || '/' || a.outstanding_left FROM finance.apply_wallet_outstanding(z, B, NULL, 'STUDENT') a);
+    acct2 := pg_temp.zw_acct(z, B);
+    tot := (SELECT sum(e.amount) FROM finance.wallet_entry e WHERE e.student_id = z AND e.kind = 'APPLIED' AND e.session = B);
+    bal := finance.wallet_balance(z);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (2): never more than the historical account owes — an amount above it, or nothing, is refused (HFA_PAY_AMOUNT); 40,000 asked is applied exactly, the first semester part paid; the rest with no amount named is the 110,000 still owed, 150,000 in all, 37,920 left on the wallet',
+      coalesce(v_err IS NULL AND over = 'HFA_PAY_AMOUNT' AND zero = 'HFA_PAY_AMOUNT' AND r1 = '40000.00/110000.00' AND acct1 = 's1 PARTIALLY_PAID 50000.00, s2 OUTSTANDING 60000.00'
+               AND pay1 = '110000.00/110000.00' AND r2 = '110000.00/0' AND acct2 = 's1 CLEARED 0, s2 CLEARED 0' AND tot = 150000 AND bal = 37920, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', over, zero, r1, acct1, pay1, r2, acct2, tot, bal));
+END $$;
+
+-- ── V795 · 3. Whose money pays a past session. W owes 9794/9795 and holds the Fund's loan and a scholarship credited for 9795/9796 and money of
+--          unknown origin: none of it may pay 9794/9795 (the door says why), all of it may pay 9795/9796. Credited for 9794/9795 itself, the loan
+--          and the grant pay it, and a top-up of 9795/9796 (the student's own money) pays any session; what the reading says the wallet may use is
+--          what the door applies, source by source in the policy's order, and the loan of 9795/9796 stays for its own session. V owes 8,000 of
+--          9794/9795 and pays it from a 10,000 top-up of 9795/9796: 2,000 of the top-up is refundable from 9795/9796's page, never 10,000, beside
+--          50,000 of the old portal's money credited afterwards (a grant credited too is not refunded to the student) ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; w uuid; v uuid;
+    u_past text; u_cur text; nothing text; u_after text; payable text; r record; r_txt text; split text; loan_c numeric; v_elig text; v_src text; by_sess text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('3SA', 'studentaccounts'); b1 := pg_temp.zw_person('3B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    w := pg_temp.zw_holder(31, P[1], 0, sa, b1);
+    PERFORM pg_temp.zw_credit(w, C, 'CREDIT', 50000, 'NELFUND'); PERFORM pg_temp.zw_credit(w, C, 'CREDIT', 20000, 'SCHOLARSHIP');
+    PERFORM pg_temp.zw_credit(w, B, 'CREDIT', 10000, NULL, 'check V795: a credit of unknown origin');
+    u_past := (SELECT string_agg(u.source_code || ' ' || u.usable || ' ' || coalesce(u.why_not, '-'), '; ' ORDER BY u.ord) FROM finance.wallet_usable(w, B) u);
+    u_cur := (SELECT string_agg(u.source_code || ' ' || u.usable, '; ' ORDER BY u.ord) FROM finance.wallet_usable(w, C) u);
+    by_sess := (SELECT string_agg(x.session || '=' || x.usable, ',') FROM finance.wallet_usable_by_session(w, ARRAY[C, B]) x);
+    PERFORM pg_temp.zw_act(w, 'student');
+    BEGIN
+        PERFORM * FROM finance.apply_wallet_outstanding(w, B, NULL, 'STUDENT');
+        nothing := 'applied';
+    EXCEPTION WHEN OTHERS THEN
+        nothing := substring(SQLERRM FROM '^([A-Z_]+):') || ' '
+                   || (SQLERRM LIKE '%NELFUND institutional loan (it is for another session)%' AND SQLERRM LIKE '%Unattributed credit (its origin is not known)%');
+    END;
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM pg_temp.zw_credit(w, B, 'CREDIT', 30000, 'NELFUND'); PERFORM pg_temp.zw_credit(w, B, 'CREDIT', 5000, 'SCHOLARSHIP');
+    PERFORM pg_temp.zw_credit(w, C, 'TOPUP', 10000, 'SELF');
+    u_after := (SELECT string_agg(u.source_code || ' ' || u.usable, '; ' ORDER BY u.ord) FROM finance.wallet_usable(w, B) u WHERE u.usable > 0)
+               || ' = ' || (SELECT sum(u.usable) FROM finance.wallet_usable(w, B) u);
+    payable := (SELECT p.usable::text FROM finance.wallet_past_payable(w) p WHERE p.session = B);
+    PERFORM pg_temp.zw_act(w, 'student');
+    SELECT * INTO r FROM finance.apply_wallet_outstanding(w, B, NULL, 'STUDENT');
+    r_txt := r.applied || '/' || r.outstanding_left || '/' || r.split;
+    split := (SELECT string_agg(e.source_code || ' ' || e.session || ' ' || e.amount, '; ' ORDER BY e.amount DESC) FROM finance.wallet_entry e WHERE e.reference = r.reference);
+    loan_c := (SELECT b.available FROM finance.wallet_balances_session(w, C) b WHERE b.source_code = 'NELFUND');
+    -- V: owes 8,000 of 9794/9795 (142,000 paid on the portal), pays it from a top-up of 9795/9796
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    v := pg_temp.zw_holder(32, P[1], 0, sa, b1);
+    PERFORM pg_temp.zw_paid(v, B, 142000, '32B');
+    PERFORM pg_temp.zw_credit(v, C, 'TOPUP', 10000, 'SELF');
+    PERFORM pg_temp.zw_act(v, 'student');
+    PERFORM * FROM finance.apply_wallet_outstanding(v, B, NULL, 'STUDENT');
+    -- afterwards: 50,000 of the old portal's money and a grant of 5,000 for the current session (a grant is never refunded to the student)
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM pg_temp.zw_credit(v, B, 'CREDIT', 50000, 'LEGACY_OUTSTANDING'); PERFORM pg_temp.zw_credit(v, C, 'CREDIT', 5000, 'SCHOLARSHIP');
+    v_elig := (SELECT x.eligible || ':' || x.self_refundable FROM finance.withdrawal_eligibility(v, C) x);
+    v_src := (SELECT string_agg(s.source_code || ' ' || s.refundable, '; ') FROM finance.withdrawal_sources(v, C) s);   -- in the order shown
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (3a): the Fund''s loan and a grant credited for the current session, and money of unknown origin, never pay a past session (the door names each with why) but all pay the current one; credited for the past session itself the loan and the grant pay it, and a top-up of the current session pays any',
+      coalesce(v_err IS NULL AND u_past = 'NELFUND 0 ANOTHER_SESSION; SCHOLARSHIP 0 ANOTHER_SESSION; UNATTRIBUTED 0 UNKNOWN_ORIGIN'
+               AND u_cur = 'NELFUND 50000.00; SCHOLARSHIP 20000.00; UNATTRIBUTED 10000.00' AND nothing = 'WALLET_NOTHING_TO_APPLY true'
+               AND by_sess = '9795/9796=80000.00,9794/9795=0.00'
+               AND u_after = 'NELFUND 30000.00; SCHOLARSHIP 5000.00; SELF 10000.00 = 45000.00', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', u_past, u_cur, by_sess, nothing, u_after));
+  PERFORM pg_temp.assert('V795 (3b): what the reading says the wallet may use is what the door applies — 45,000, the loan, the grant and the top-up each on the past session in the policy''s order — and the loan of the current session stays whole; a top-up of the current session that paid a past debt is refundable from the current page only for what is left of it (2,000 of 10,000), beside the old portal''s money credited since (and never a grant)',
+      coalesce(v_err IS NULL AND payable = '45000.00' AND r_txt = '45000.00/105000.00/NELFUND 30000.00; SCHOLARSHIP 5000.00; SELF 10000.00'
+               AND split = 'NELFUND 9794/9795 30000.00; SELF 9794/9795 10000.00; SCHOLARSHIP 9794/9795 5000.00' AND loan_c = 50000
+               AND v_elig = 'true:52000.00' AND v_src = 'SELF 2000.00; LEGACY_OUTSTANDING 50000.00', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', payable, r_txt, split, loan_c, v_elig, v_src));
+END $$;
+
+-- ── V795 · 4. Money held is not spent (and a wallet that owes spends nothing). H holds 100,000 of the old portal's money of which a refund awaiting the Bursary holds 60,000: the past
+--          door applies 40,000; H2 owes the current session and holds the same, and the current session's Apply (finance.apply_wallet) applies
+--          40,000 too, never the 100,000. K's overpaid money (50,000, credited after paying 9795/9796 twice) is kept back 20,000 for 9795/9796
+--          (its fee rose after the decision): 30,000 may pay a past session, all 50,000 the current one ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; h uuid; h2 uuid; k uuid;
+    u_h text; r_h text; paid_h2 numeric; u_k_past text; u_k_cur text; r_k text; left_k numeric; owes uuid; u_owes text; t_owes text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('4SA', 'studentaccounts'); b1 := pg_temp.zw_person('4B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    h := pg_temp.zw_holder(41, P[1], 100000, sa, b1);
+    INSERT INTO finance.wallet_withdrawal (student_id, session, amount, bank_name, account_no, account_name, state, requested_by, source_code)
+    VALUES (h, C, 60000, 'Zenith', '0123456795', 'CHECKV795 Student 41', 'REQUESTED', h, 'LEGACY_OUTSTANDING');
+    u_h := (SELECT u.usable || ' ' || u.why_not FROM finance.wallet_usable(h, B) u WHERE u.source_code = 'LEGACY_OUTSTANDING');
+    PERFORM pg_temp.zw_act(h, 'student');
+    r_h := (SELECT a.applied || '/' || a.outstanding_left FROM finance.apply_wallet_outstanding(h, B, NULL, 'STUDENT') a);
+    -- H2 entered the current session (nothing past) and owes it
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    h2 := pg_temp.zw_student(42, P[1], C, 200, 'DIRECT_ENTRY');
+    PERFORM pg_temp.zw_outstanding(h2, C, 100000, '42O', sa, b1);
+    INSERT INTO finance.wallet_withdrawal (student_id, session, amount, bank_name, account_no, account_name, state, requested_by, source_code)
+    VALUES (h2, C, 60000, 'Zenith', '0123456795', 'CHECKV795 Student 42', 'REQUESTED', h2, 'LEGACY_OUTSTANDING');
+    PERFORM pg_temp.zw_act(h2, 'student');
+    PERFORM finance.apply_wallet(h2, C, NULL);
+    paid_h2 := (SELECT p.paid FROM finance.position(h2, C) p);
+    -- K: 300 Level on record, paid 9795/9796 twice (150,000 against 100,000), 50,000 decided to the wallet; the fee then rose to 120,000
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    k := pg_temp.zw_student(43, P[1], B, 300);
+    PERFORM pg_temp.zw_paid(k, C, 100000, '43A'); PERFORM pg_temp.zw_paid(k, C, 50000, '43B');
+    INSERT INTO finance.overpayment_decision (student_id, session, due, paid, amount, decision, reference, decided_by, reason, fee_setup_checked)
+    VALUES (k, C, 100000, 150000, 50000, 'WALLET', 'OCR-ZW-43', b1, 'check V795: credited to the wallet', true);
+    PERFORM pg_temp.zw_credit(k, C, 'CREDIT', 50000, 'OVERPAID');
+    UPDATE finance.fee_schedule SET amount = 80000 WHERE session = C AND programme_code = P[1] AND level = 300 AND semester = 1;
+    u_k_past := (SELECT u.usable || ' ' || coalesce(u.why_not, '-') FROM finance.wallet_usable(k, B) u WHERE u.source_code = 'OVERPAID');
+    u_k_cur := (SELECT u.usable || ' ' || coalesce(u.why_not, '-') FROM finance.wallet_usable(k, C) u WHERE u.source_code = 'OVERPAID');
+    PERFORM pg_temp.zw_act(k, 'student');
+    r_k := (SELECT a.applied || '/' || a.outstanding_left || '/' || a.split FROM finance.apply_wallet_outstanding(k, B, NULL, 'STUDENT') a);
+    left_k := (SELECT b.available FROM finance.wallet_balances(k) b WHERE b.source_code = 'OVERPAID');
+    -- a wallet owing (a credit moved to its owner after it was used, V710): 30,000 of the old e-wallet but 40,000 owed in all
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    owes := pg_temp.zw_holder(44, P[1], 0, sa, b1);
+    PERFORM pg_temp.zw_credit(owes, B, 'CREDIT', 30000, 'LEGACY_WALLET'); PERFORM pg_temp.zw_credit(owes, B, 'REVERSED', 40000, 'OVERPAID');
+    u_owes := (SELECT u.usable || ' ' || u.why_not FROM finance.wallet_usable(owes, B) u WHERE u.source_code = 'LEGACY_WALLET');
+    PERFORM pg_temp.zw_act(owes, 'student');
+    t_owes := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', owes, B));
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (4a): money a refund awaiting the Bursary holds is spent by neither door — 40,000 of 100,000 pays the past session, and the current session''s Apply takes 40,000 too, not 100,000',
+      coalesce(v_err IS NULL AND u_h = '40000.00 REFUND_PENDING' AND r_h = '40000.00/110000.00' AND paid_h2 = 40000, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', u_h, r_h, paid_h2));
+  PERFORM pg_temp.assert('V795 (4b): overpaid money a decision above the excess keeps back for the current session (its fee rose) never pays a past one — 30,000 of 50,000 may, the current session may use all 50,000; the door applies 30,000 and leaves the 20,000 kept back',
+      coalesce(v_err IS NULL AND u_k_past = '30000.00 KEPT_FOR_CURRENT_SESSION' AND u_k_cur = '50000.00 -' AND r_k = '30000.00/120000.00/OVERPAID 30000.00' AND left_k = 20000, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', u_k_past, u_k_cur, r_k, left_k));
+  PERFORM pg_temp.assert('V795 (4c): a wallet owing gives nothing — 30,000 of the old e-wallet on a wallet that owes 10,000 in all may pay no fees (WALLET_OWES), and the door applies nothing',
+      coalesce(v_err IS NULL AND u_owes = '0 WALLET_OWES' AND t_owes = 'WALLET_NOTHING_TO_APPLY', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', u_owes, t_owes));
+END $$;
+
+-- the automatic use as the API's job runs it (the review of 1 December 2026): the oldest past session owed a call, called again while go_on —
+-- each call its own transaction in the job, one here (the block undoes its writes): 'session applied outcome; …'
+CREATE OR REPLACE FUNCTION pg_temp.zw_auto(p_student uuid) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE x record; v text := ''; n int := 0;
+BEGIN
+    LOOP
+        n := n + 1;
+        SELECT * INTO x FROM finance.apply_wallet_outstanding_auto(p_student);
+        v := v || CASE WHEN v = '' THEN '' ELSE '; ' END || coalesce(x.session, '-') || ' ' || x.applied || ' ' || x.outcome;
+        EXIT WHEN NOT coalesce(x.go_on, false) OR n >= 12;
+    END LOOP;
+    RETURN v;
+END $$;
+
+-- ── V795 · 5. The order and the automatic use. O2 entered 9793/9794 (owing 80,000 there at 100 Level and 120,000 for 9794/9795 at 200) with
+--          100,000 of the old portal's money: the job's function applies 9793/9794 first, in full, and 20,000 to 9794/9795's first semester,
+--          as the portal's nobody acting for the Bursary when its caller named no one, then finds nothing held; the holders' list names O2
+--          before and not after. O has 250,000: both sessions cleared, then NOTHING_OWED. O3 holds the old e-wallet, a top-up and the Fund's
+--          loan of the current session: the automatic use touches none of them (NOTHING_HELD, an automatic call naming the e-wallet uses
+--          nothing); with the Bursar's switch off it returns OFF, the holders' list is empty and an automatic call is refused ──
+DO $$
+DECLARE
+    P text[]; A constant text := '9793/9794'; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; o uuid; o2 uuid; o3 uuid;
+    listed_before boolean; run1 text; who text; acct_a text; acct_b text; run2 text; listed_after boolean; o_run1 text; o_run2 text;
+    o3_run text; o3_named text; o3_applied int; o4 uuid; o4_run text; o4_split text; off_run text; off_list int; off_door text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('5SA', 'studentaccounts'); b1 := pg_temp.zw_person('5B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    o2 := pg_temp.zw_student(51, P[1], A, 300); PERFORM pg_temp.zw_paid(o2, C, 100000, '51C'); PERFORM pg_temp.zw_outstanding(o2, A, 100000, '51O', sa, b1);
+    o := pg_temp.zw_student(52, P[1], A, 300); PERFORM pg_temp.zw_paid(o, C, 100000, '52C'); PERFORM pg_temp.zw_outstanding(o, A, 250000, '52O', sa, b1);
+    o3 := pg_temp.zw_holder(53, P[1], 0, sa, b1);
+    PERFORM pg_temp.zw_credit(o3, B, 'CREDIT', 50000, 'LEGACY_WALLET'); PERFORM pg_temp.zw_credit(o3, C, 'TOPUP', 10000, 'SELF'); PERFORM pg_temp.zw_credit(o3, C, 'CREDIT', 30000, 'NELFUND');
+    listed_before := EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = o2);
+    -- the job's caller names no one
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    run1 := pg_temp.zw_auto(o2);
+    who := (SELECT string_agg(DISTINCT p.confirmed_by::text || '/' || (p.note LIKE 'applied automatically by the portal from the wallet to the %'), ',')
+              FROM finance.payment_reference p WHERE p.student_id = o2 AND p.channel = 'NELFUND wallet');
+    acct_a := pg_temp.zw_acct(o2, A); acct_b := pg_temp.zw_acct(o2, B);
+    run2 := pg_temp.zw_auto(o2);
+    listed_after := EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = o2);
+    o_run1 := pg_temp.zw_auto(o);
+    o_run2 := pg_temp.zw_auto(o);
+    o3_run := pg_temp.zw_auto(o3);
+    o3_named := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''AUTOMATIC'', NULL, ARRAY[''LEGACY_WALLET'', ''SELF''])', o3, B));
+    o3_applied := (SELECT count(*) FROM finance.wallet_entry e WHERE e.student_id = o3 AND e.kind = 'APPLIED');
+    -- O4: the Fund's loan credited for 9794/9795 itself (which a press would apply first) and 100,000 of the old portal's money
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    o4 := pg_temp.zw_holder(54, P[1], 100000, sa, b1); PERFORM pg_temp.zw_credit(o4, B, 'CREDIT', 30000, 'NELFUND');
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    o4_run := pg_temp.zw_auto(o4);
+    o4_split := (SELECT string_agg(e.source_code || ' ' || e.amount, '; ') FROM finance.wallet_entry e WHERE e.student_id = o4 AND e.kind = 'APPLIED');
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    UPDATE finance.wallet_setting SET apply_past_auto = false WHERE one;
+    off_run := pg_temp.zw_auto(o3);
+    off_list := (SELECT count(*) FROM finance.wallet_past_holders(NULL, 100000));
+    off_door := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''AUTOMATIC'')', o, B));
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (5a): the automatic use pays the oldest past session first and in full, then the first semester of the next, as the portal''s nobody acting for the Bursary when its caller named no one, then finds nothing held; the holders'' list names the student before and not after',
+      coalesce(v_err IS NULL AND listed_before AND run1 = '9793/9794 80000.00 APPLIED; 9794/9795 20000.00 APPLIED'
+               AND who = '00000000-0000-0000-0000-000000000000/true' AND acct_a = 's1 CLEARED 0, s2 CLEARED 0'
+               AND acct_b = 's1 PARTIALLY_PAID 50000.00, s2 OUTSTANDING 50000.00' AND run2 = '- 0 NOTHING_HELD' AND NOT listed_after, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', listed_before, run1, who, acct_a, acct_b, run2, listed_after));
+  PERFORM pg_temp.assert('V795 (5b): with enough money both past sessions are cleared and a second run finds nothing owed; the automatic use never touches the old e-wallet, a top-up or the Fund''s loan (nothing held, and an automatic call naming them uses nothing; beside a loan of the session itself it applies the old portal''s money alone); with the Bursar''s switch off it returns OFF, the holders'' list is empty and an automatic call is refused',
+      coalesce(v_err IS NULL AND o_run1 = '9793/9794 80000.00 APPLIED; 9794/9795 120000.00 APPLIED' AND o_run2 = '- 0 NOTHING_OWED'
+               AND o3_run = '- 0 NOTHING_HELD' AND o3_named = 'WALLET_NOTHING_TO_APPLY' AND o3_applied = 0
+               AND o4_run = '9794/9795 100000.00 APPLIED' AND o4_split = 'LEGACY_OUTSTANDING 100000.00'
+               AND off_run = '- 0 OFF' AND off_list = 0 AND off_door = 'WALLET_PAST_AUTO_OFF', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', o_run1, o_run2, o3_run, o3_named, o3_applied, o4_run, o4_split, off_run, off_list, off_door));
+END $$;
+
+-- ── V795 · 5c. The automatic use is one session a call (the review of 1 December 2026: a job holding two sessions' receipt counters deadlocked
+--          with the collections import confirming them in the other order): O5 entered 9793/9794 (owing 80,000 there and 120,000 for
+--          9794/9795) with 250,000 of the old portal's money and a waiver of 9794/9795 awaiting the Bursar. The first call pays 9793/9794, says
+--          go on, and holds 9793/9794's overpay lock only — never the next session's; the next call (the job's next transaction) finds 9794/9795
+--          under review. The oldest first, strictly (the owner's Q-E): O6 owes 9793/9794, under review (a waiver awaiting the Bursar), and
+--          9794/9795 — the automatic use waits on 9793/9794 and pays nothing, while the student's own press may pay 9794/9795 ──
+DO $$
+DECLARE
+    P text[]; A constant text := '9793/9794'; B constant text := '9794/9795'; sa uuid; b1 uuid; o5 uuid; o6 uuid; first_ text; held text; second_ text;
+    o6_run text; o6_applied int; o6_press text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('5CSA', 'studentaccounts'); b1 := pg_temp.zw_person('5CB1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    o5 := pg_temp.zw_student(55, P[1], A, 300); PERFORM pg_temp.zw_paid(o5, '9795/9796', 100000, '55C'); PERFORM pg_temp.zw_outstanding(o5, A, 250000, '55O', sa, b1);
+    INSERT INTO finance.historical_waiver (reference, student_id, session, semester, kind, amount, reason, authority, created_by, created_office)
+    VALUES ('HFW/9795/000055', o5, B, 1, 'WAIVER', 5000, 'check V795: a waiver asked for the first semester', 'VC/795', sa, 'studentaccounts');
+    -- the job's caller names no one
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    first_ := (SELECT x.session || ' ' || x.applied || ' ' || x.outcome || ' ' || x.go_on FROM finance.apply_wallet_outstanding_auto(o5) x);
+    -- the advisory locks this transaction holds (pg_advisory_xact_lock of a 32-bit hashtext: the key's high half in classid, its low half in objid)
+    held := (SELECT string_agg(k.s, ',' ORDER BY k.s) FROM unnest(ARRAY[A, B]) k(s)
+              WHERE EXISTS (SELECT 1 FROM pg_locks l
+                             WHERE l.locktype = 'advisory' AND l.pid = pg_backend_pid() AND l.granted AND l.objsubid = 1
+                               AND l.classid::bigint = ((hashtext('overpay:' || o5::text || ':' || k.s)::bigint >> 32) & 4294967295)
+                               AND l.objid::bigint = (hashtext('overpay:' || o5::text || ':' || k.s)::bigint & 4294967295)));
+    second_ := (SELECT x.session || ' ' || x.applied || ' ' || x.outcome || ' ' || x.go_on FROM finance.apply_wallet_outstanding_auto(o5) x);
+    -- O6: the oldest session held
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    o6 := pg_temp.zw_student(56, P[1], A, 300); PERFORM pg_temp.zw_paid(o6, '9795/9796', 100000, '56C'); PERFORM pg_temp.zw_outstanding(o6, A, 100000, '56O', sa, b1);
+    INSERT INTO finance.historical_waiver (reference, student_id, session, semester, kind, amount, reason, authority, created_by, created_office)
+    VALUES ('HFW/9795/000056', o6, A, 1, 'WAIVER', 5000, 'check V795: a waiver asked for the oldest session', 'VC/795', sa, 'studentaccounts');
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    o6_run := pg_temp.zw_auto(o6);
+    o6_applied := (SELECT count(*) FROM finance.wallet_entry e WHERE e.student_id = o6 AND e.kind = 'APPLIED');
+    PERFORM pg_temp.zw_act(o6, 'student');
+    o6_press := (SELECT a.applied || '/' || a.outstanding_left FROM finance.apply_wallet_outstanding(o6, B, NULL, 'STUDENT') a);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (5c): the automatic use is one session a call — paying 9793/9794 it says go on and holds that session''s overpay lock only, never the next one''s (one session a transaction: no two sessions'' receipt counters held at once); the next call finds 9794/9795 under review; with the oldest session held it waits and pays nothing (strictly oldest first), while the student''s own press pays the newer session',
+      coalesce(v_err IS NULL AND first_ = '9793/9794 80000.00 APPLIED true' AND held = '9793/9794' AND second_ = '9794/9795 0 UNDER_REVIEW false'
+               AND o6_run = '9793/9794 0 UNDER_REVIEW' AND o6_applied = 0 AND o6_press = '100000.00/20000.00', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', first_, held, second_, o6_run, o6_applied, o6_press));
+END $$;
+
+-- ── V795 · 6. Routing. The current session through the past door is refused (WALLET_PAST_NOT_ON_ACCOUNT: the wallet's Apply pays it), as are a
+--          session before the Bursar's assessment start and a name that is no session; a past session through the current session's Apply is
+--          refused (WALLET_PAST_USE_OUTSTANDING: never priced at today's level) ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; s6 uuid; cur text; early text; none_ text; past text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('6SA', 'studentaccounts'); b1 := pg_temp.zw_person('6B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    s6 := pg_temp.zw_holder(61, P[1], 50000, sa, b1);
+    PERFORM pg_temp.zw_act(s6, 'student');
+    cur := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', s6, C));
+    early := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, ''9792/9793'', NULL, ''STUDENT'')', s6));
+    none_ := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, ''NOT A SESSION'', NULL, ''STUDENT'')', s6));
+    past := pg_temp.zw_try(format('SELECT finance.apply_wallet(%L, %L, NULL)', s6, B));
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (6): the current session, a session before the assessment start and a name that is no session are refused by the past door (WALLET_PAST_NOT_ON_ACCOUNT); a past session is refused by the current session''s Apply (WALLET_PAST_USE_OUTSTANDING)',
+      coalesce(v_err IS NULL AND cur = 'WALLET_PAST_NOT_ON_ACCOUNT' AND early = 'WALLET_PAST_NOT_ON_ACCOUNT' AND none_ = 'WALLET_PAST_NOT_ON_ACCOUNT'
+               AND past = 'WALLET_PAST_USE_OUTSTANDING', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', cur, early, none_, past));
+END $$;
+
+-- ── V795 · 7. A session under review is not paid until the review ends: payment evidence submitted, a school-fees payment of the session archived
+--          and not settled, an assessment awaiting the Bursar, a waiver awaiting the Bursar — each refuses (WALLET_PAST_UNDER_REVIEW) and shows
+--          the session blocked; once each is decided the door applies. A session whose second semester the account itself says requires review
+--          (nothing stated, the first assessed by the Bursary) is refused and blocked too ──
+DO $$
+DECLARE
+    P text[]; A constant text := '9793/9794'; B constant text := '9794/9795'; sa uuid; b1 uuid; r7 uuid; r7b uuid; pid uuid; arch uuid; ev uuid; asm uuid; wv uuid;
+    t_ev text; t_ar text; t_as text; t_wv text; blocks text := ''; after text; t_rr text; blk_rr text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('7SA', 'studentaccounts'); b1 := pg_temp.zw_person('7B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    r7 := pg_temp.zw_holder(71, P[1], 200000, sa, b1);
+    -- evidence submitted
+    INSERT INTO finance.historical_payment_evidence (reference, student_id, session, semester, amount, paid_on, channel, payment_reference, state)
+    VALUES ('HPE/9795/000071', r7, B, 1, 90000, current_date - 300, 'BANK', 'TELLER-ZW-71', 'SUBMITTED') RETURNING id INTO ev;
+    PERFORM pg_temp.zw_act(r7, 'student');
+    t_ev := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', r7, B));
+    blocks := blocks || (SELECT p.block FROM finance.wallet_past_payable(r7) p WHERE p.session = B);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    UPDATE finance.historical_payment_evidence SET state = 'WITHDRAWN', updated_at = now() WHERE id = ev;
+    -- a school-fees payment of the session archived and not settled
+    PERFORM pg_temp.zw_paid(r7, B, 10000, '71B');
+    pid := (SELECT p.id FROM finance.payment_reference p WHERE p.reference = 'MOAUM-FEE-ZW-71B');
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    arch := finance.archive_payment(pid, 'OTHER', NULL, 'check V795: the payment is looked at before it counts', true);
+    PERFORM pg_temp.zw_act(r7, 'student');
+    t_ar := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', r7, B));
+    blocks := blocks || ',' || (SELECT p.block FROM finance.wallet_past_payable(r7) p WHERE p.session = B);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    UPDATE finance.payment_archive SET state = 'RECONCILED', settled_at = now() WHERE id = arch;
+    -- an assessment awaiting the Bursar
+    INSERT INTO finance.historical_assessment (reference, student_id, session, semester, amount, components, source, reason, state, created_by, created_office, submitted_by, submitted_at)
+    VALUES ('HFA/9795/000071', r7, B, 2, 55000, '[]', 'MANUAL_HISTORICAL_ASSESSMENT', 'check V795: the second semester assessed by hand', 'PENDING_BURSAR_APPROVAL', sa, 'studentaccounts', sa, now())
+    RETURNING id INTO asm;
+    PERFORM pg_temp.zw_act(r7, 'student');
+    t_as := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', r7, B));
+    blocks := blocks || ',' || (SELECT p.block FROM finance.wallet_past_payable(r7) p WHERE p.session = B);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    UPDATE finance.historical_assessment SET state = 'REJECTED', decided_by = b1, decided_office = 'bursar', decided_at = now(), decision_note = 'check V795' WHERE id = asm;
+    -- a waiver awaiting the Bursar
+    INSERT INTO finance.historical_waiver (reference, student_id, session, semester, kind, amount, reason, authority, created_by, created_office)
+    VALUES ('HFW/9795/000071', r7, B, 1, 'WAIVER', 5000, 'check V795: a waiver asked for the first semester', 'VC/795', sa, 'studentaccounts') RETURNING id INTO wv;
+    PERFORM pg_temp.zw_act(r7, 'student');
+    t_wv := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', r7, B));
+    blocks := blocks || ',' || (SELECT p.block FROM finance.wallet_past_payable(r7) p WHERE p.session = B);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    UPDATE finance.historical_waiver SET state = 'WITHDRAWN', decided_by = sa, decided_at = now() WHERE id = wv;
+    PERFORM pg_temp.zw_act(r7, 'student');
+    after := (SELECT a.applied || '/' || a.outstanding_left FROM finance.apply_wallet_outstanding(r7, B, NULL, 'STUDENT') a);
+    -- R7B: of the second programme (no 9793/9794 lines), entered 9793/9794: its first semester assessed by the Bursary (40,000 owed), the second
+    -- requiring review (nothing stated) — the account itself says the session is not settled yet
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    r7b := pg_temp.zw_student(72, P[2], A, 300); PERFORM pg_temp.zw_paid(r7b, '9795/9796', 100000, '72C'); PERFORM pg_temp.zw_outstanding(r7b, A, 100000, '72O', sa, b1);
+    INSERT INTO finance.historical_assessment (reference, student_id, session, semester, amount, components, source, reason, state, created_by, created_office, decided_by, decided_office, decided_at)
+    VALUES ('HFA/9795/000072', r7b, A, 1, 40000, '[]', 'MANUAL_HISTORICAL_ASSESSMENT', 'check V795: the first semester assessed by hand', 'APPROVED', sa, 'studentaccounts', b1, 'bursar', now());
+    PERFORM pg_temp.zw_act(r7b, 'student');
+    t_rr := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', r7b, A));
+    blk_rr := (SELECT p.owed || ' ' || p.block FROM finance.wallet_past_payable(r7b) p WHERE p.session = A);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (7): a past session under review is not paid — evidence submitted, a school-fees payment archived and not settled, an assessment awaiting the Bursar, a waiver awaiting the Bursar each refuse (WALLET_PAST_UNDER_REVIEW) and block the session; once each is decided the door pays what is owed; a session one semester of which the account itself says requires review is refused and blocked too',
+      coalesce(v_err IS NULL AND t_ev = 'WALLET_PAST_UNDER_REVIEW' AND t_ar = 'WALLET_PAST_UNDER_REVIEW' AND t_as = 'WALLET_PAST_UNDER_REVIEW' AND t_wv = 'WALLET_PAST_UNDER_REVIEW'
+               AND blocks = 'UNDER_REVIEW,UNDER_REVIEW,UNDER_REVIEW,UNDER_REVIEW' AND after = '150000.00/0'
+               AND t_rr = 'WALLET_PAST_UNDER_REVIEW' AND blk_rr = '40000.00 UNDER_REVIEW', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', t_ev, t_ar, t_as, t_wv, blocks, after, t_rr, blk_rr));
+END $$;
+
+-- ── V795 · 8. A payment on its way (the review of 1 December 2026: the gateway sweep asks about a checkout for three days, and a late
+--          confirmation of a reference the wallet had retired paid the session twice). F opens the historical door's own reference for 9794/9795
+--          and a card checkout on it: ten minutes old, seventy-five minutes old with three checks, a day and an hour old with three checks, two
+--          hours old with the sweep given up (twelve checks) — the wallet waits (WALLET_PAYMENT_IN_PROGRESS) each time; a day and an hour old
+--          with the sweep given up it applies and the reference is retired. A checkout a day and an hour old whose gateway answered not paid, a PAYDirect checkout past the hanging desk's hours and a
+--          checkout four days old do not stop it; a bank-branch claim standing and a PAYDirect notification not settled do, until marked not
+--          found or settled ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; sa uuid; b1 uuid; f uuid; ref1 text; ref2 text; ref3 text; ref4 text; ref5 text; ref6 text; cl uuid; ib uuid;
+    t1 text; blk text; t1b text; t1c text; t1d text; a1 text; retired boolean; a_np text; a_pd text; a_old text; t2 text; a2 text; t3 text; a3 text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('8SA', 'studentaccounts'); b1 := pg_temp.zw_person('8B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    UPDATE finance.hanging_setting SET abandon_hours = 24 WHERE id;
+    f := pg_temp.zw_holder(81, P[1], 200000, sa, b1);
+    PERFORM pg_temp.zw_act(f, 'student');
+    ref1 := finance.historical_reference(f, B, 150000);
+    INSERT INTO finance.gateway_attempt (reference, gateway, kind, account_id, opened_at, checks) VALUES (ref1, 'interswitch', 'FEE', f, now() - interval '10 minutes', 0);
+    t1 := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', f, B));
+    blk := (SELECT p.block FROM finance.wallet_past_payable(f) p WHERE p.session = B);
+    UPDATE finance.gateway_attempt SET opened_at = now() - interval '75 minutes', checks = 3 WHERE reference = ref1;
+    t1b := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', f, B));
+    UPDATE finance.gateway_attempt SET opened_at = now() - interval '25 hours', checks = 3 WHERE reference = ref1;
+    t1c := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', f, B));
+    UPDATE finance.gateway_attempt SET opened_at = now() - interval '2 hours', checks = 12 WHERE reference = ref1;   -- the sweep has stopped asking, within the desk's hours
+    t1d := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', f, B));
+    UPDATE finance.gateway_attempt SET opened_at = now() - interval '25 hours' WHERE reference = ref1;   -- and past them
+    a1 := (SELECT a.applied::text FROM finance.apply_wallet_outstanding(f, B, 10000, 'STUDENT') a);
+    retired := (SELECT p.expires_at <= now() AND p.confirmed_at IS NULL FROM finance.payment_reference p WHERE p.reference = ref1);
+    -- the gateway answered not paid
+    ref4 := finance.historical_reference(f, B, 4000);
+    INSERT INTO finance.gateway_attempt (reference, gateway, kind, account_id, opened_at, checks) VALUES (ref4, 'interswitch', 'FEE', f, now() - interval '25 hours', 3);
+    INSERT INTO finance.gateway_event (gateway, source, reference, signature_ok, outcome, received_at) VALUES ('interswitch', 'SWEEP', ref4, true, 'NOT_SUCCESSFUL', now() - interval '20 hours');
+    a_np := (SELECT a.applied::text FROM finance.apply_wallet_outstanding(f, B, 4000, 'STUDENT') a);
+    -- a PAYDirect checkout past the hanging desk's hours (the sweep never asks PAYDirect; its claim and notification are read instead)
+    ref5 := finance.historical_reference(f, B, 3000);
+    INSERT INTO finance.gateway_attempt (reference, gateway, kind, account_id, opened_at, checks) VALUES (ref5, 'paydirect', 'FEE', f, now() - interval '25 hours', 0);
+    a_pd := (SELECT a.applied::text FROM finance.apply_wallet_outstanding(f, B, 3000, 'STUDENT') a);
+    -- a checkout four days old
+    ref6 := finance.historical_reference(f, B, 2000);
+    INSERT INTO finance.gateway_attempt (reference, gateway, kind, account_id, opened_at, checks) VALUES (ref6, 'interswitch', 'FEE', f, now() - interval '4 days', 5);
+    a_old := (SELECT a.applied::text FROM finance.apply_wallet_outstanding(f, B, 2000, 'STUDENT') a);
+    -- a bank-branch claim
+    ref2 := finance.historical_reference(f, B, 5000);
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    INSERT INTO finance.paydirect_claim (reference, account_id, payment_log_id, paid_on, claimed_by, claimed_office) VALUES (ref2, f, 'ZW-LOG-81', current_date, sa, 'studentaccounts') RETURNING id INTO cl;
+    PERFORM pg_temp.zw_act(f, 'student');
+    t2 := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, 5000, ''STUDENT'')', f, B));
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    UPDATE finance.paydirect_claim SET not_found_at = now(), not_found_by = sa, not_found_office = 'studentaccounts', not_found_note = 'check V795: the bank has no such payment' WHERE id = cl;
+    PERFORM pg_temp.zw_act(f, 'student');
+    a2 := (SELECT a.applied::text FROM finance.apply_wallet_outstanding(f, B, 5000, 'STUDENT') a);
+    -- a PAYDirect notification not settled
+    ref3 := finance.historical_reference(f, B, 1000);
+    INSERT INTO finance.paydirect_inbox (payment_log_id, is_reversal, reference, amount, payment) VALUES ('ZW-LOG-82', false, ref3, 1000, '{}'::jsonb) RETURNING id INTO ib;
+    t3 := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, 1000, ''STUDENT'')', f, B));
+    UPDATE finance.paydirect_inbox SET state = 'SETTLED', settled_at = now(), outcome = 'check V795' WHERE id = ib;
+    a3 := (SELECT a.applied::text FROM finance.apply_wallet_outstanding(f, B, 1000, 'STUDENT') a);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (8): a payment on its way stops the wallet (WALLET_PAYMENT_IN_PROGRESS) — a card checkout ten minutes old (shown as the session''s block), seventy-five minutes old and a day and an hour old while the gateway sweep still asks about it, two hours old once the sweep has stopped (within the hanging desk''s hours), a bank-branch claim standing, a PAYDirect notification not settled; once the sweep has given up the wallet pays and retires the reference, and a checkout the gateway answered not paid, a PAYDirect checkout past the hanging desk''s hours, one four days old, a claim marked not found and a settled notification do not stop it',
+      coalesce(v_err IS NULL AND t1 = 'WALLET_PAYMENT_IN_PROGRESS' AND blk = 'PAYMENT_IN_PROGRESS' AND t1b = 'WALLET_PAYMENT_IN_PROGRESS' AND t1c = 'WALLET_PAYMENT_IN_PROGRESS'
+               AND t1d = 'WALLET_PAYMENT_IN_PROGRESS' AND a1 = '10000.00' AND retired AND a_np = '4000.00' AND a_pd = '3000.00' AND a_old = '2000.00'
+               AND t2 = 'WALLET_PAYMENT_IN_PROGRESS' AND a2 = '5000.00' AND t3 = 'WALLET_PAYMENT_IN_PROGRESS' AND a3 = '1000.00', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', t1, blk, t1b, t1c, t1d, a1, retired, a_np, a_pd, a_old, t2, a2, t3, a3));
+END $$;
+
+-- ── V795 · 9. The Bursar's switch "historical school fees are settled with the Bursary" (online payment off) stops the student's press
+--          (HFA_ONLINE_OFF) and the automatic use (ONLINE_OFF) and shows the session so, not the Bursary's door: an officer of another office is
+--          refused (42501), the Students Account Officer without a reason too, and with one applies it — the reason on the payment ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; sa uuid; b1 uuid; lec uuid; s9 uuid; t_st text; t_auto text; pay text; t_lec text; t_noreason text; r text; note_ok boolean; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('9SA', 'studentaccounts'); b1 := pg_temp.zw_person('9B1', 'bursar'); lec := pg_temp.zw_person('9LE', 'lecturer');
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    s9 := pg_temp.zw_holder(91, P[1], 200000, sa, b1);
+    UPDATE finance.historical_setting SET online_payment = false WHERE id = 1;
+    PERFORM pg_temp.zw_act(s9, 'student');
+    t_st := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', s9, B));
+    t_auto := (SELECT string_agg(coalesce(x.session, '-') || ' ' || x.outcome, '; ') FROM finance.apply_wallet_outstanding_auto(s9) x);
+    pay := (SELECT p.payable || ' ' || p.bursary_payable || ' ' || p.block FROM finance.wallet_past_payable(s9) p);
+    PERFORM pg_temp.zw_act(lec, 'lecturer');
+    t_lec := pg_temp.zw_state(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''BURSARY'', ''the student asked at the desk'')', s9, B));
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    t_noreason := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''BURSARY'', ''short'')', s9, B));
+    r := (SELECT a.applied || '/' || a.outstanding_left FROM finance.apply_wallet_outstanding(s9, B, NULL, 'BURSARY', 'the student asked at the desk on 1 December') a);
+    note_ok := (SELECT bool_and(p.note LIKE 'applied by the Bursary (studentaccounts) for the student: the student asked at the desk on 1 December from the wallet to the 9794/9795 outstanding school fees: %')
+                  FROM finance.payment_reference p WHERE p.student_id = s9 AND p.channel = 'NELFUND wallet');
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (9): historical fees settled with the Bursary (online payment off) stop the student''s press and the automatic use and show the session so for the student, not for the Bursary; another office is refused (42501), the Students Account Officer needs a reason and then applies it, the reason on the payment',
+      coalesce(v_err IS NULL AND t_st = 'HFA_ONLINE_OFF' AND t_auto = '- ONLINE_OFF' AND pay = 'false true ONLINE_OFF' AND t_lec = '42501 WALLET_PAST_OFFICE'
+               AND t_noreason = 'WALLET_PAST_REASON' AND r = '150000.00/0' AND note_ok, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', t_st, t_auto, pay, t_lec, t_noreason, r, note_ok));
+END $$;
+
+-- ── V795 · 10. The readers count the wallet's payment of a past session as they count a wallet payment today: the general ledger posts it
+--           Dr 2100 Student deposits & wallet / Cr 4010 School fees on the session, the wallet's cash flow of the session matches what was applied,
+--           the statement shows it, the bank never received it, the archive, the reallocation and the swap refuse it (the wallet keeps it), the
+--           historical summary is marked to be worked out again; the Bursary's figures count it ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; sa uuid; b1 uuid; g uuid; other uuid; ref text; pid uuid; gl text; flow boolean; stmt text; bank boolean;
+    par boolean; realloc boolean; swap boolean; stale boolean; figs text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('10SA', 'studentaccounts'); b1 := pg_temp.zw_person('10B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    g := pg_temp.zw_holder(101, P[1], 187920, sa, b1); other := pg_temp.zw_holder(102, P[1], 0, sa, b1);
+    PERFORM finance.historical_refresh(ARRAY[g]);
+    DELETE FROM finance.historical_stale WHERE student_id = g;
+    PERFORM pg_temp.zw_act(g, 'student');
+    ref := (SELECT a.reference FROM finance.apply_wallet_outstanding(g, B, NULL, 'STUDENT') a);
+    pid := (SELECT p.id FROM finance.payment_reference p WHERE p.reference = ref);
+    stale := EXISTS (SELECT 1 FROM finance.historical_stale x WHERE x.student_id = g);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM * FROM finance.gl_sync(NULL::int);
+    gl := (SELECT string_agg(p.account || ' ' || p.debit::int || '/' || p.credit::int || ' ' || coalesce(p.session, '-'), '; ' ORDER BY p.line)
+             FROM finance.gl_journal j JOIN finance.gl_posting p ON p.journal_id = j.id WHERE j.source_type = 'PAYMENT' AND j.source_ref = ref);
+    flow := (SELECT c.applied_matches AND c.applied = 150000 FROM finance.wallet_cashflow(B) c);
+    stmt := (SELECT string_agg(s.kind || ' ' || s.session || ' ' || s.amount, '; ') FROM finance.wallet_statement(g) s WHERE s.reference = ref);
+    bank := finance.receipt_through_bank('NELFUND wallet');
+    par := EXISTS (SELECT 1 FROM unnest(finance.payment_archive_refusals(pid)) x WHERE x LIKE 'PAR_WALLET:%');
+    realloc := EXISTS (SELECT 1 FROM jsonb_array_elements_text(finance.payment_reallocation_check(pid, 'SCHOOL_FEES', '9795/9796', 1) -> 'refusals') x WHERE x LIKE 'REALLOC_WALLET:%');
+    swap := EXISTS (SELECT 1 FROM jsonb_array_elements_text(finance.payment_swap_check(pid, other) -> 'refusals') x WHERE x LIKE 'SWAP_WALLET:%');
+    PERFORM finance.historical_refresh(ARRAY[g, other]);
+    figs := (SELECT f.applied_past || '/' || f.applied_payments || '/' || f.applied_students FROM finance.wallet_past_figures() f);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (10): the readers count the wallet''s payment of a past session as a wallet payment — the ledger''s Dr 2100 / Cr 4010 on 9794/9795, the session''s cash flow matching what was applied, the statement''s line, never received through the bank, refused by the archive, the reallocation and the swap, the historical summary marked to be worked out again, and counted on the Bursary''s figures',
+      coalesce(v_err IS NULL AND gl = '2100 150000/0 9794/9795; 4010 0/150000 9794/9795' AND flow AND stmt = 'APPLIED 9794/9795 150000.00' AND NOT bank
+               AND par AND realloc AND swap AND stale AND figs = '150000.00/1/1', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', gl, flow, stmt, bank, par, realloc, swap, stale, figs));
+END $$;
+
+-- ── V795 · 11. Money is never counted twice. A wallet whose money paid fees that stand is not wiped (WALLET_RESET_APPLIED), nor one holding the
+--           old portal's money not yet used (WALLET_RESET_LEGACY), while a wallet of a top-up alone still is; the credited OUTSTANDING FEES payment
+--           is neither reallocated (REALLOC_LINKED) nor credited again, and counts on no engine's school fees (only the wallet's payment does); the
+--           wallet-paid reference is not refunded in cash (REFUND_WALLET_PAID) while a portal payment still is; the overpayment refund is never
+--           raised against a wallet payment ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; n1 uuid; n2 uuid; n3 uuid; o1 uuid; ref text;
+    t_applied text; t_legacy text; t_plain text; linked boolean; again text; hist_paid numeric; pos_paid numeric; t_cash text; t_portal text; dec_src boolean; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('11SA', 'studentaccounts'); b1 := pg_temp.zw_person('11B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    n1 := pg_temp.zw_student(111, P[1], B, 200); PERFORM pg_temp.zw_paid(n1, C, 100000, '111C');
+    o1 := pg_temp.zw_outstanding(n1, B, 187920, '111O', sa, b1);
+    n2 := pg_temp.zw_holder(112, P[1], 50000, sa, b1);
+    n3 := pg_temp.zw_holder(113, P[1], 0, sa, b1); PERFORM pg_temp.zw_credit(n3, C, 'TOPUP', 5000, 'SELF');
+    PERFORM pg_temp.zw_act(n1, 'student');
+    ref := (SELECT a.reference FROM finance.apply_wallet_outstanding(n1, B, NULL, 'STUDENT') a);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    t_applied := pg_temp.zw_try(format('SELECT * FROM finance.reset_wallet(%L)', n1));
+    t_legacy := pg_temp.zw_try(format('SELECT * FROM finance.reset_wallet(%L)', n2));
+    t_plain := pg_temp.zw_try(format('SELECT * FROM finance.reset_wallet(%L)', n3));
+    linked := EXISTS (SELECT 1 FROM jsonb_array_elements_text(finance.payment_reallocation_check(o1, 'SCHOOL_FEES', B, 1) -> 'refusals') x WHERE x LIKE 'REALLOC_LINKED:%');
+    again := (SELECT c.credited || '/' || c.skipped || '/' || (c.skipped_why -> 0 ->> 'why') FROM finance.legacy_outstanding_payment_credit(ARRAY[o1], 'check V795 again') c);
+    hist_paid := (SELECT sum(x.paid) FROM finance.historical_account(n1) x WHERE x.session = B);
+    pos_paid := (SELECT p.paid FROM finance.position(n1, B) p);
+    t_cash := pg_temp.zw_try(format('SELECT finance.propose_refund(%L, ''CHECKV795 Student 111'', ''check V795: a cash refund of a wallet payment'', 1000, NULL, NULL, NULL, %L)', n1, ref));
+    t_portal := left(pg_temp.zw_try(format('SELECT finance.propose_refund(%L, ''CHECKV795 Student 111'', ''check V795: a cash refund of a portal payment'', 1000, NULL, NULL, NULL, ''MOAUM-FEE-ZW-111C'')', n1)), 2);
+    dec_src := position($s$AND r.channel IS DISTINCT FROM 'NELFUND wallet'$s$ IN pg_get_functiondef('finance.decide_overpayments(text,text,uuid[],text,integer,text,boolean)'::regprocedure)) > 0;
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (11): money never counted twice — a wallet that paid fees, or that holds the old portal''s money, is not wiped while a top-up alone still is; the credited OUTSTANDING FEES payment is neither reallocated nor credited again and is school fees on no engine (only the wallet''s 150,000 is); no cash refund of the wallet-paid reference while a portal payment is still refundable; the overpayment refund never names a wallet payment',
+      coalesce(v_err IS NULL AND t_applied = 'WALLET_RESET_APPLIED' AND t_legacy = 'WALLET_RESET_LEGACY' AND t_plain = 'OK' AND linked
+               AND again LIKE '0/1/already credited%' AND hist_paid = 150000 AND pos_paid = 150000 AND t_cash = 'REFUND_WALLET_PAID' AND t_portal = 'OK' AND dec_src, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', t_applied, t_legacy, t_plain, linked, again, hist_paid, pos_paid, t_cash, t_portal, dec_src));
+END $$;
+
+-- ── V795 · 12. The refund's arrears test reads the historical account. D came in by Direct Entry this session (nothing past on the account) though
+--           position.has_arrears counts a 200 Level line of 9794/9795 against today's level: the Fund's leftover is refundable; E owes 9794/9795 on
+--           the account at the level they had then though has_arrears sees nothing at today's level: nothing is refundable and 9794/9795 is
+--           named — on 9794/9795's own page too (the arrears are the whole account's, whatever the page: the review of 1 December). The NELFUND desk's list,
+--           reading the historical summary, gives the same refundable figures as the live reading ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; d uuid; e uuid; d_arr boolean; e_arr boolean;
+    d_el text; d_src text; e_el text; e_b text; desk text; live text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('12SA', 'studentaccounts'); b1 := pg_temp.zw_person('12B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    d := pg_temp.zw_student(121, P[1], C, 200, 'DIRECT_ENTRY'); PERFORM pg_temp.zw_paid(d, C, 100000, '121C'); PERFORM pg_temp.zw_credit(d, C, 'CREDIT', 20000, 'NELFUND');
+    e := pg_temp.zw_student(122, P[2], B, 200); PERFORM pg_temp.zw_paid(e, C, 100000, '122C'); PERFORM pg_temp.zw_credit(e, C, 'CREDIT', 20000, 'NELFUND');
+    d_arr := (SELECT p.has_arrears FROM finance.position(d, C) p); e_arr := (SELECT p.has_arrears FROM finance.position(e, C) p);
+    d_el := (SELECT x.eligible || ':' || x.arrears || ':' || x.nelfund_refundable FROM finance.withdrawal_eligibility(d, C) x);
+    d_src := (SELECT string_agg(x.source_code || ' ' || x.refundable, '; ') FROM finance.withdrawal_sources(d, C) x);
+    e_el := (SELECT x.eligible || ':' || x.arrears || ':' || x.nelfund_refundable || ':' || x.reason FROM finance.withdrawal_eligibility(e, C) x);
+    e_b := (SELECT x.arrears || ':' || x.cleared FROM finance.withdrawal_eligibility(e, B) x);   -- 9794/9795's own page: what it owes counts too (the whole account)
+    PERFORM finance.historical_refresh(ARRAY[d, e]);
+    desk := (SELECT string_agg(r.number || '=' || r.nelfund_refundable, ',' ORDER BY r.number) FROM finance.nelfund_student_rows(C, 'CHECKV795', 'ALL') r);
+    live := (SELECT string_agg(s.matric_no || '=' || x.nelfund_refundable, ',' ORDER BY s.matric_no) FROM people.student s CROSS JOIN LATERAL finance.withdrawal_eligibility(s.id, C) x WHERE s.id IN (d, e));
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (12): the refund''s arrears are the historical account''s — a student position.has_arrears flags at today''s level but who owes nothing on the account may have the Fund''s leftover refunded; one who owes 9794/9795 on the account though has_arrears sees nothing may not, and is told the session and amount, on 9794/9795''s own page too (the whole account counts, whatever the page); the NELFUND desk''s list reads the same figures from the summary',
+      coalesce(v_err IS NULL AND d_arr AND NOT e_arr AND d_el = 'true:false:20000.00' AND d_src = 'NELFUND 20000.00'
+               AND e_el = 'false:true:0:NGN 200,000.00 is owed for 9794/9795; nothing is refunded until it is paid (by the wallet where your own money may pay it, otherwise on your Fees page).'
+               AND e_b = 'true:true' AND desk = live AND desk = 'MOAUM/ZZW/95/121=20000.00,MOAUM/ZZW/95/122=0', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', d_arr, e_arr, d_el, d_src, e_el, e_b, desk, live));
+END $$;
+
+-- ── V795 · 13. Records. A deceased student's or a merged record's wallet is not applied (WALLET_PAST_CLOSED; the sessions blocked CLOSED; the
+--           automatic use CLOSED); a graduate who owes 9794/9795 is paid by the wallet ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; dead uuid; merged uuid; grad uuid;
+    t_dead text; blk text; auto_dead text; t_merged text; t_grad text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('13SA', 'studentaccounts'); b1 := pg_temp.zw_person('13B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    dead := pg_temp.zw_holder(131, P[1], 50000, sa, b1); merged := pg_temp.zw_holder(132, P[1], 50000, sa, b1);
+    grad := pg_temp.zw_holder(133, P[1], 187920, sa, b1);
+    INSERT INTO people.enrolment (id, student_id, session, level) VALUES (gen_random_uuid(), dead, B, 100);
+    UPDATE people.student SET status = 'DECEASED' WHERE id = dead;
+    UPDATE people.student SET duplicate_of = grad WHERE id = merged;
+    INSERT INTO people.enrolment (id, student_id, session, level) VALUES (gen_random_uuid(), grad, B, 100), (gen_random_uuid(), grad, C, 200);
+    UPDATE people.student SET status = 'GRADUATED' WHERE id = grad;
+    t_dead := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''BURSARY'', ''the family asked at the desk'')', dead, B));
+    blk := (SELECT string_agg(p.block, ',') FROM finance.wallet_past_payable(merged) p);
+    auto_dead := (SELECT string_agg(x.outcome, ',') FROM finance.apply_wallet_outstanding_auto(dead) x);
+    t_merged := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''BURSARY'', ''the record was merged at the desk'')', merged, B));
+    PERFORM pg_temp.zw_act(grad, 'student');
+    t_grad := (SELECT a.applied || '/' || a.outstanding_left FROM finance.apply_wallet_outstanding(grad, B, NULL, 'STUDENT') a);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (13): a deceased student''s and a merged record''s wallet money is not applied (WALLET_PAST_CLOSED, the session blocked CLOSED, the automatic use CLOSED); a graduate''s past debt is paid by the wallet first',
+      coalesce(v_err IS NULL AND t_dead = 'WALLET_PAST_CLOSED' AND blk = 'CLOSED' AND auto_dead = 'CLOSED' AND t_merged = 'WALLET_PAST_CLOSED' AND t_grad = '150000.00/0', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', t_dead, blk, auto_dead, t_merged, t_grad));
+END $$;
+
+-- ── V795 · 14. The Bursar's switch and the Bursary's view. Only the Bursar (or the Super Administrator) switches the automatic use (the Students
+--           Account Officer is refused, 42501) and only between the two sources; the Legacy Financial Reconciliation desk reads what became of
+--           the credited money — applied to which session with which receipt, still on the wallet, the historical summary — and lists under
+--           "credited, still on the wallet while fees are owed" the student whose money waits and not the one whose debts it paid ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; sa uuid; b1 uuid; paid uuid; waits uuid; spent uuid; t_sa text; t_src text; flip text; use_paid text; use_waits text; listed text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('14SA', 'studentaccounts'); b1 := pg_temp.zw_person('14B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    paid := pg_temp.zw_holder(141, P[1], 187920, sa, b1); waits := pg_temp.zw_holder(142, P[1], 60000, sa, b1);
+    spent := pg_temp.zw_holder(143, P[1], 50000, sa, b1);   -- all of it applied, 100,000 still owed: nothing waits on the wallet
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    t_sa := pg_temp.zw_state('SELECT finance.set_wallet_past_policy(false, NULL)');
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    t_src := pg_temp.zw_try('SELECT finance.set_wallet_past_policy(NULL, ARRAY[''LEGACY_WALLET''])');
+    flip := (SELECT w.apply_past_auto || ':' || array_to_string(w.apply_past_sources, ',') FROM finance.set_wallet_past_policy(false, ARRAY['OVERPAID']) w)
+            || '/' || (SELECT w.apply_past_auto || ':' || array_to_string(w.apply_past_sources, ',') FROM finance.set_wallet_past_policy(true, ARRAY['LEGACY_OUTSTANDING', 'OVERPAID']) w);
+    PERFORM pg_temp.zw_act(paid, 'student');
+    PERFORM * FROM finance.apply_wallet_outstanding(paid, B, NULL, 'STUDENT');
+    PERFORM pg_temp.zw_act(spent, 'student');
+    PERFORM * FROM finance.apply_wallet_outstanding(spent, B, NULL, 'STUDENT');
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM finance.historical_refresh(ARRAY[paid, waits, spent]);
+    use_paid := (SELECT u.credited || '/' || u.applied || '/' || (u.applied_to LIKE 'NGN 150,000.00 to 9794/9795 (RCT-9794-%)') || '/' || u.on_wallet || '/' || u.past_owed
+                   FROM finance.legacy_outstanding_wallet_use(ARRAY[paid]) u);
+    use_waits := (SELECT u.credited || '/' || u.applied || '/' || coalesce(u.applied_to, '-') || '/' || u.on_wallet || '/' || u.past_owed || '/' || u.past_status
+                    FROM finance.legacy_outstanding_wallet_use(ARRAY[waits]) u);
+    listed := (SELECT string_agg(r.matric_no, ',' ORDER BY r.matric_no) FROM finance.legacy_outstanding_payment_rows('CREDITED_ON_WALLET', NULL, 'CHECKV795', NULL, NULL, 500, NULL) r);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (14): only the Bursar switches the automatic use and only between the old portal''s outstanding fees payments and overpaid school fees; the reconciliation desk reads what became of the credited money (applied with its receipt, left on the wallet, the summary''s debt) and lists as "credited, still on the wallet while fees are owed" only the student whose money waits (not one it paid in full, nor one who spent it all and still owes)',
+      coalesce(v_err IS NULL AND t_sa = '42501 WALLET_PAST_POLICY_OFFICE' AND t_src = 'WALLET_PAST_POLICY_SOURCES' AND flip = 'false:OVERPAID/true:LEGACY_OUTSTANDING,OVERPAID'
+               AND use_paid = '187920.00/150000.00/true/37920.00/0.00' AND use_waits = '60000.00/0/-/60000.00/150000.00/FINANCIAL_OBLIGATION'
+               AND listed = 'MOAUM/ZZW/95/142', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', t_sa, t_src, flip, use_paid, use_waits, listed));
+END $$;
+
+-- ── V795 · 15. The functions' own settings: every set-based V795 function runs without JIT (CI's PostgreSQL 17 compiles a costly plan for
+--           seconds, the 24 November 2026 cancellation), and the refund's two readers keep the columns the API reads ──
+DO $$
+DECLARE missing text; sig text;
+BEGIN
+    SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text) INTO missing
+      FROM pg_proc p
+     WHERE p.oid IN ('finance.wallet_usable_of(uuid,text,text[])'::regprocedure, 'finance.wallet_usable(uuid,text)'::regprocedure,
+                     'finance.wallet_usable_by_session(uuid,text[])'::regprocedure, 'finance.wallet_past_owed(uuid,text)'::regprocedure,
+                     'finance.wallet_past_hold(uuid,text)'::regprocedure, 'finance.wallet_past_payable(uuid,text)'::regprocedure,
+                     'finance.wallet_payment_on_its_way(uuid,text)'::regprocedure, 'finance.wallet_current_cleared(uuid,text)'::regprocedure,
+                     'finance.wallet_past_auto_reach(uuid)'::regprocedure, 'finance.wallet_past_refresh(uuid)'::regprocedure,
+                     'finance.historical_reference_check(text)'::regprocedure, 'finance.trg_wallet_past_fee_lines()'::regprocedure,
+                     'finance.trg_historical_stale_payment_gone()'::regprocedure,
+                     'finance.apply_wallet_outstanding(uuid,text,numeric,text,text,text[])'::regprocedure, 'finance.apply_wallet_outstanding_auto(uuid)'::regprocedure,
+                     'finance.wallet_past_holders(uuid,integer)'::regprocedure, 'finance.wallet_past_figures()'::regprocedure,
+                     'finance.legacy_outstanding_wallet_use(uuid[])'::regprocedure, 'finance.withdrawal_eligibility(uuid,text)'::regprocedure,
+                     'finance.withdrawal_eligibility_with(uuid,text,numeric,text[])'::regprocedure, 'finance.withdrawal_sources(uuid,text)'::regprocedure,
+                     'finance.withdrawal_sources_with(uuid,text,numeric,text[])'::regprocedure, 'finance.historical_session_owed(uuid,text)'::regprocedure,
+                     'finance.nelfund_student_rows(text,text,text)'::regprocedure)
+       AND NOT coalesce('jit=off' = ANY (p.proconfig), false);
+    sig := pg_get_function_result('finance.withdrawal_eligibility(uuid,text)'::regprocedure) || ' | ' || pg_get_function_result('finance.withdrawal_sources(uuid,text)'::regprocedure);
+    PERFORM pg_temp.assert('V795 (15): every set-based V795 function runs without JIT (the NELFUND desk''s list, the one-session historical read the gateway''s confirmation and the current session''s Apply call, the in-flight rule, the refresh and the triggers among them), and the refund''s two readers keep the columns the API reads',
+        missing IS NULL AND sig = 'TABLE(eligible boolean, balance numeric, cleared boolean, arrears boolean, pending boolean, reason text, nelfund_refundable numeric, self_refundable numeric, grant_held numeric, nelfund_after_settlement boolean, refund_natures text[]) | TABLE(source_code text, source_name text, nature text, refundable numeric)',
+        coalesce(missing, '') || ' | ' || sig);
+END $$;
+
+-- ── V795 · 16. A historical payment through the gateway is worded from the historical account too. Q owes 150,000 for 9794/9795 (at 100 Level then)
+--           and pays 100,000 on the historical door's reference: the confirmation says 50,000 remains for 9794/9795, never the 20,000 today's
+--           200 Level line would leave ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; sa uuid; b1 uuid; q uuid; ref text; body text; pos_left numeric; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('16SA', 'studentaccounts'); b1 := pg_temp.zw_person('16B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    q := pg_temp.zw_holder(161, P[1], 0, sa, b1);
+    PERFORM pg_temp.zw_act(q, 'student');
+    ref := finance.historical_reference(q, B, 100000);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM finance.confirm_payment(ref, 'Quickteller WEB', 'check V795: the gateway confirmed it');
+    body := (SELECT n.body FROM platform.notice n WHERE n.about_id = q AND n.channel = 'EMAIL' AND n.subject = 'Your payment is confirmed' ORDER BY n.created_at DESC LIMIT 1);
+    pos_left := (SELECT p.balance FROM finance.position(q, B) p);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (16): a gateway payment of a past session on the historical door is worded from the historical account (50,000 remains for 9794/9795), never from today''s level (which would say 20,000)',
+      coalesce(v_err IS NULL AND body LIKE '%NGN 50000.00 remains for 9794/9795.%' AND pos_left = 20000, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', body, pos_left));
+END $$;
+
+-- ── V795 · 17. The refund reads the whole historical account and the student's current session, whichever page asks (the review of 1 December
+--           2026, W1). G1 owes 150,000 for 9794/9795 and holds the old portal's outstanding fees money, its e-wallet money and overpaid school
+--           fees: no page refunds any of it — an earlier one, 9794/9795's own, the current one, a later one; a made-up page is refused as no
+--           session of the calendar (WALLET_REFUND_SESSION) — and requests already standing are refused at approval, each source. G2's past debt was paid
+--           automatically, 37,920 left, while 9795/9796 is unpaid: 9794/9795's page refunds nothing (the current session first), at the
+--           request and at the approval. G3 graduated in 9795/9796, the award session on the account at the level then (owing 50,000) though
+--           today's level reads it paid: nothing is refunded ──
+DO $$
+DECLARE
+    P text[]; A constant text := '9793/9794'; B constant text := '9794/9795'; C constant text := '9795/9796'; L constant text := '9796/9797';
+    sa uuid; b1 uuid; g1 uuid; g2 uuid; g3 uuid; w uuid; e1 text := ''; r1 text := ''; src1 text := ''; ap1 text := ''; auto2 text; e2 text; r2 text; r2l text; ap2 text := '';
+    pos3 text; e3 text; r3 text; ap3 text; s text; src text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('17SA', 'studentaccounts'); b1 := pg_temp.zw_person('17B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES (gen_random_uuid(), L, date '9796-10-01', date '9797-09-30', 'PLANNED')
+    ON CONFLICT (name) DO UPDATE SET state = 'PLANNED';
+    -- G1: owes 9794/9795, the current session paid
+    g1 := pg_temp.zw_holder(171, P[1], 60000, sa, b1);
+    PERFORM pg_temp.zw_credit(g1, B, 'CREDIT', 30000, 'LEGACY_WALLET'); PERFORM pg_temp.zw_credit(g1, C, 'CREDIT', 20000, 'OVERPAID');
+    FOREACH s IN ARRAY ARRAY[A, B, C, L, '1111/1112'] LOOP
+        e1 := e1 || s || '=' || (SELECT x.eligible || ':' || x.self_refundable FROM finance.withdrawal_eligibility(g1, s) x) || ',';
+        IF s <> '1111/1112' THEN
+            src1 := src1 || s || '=' || coalesce((SELECT string_agg(x.source_code || ' ' || x.refundable, ';') FROM finance.withdrawal_sources(g1, s) x), '-') || ',';
+        END IF;
+        PERFORM pg_temp.zw_act(g1, 'student');
+        r1 := r1 || s || '=' || pg_temp.zw_try(format('SELECT finance.request_withdrawal(%L, %L, 10000, ''Zenith'', ''0123456795'', ''CHECKV795 Student 171'', ''LEGACY_OUTSTANDING'')', g1, s)) || ',';
+    END LOOP;
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    FOREACH src IN ARRAY ARRAY['LEGACY_OUTSTANDING', 'LEGACY_WALLET', 'OVERPAID'] LOOP
+        INSERT INTO finance.wallet_withdrawal (student_id, session, amount, bank_name, account_no, account_name, state, requested_by, source_code)
+        VALUES (g1, A, 10000, 'Zenith', '0123456795', 'CHECKV795 Student 171', 'REQUESTED', g1, src) RETURNING id INTO w;
+        ap1 := ap1 || src || '=' || pg_temp.zw_try(format('SELECT finance.approve_withdrawal(%L)', w)) || ',';
+        DELETE FROM finance.wallet_withdrawal WHERE id = w;
+    END LOOP;
+    -- G2: the past debt paid automatically, the current session unpaid
+    g2 := pg_temp.zw_student(172, P[1], B, 200); PERFORM pg_temp.zw_outstanding(g2, B, 187920, '172O', sa, b1);
+    PERFORM pg_temp.zw_credit(g2, B, 'CREDIT', 10000, 'LEGACY_WALLET'); PERFORM pg_temp.zw_credit(g2, C, 'CREDIT', 5000, 'OVERPAID');
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    auto2 := pg_temp.zw_auto(g2);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    e2 := (SELECT x.eligible || ':' || x.self_refundable || ':' || x.reason FROM finance.withdrawal_eligibility(g2, B) x);
+    PERFORM pg_temp.zw_act(g2, 'student');
+    r2 := pg_temp.zw_try(format('SELECT finance.request_withdrawal(%L, %L, 10000, ''Zenith'', ''0123456795'', ''CHECKV795 Student 172'', ''LEGACY_OUTSTANDING'')', g2, B));
+    r2l := pg_temp.zw_try(format('SELECT finance.request_withdrawal(%L, %L, 10000, ''Zenith'', ''0123456795'', ''CHECKV795 Student 172'', ''LEGACY_OUTSTANDING'')', g2, L));
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    FOREACH src IN ARRAY ARRAY['LEGACY_OUTSTANDING', 'LEGACY_WALLET', 'OVERPAID'] LOOP
+        INSERT INTO finance.wallet_withdrawal (student_id, session, amount, bank_name, account_no, account_name, state, requested_by, source_code)
+        VALUES (g2, B, 5000, 'Zenith', '0123456795', 'CHECKV795 Student 172', 'REQUESTED', g2, src) RETURNING id INTO w;
+        ap2 := ap2 || src || '=' || pg_temp.zw_try(format('SELECT finance.approve_withdrawal(%L)', w)) || ',';
+        DELETE FROM finance.wallet_withdrawal WHERE id = w;
+    END LOOP;
+    -- G3: graduated in the current session, 300 Level today; the account reads 9795/9796 at 200 Level, whose line rose to 150,000
+    g3 := pg_temp.zw_student(173, P[1], B, 300);
+    PERFORM pg_temp.zw_paid(g3, B, 150000, '173B'); PERFORM pg_temp.zw_paid(g3, C, 100000, '173C');
+    PERFORM pg_temp.zw_credit(g3, B, 'CREDIT', 50000, 'LEGACY_WALLET');
+    UPDATE finance.fee_schedule SET amount = 110000 WHERE session = C AND programme_code = P[1] AND level = 200 AND semester = 1;
+    INSERT INTO people.enrolment (id, student_id, session, level) VALUES (gen_random_uuid(), g3, B, 100), (gen_random_uuid(), g3, C, 200);
+    UPDATE people.student SET status = 'GRADUATED' WHERE id = g3;
+    pos3 := (SELECT p.paid_in_full || ':' || h.owed FROM finance.position(g3, C) p, finance.historical_session_owed(g3, C) h);
+    e3 := (SELECT x.eligible || ':' || x.arrears || ':' || x.reason FROM finance.withdrawal_eligibility(g3, C) x);
+    PERFORM pg_temp.zw_act(g3, 'student');
+    r3 := pg_temp.zw_try(format('SELECT finance.request_withdrawal(%L, %L, 10000, ''Zenith'', ''0123456795'', ''CHECKV795 Student 173'', ''LEGACY_WALLET'')', g3, C));
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    INSERT INTO finance.wallet_withdrawal (student_id, session, amount, bank_name, account_no, account_name, state, requested_by, source_code)
+    VALUES (g3, C, 10000, 'Zenith', '0123456795', 'CHECKV795 Student 173', 'REQUESTED', g3, 'LEGACY_WALLET') RETURNING id INTO w;
+    ap3 := pg_temp.zw_try(format('SELECT finance.approve_withdrawal(%L)', w));
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (17a): owing a past session, the student''s own money is refunded from no page — an earlier session''s, the debt''s own, the current one''s, a later one''s (no source offered on any), and a made-up page is refused as no session of the calendar (WALLET_REFUND_SESSION); requests standing for the old portal''s money, its e-wallet and overpaid school fees are refused at approval',
+      coalesce(v_err IS NULL AND e1 = '9793/9794=false:0,9794/9795=false:0,9795/9796=false:0,9796/9797=false:0,1111/1112=false:0,'
+               AND r1 = '9793/9794=WALLET_REFUND_NOT_AVAILABLE,9794/9795=WALLET_REFUND_NOT_AVAILABLE,9795/9796=WALLET_REFUND_NOT_AVAILABLE,9796/9797=WALLET_REFUND_NOT_AVAILABLE,1111/1112=WALLET_REFUND_SESSION,'
+               AND src1 = '9793/9794=-,9794/9795=-,9795/9796=-,9796/9797=-,'
+               AND ap1 = 'LEGACY_OUTSTANDING=WALLET_REFUND_NOT_AVAILABLE,LEGACY_WALLET=WALLET_REFUND_NOT_AVAILABLE,OVERPAID=WALLET_REFUND_NOT_AVAILABLE,', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', e1, r1, src1, ap1));
+  PERFORM pg_temp.assert('V795 (17b): once the automatic use has paid the past session, what is left of the student''s own money is not refunded from that session''s page while the current session is unpaid (the wallet pays it first) — at the request (from a later page too) and at the approval, each source',
+      coalesce(v_err IS NULL AND auto2 = '9794/9795 150000.00 APPLIED'
+               AND e2 = 'false:0:The 9795/9796 fees are not yet cleared in full; the wallet pays them first.'
+               AND r2 = 'WALLET_REFUND_NOT_AVAILABLE' AND r2l = 'WALLET_REFUND_NOT_AVAILABLE'
+               AND ap2 = 'LEGACY_OUTSTANDING=WALLET_REFUND_NOT_AVAILABLE,LEGACY_WALLET=WALLET_REFUND_NOT_AVAILABLE,OVERPAID=WALLET_REFUND_NOT_AVAILABLE,', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', auto2, e2, r2, r2l, ap2));
+  PERFORM pg_temp.assert('V795 (17c): a graduate whose award session is on the historical account owing 50,000 (at the level then) though today''s level reads it paid has nothing refunded — eligibility, request and approval',
+      coalesce(v_err IS NULL AND pos3 = 'true:50000.00'
+               AND e3 = 'false:true:NGN 50,000.00 is owed for 9795/9796; nothing is refunded until it is paid (by the wallet where your own money may pay it, otherwise on your Fees page).'
+               AND r3 = 'WALLET_REFUND_NOT_AVAILABLE' AND ap3 = 'WALLET_REFUND_NOT_AVAILABLE', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', pos3, e3, r3, ap3));
+END $$;
+
+-- ── V795 · 18. The summary the automatic use and the Bursary's figures read is kept fresh (the review of 1 December 2026, W2 and W10). S1 entered
+--           9793/9794 in the second programme, which had no lines for it: its summary was worked out (nothing stated, nothing owed), then
+--           the Bursary stated the lines, then credited the old portal's outstanding fees money — S1 is listed for the automatic use, counted
+--           on the tile as being worked out, listed on the desk's "credited, still on the wallet" and read as not known, with no one refreshing
+--           anything. S2's money was credited first, the desk's read worked the summary out (nothing stated), then the lines were stated: listed
+--           too. Paid, each is worked out again (finance.wallet_past_refresh) and drops off the list. X and Y pay 9794/9795 with money left on
+--           the wallet, by the student's press and by the automatic use: once worked out again neither is listed, the summary owes nothing,
+--           nothing is stale and the tile counts one holder fewer each; Z holds overpaid money and owes no past session: listed while stale
+--           after a payment of the current session, not after the job and the refresh. The NELFUND desk's list reads a stale student's refund
+--           as not known ──
+DO $$
+DECLARE
+    P text[]; A constant text := '9793/9794'; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; s1 uuid; s2 uuid;
+    x uuid; y uuid; z uuid; n uuid; f0 record; f1 record; g1 record; g2 record; l1 text; l2 text; desk1 text; use1 text; paid12 text; gone12 text;
+    l1a boolean; lx_before boolean; lx_paid boolean; lx_after text; ly_after text; hold_fell int; z_listed boolean; z_run text; z_after boolean; nel_stale text; nel_fresh text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('18SA', 'studentaccounts'); b1 := pg_temp.zw_person('18B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    -- S1: the summary worked out before the lines, the credit after them
+    s1 := pg_temp.zw_student(181, P[2], A, 300); PERFORM pg_temp.zw_paid(s1, C, 100000, '181C');
+    PERFORM finance.historical_refresh(ARRAY[s1]);
+    INSERT INTO finance.fee_schedule (session, item, amount, level, programme_code, semester) VALUES
+        (A, 'CHECK V795 school fees', 50000, 100, P[2], 1), (A, 'CHECK V795 school fees', 30000, 100, P[2], 2);
+    PERFORM pg_temp.zw_outstanding(s1, A, 100000, '181O', sa, b1);
+    l1a := EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = s1);   -- before anything else touches the lines
+    -- S2: the credit, the summary worked out, then the lines
+    s2 := pg_temp.zw_student(182, P[2], A, 300); PERFORM pg_temp.zw_paid(s2, C, 100000, '182C');
+    DELETE FROM finance.fee_schedule WHERE session = A AND programme_code = P[2];
+    PERFORM pg_temp.zw_outstanding(s2, A, 100000, '182O', sa, b1);
+    PERFORM finance.historical_refresh_stale(500);
+    f0 := (SELECT f FROM finance.wallet_past_figures() f);
+    INSERT INTO finance.fee_schedule (session, item, amount, level, programme_code, semester) VALUES
+        (A, 'CHECK V795 school fees', 50000, 100, P[2], 1), (A, 'CHECK V795 school fees', 30000, 100, P[2], 2);
+    -- nobody refreshes anything: the list, the tile and the desk
+    l1 := (SELECT string_agg(CASE h.student_id WHEN s1 THEN 'S1' WHEN s2 THEN 'S2' END, ',' ORDER BY CASE h.student_id WHEN s1 THEN 1 ELSE 2 END) FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id IN (s1, s2));
+    f1 := (SELECT f FROM finance.wallet_past_figures() f);
+    desk1 := (SELECT string_agg(r.matric_no, ',' ORDER BY r.matric_no) FROM finance.legacy_outstanding_payment_rows('CREDITED_ON_WALLET', NULL, 'CHECKV795', NULL, NULL, 500, NULL) r);
+    use1 := (SELECT string_agg(coalesce(u.past_owed::text, '-') || '/' || u.past_status, ',') FROM finance.legacy_outstanding_wallet_use(ARRAY[s1, s2]) u);
+    -- the job pays them, the summary is worked out again after each, and they drop off
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    paid12 := pg_temp.zw_auto(s1) || ' | ' || pg_temp.zw_auto(s2);
+    PERFORM finance.wallet_past_refresh(s1); PERFORM finance.wallet_past_refresh(s2);
+    gone12 := (SELECT count(*)::text FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id IN (s1, s2));
+    -- X by the student's press, Y by the automatic use: 37,920 left on each wallet
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    x := pg_temp.zw_holder(183, P[1], 187920, sa, b1); y := pg_temp.zw_holder(184, P[1], 187920, sa, b1);
+    PERFORM finance.historical_refresh(ARRAY[x, y]);
+    g1 := (SELECT f FROM finance.wallet_past_figures() f);
+    lx_before := EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = x);
+    PERFORM pg_temp.zw_act(x, 'student');
+    PERFORM * FROM finance.apply_wallet_outstanding(x, B, NULL, 'STUDENT');
+    lx_paid := EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = x);   -- still there until worked out again
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    PERFORM pg_temp.zw_auto(y);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM finance.wallet_past_refresh(x); PERFORM finance.wallet_past_refresh(y);
+    lx_after := (SELECT EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = x) || '/' || hs.outstanding || '/'
+                        || EXISTS (SELECT 1 FROM finance.historical_stale st WHERE st.student_id = x) || '/' || finance.wallet_balance(x)
+                   FROM finance.historical_summary hs WHERE hs.student_id = x);
+    ly_after := (SELECT EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = y) || '/' || hs.outstanding || '/'
+                        || EXISTS (SELECT 1 FROM finance.historical_stale st WHERE st.student_id = y) || '/' || finance.wallet_balance(y)
+                   FROM finance.historical_summary hs WHERE hs.student_id = y);
+    g2 := (SELECT f FROM finance.wallet_past_figures() f);
+    hold_fell := g1.holders - g2.holders;
+    -- Z: overpaid money, no past session owed, a payment of the current session marks it stale
+    z := pg_temp.zw_student(185, P[1], C, 200, 'DIRECT_ENTRY'); PERFORM finance.historical_refresh(ARRAY[z]);
+    PERFORM pg_temp.zw_credit(z, C, 'CREDIT', 20000, 'OVERPAID');
+    PERFORM finance.historical_refresh(ARRAY[z]);
+    PERFORM pg_temp.zw_paid(z, C, 100000, '185C');
+    z_listed := EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = z);
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    z_run := pg_temp.zw_auto(z);
+    PERFORM finance.wallet_past_refresh(z);
+    z_after := EXISTS (SELECT 1 FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = z);
+    -- the NELFUND desk: a stale student's refund is not known
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    n := pg_temp.zw_student(186, P[1], C, 200, 'DIRECT_ENTRY'); PERFORM pg_temp.zw_paid(n, C, 100000, '186C'); PERFORM pg_temp.zw_credit(n, C, 'CREDIT', 20000, 'NELFUND');
+    nel_stale := (SELECT r.nelfund_refundable::text FROM finance.nelfund_student_rows(C, 'Student 186', 'ALL') r);
+    PERFORM finance.historical_refresh(ARRAY[n]);
+    nel_fresh := (SELECT r.nelfund_refundable::text FROM finance.nelfund_student_rows(C, 'Student 186', 'ALL') r);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (18a): a summary worked out before a past session''s lines were stated never hides the debt — credited after the lines, or the lines stated after the credit, the student is listed for the automatic use, counted on the tile as being worked out and listed on the desk''s "credited, still on the wallet" with the debt not known, no one refreshing anything; paid by the job and worked out again, each drops off',
+      coalesce(v_err IS NULL AND l1a AND l1 = 'S1,S2' AND f1.stale_holders - f0.stale_holders = 2 AND desk1 = 'MOAUM/ZZW/95/181,MOAUM/ZZW/95/182'
+               AND use1 = '-/BEING_WORKED_OUT,-/BEING_WORKED_OUT' AND paid12 = '9793/9794 80000.00 APPLIED | 9793/9794 80000.00 APPLIED' AND gone12 = '0', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', l1a, l1, f0.stale_holders, f1.stale_holders, desk1, use1, paid12, gone12));
+  PERFORM pg_temp.assert('V795 (18b): a wallet payment worked out again after it commits (finance.wallet_past_refresh) — by the student''s press or the automatic use, money left on the wallet — leaves the student off the holders'' list, the summary owing nothing, nothing stale and the tile one holder fewer each; a holder with no past debt whose current payment marked them is off the list after the job and the refresh; the NELFUND desk reads a stale student''s refund as not known (nothing refundable), the live figure once worked out',
+      coalesce(v_err IS NULL AND lx_before AND lx_paid AND lx_after = 'false/0.00/false/37920.00' AND ly_after = 'false/0.00/false/37920.00' AND hold_fell = 2
+               AND z_listed AND z_run = '- 0 NOTHING_OWED' AND NOT z_after AND nel_stale = '0' AND nel_fresh = '20000.00', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', lx_before, lx_paid, lx_after, ly_after, hold_fell, z_listed, z_run, z_after, nel_stale, nel_fresh));
+END $$;
+
+-- ── V795 · 19. A payment that arrives after the wallet paid its session (the review of 1 December 2026, W3, W6, W15). L1 drew the historical
+--           door's reference for 9794/9795 and the wallet then paid the session, retiring it; the gateway confirms the retired reference late:
+--           it stands (the money was received), the session reads a credit, the payment is held for the Bursary (finance.wallet_retired_payment),
+--           the session is under review for the wallet, the e-mail says the wallet had already paid and the Bursary refunds what was paid twice
+--           — never "settled in full" — and the Students Account Officer settles it once refunded; L2's late payment only completes what the
+--           wallet left, so nothing is held. A reference drawn holds the session's overpay lock (the wallet's door waits for it, or it for the
+--           door), and a reference of a session the wallet paid reads stale (HFA_REFERENCE_STALE). The current session waits too: C1's card
+--           checkout on the session's reference stops the wallet's Apply, a bank-branch claim and a notification not settled likewise, and
+--           once they are done the Apply pays and retires the session's open references ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; l1 uuid; l2 uuid; c1 uuid; ref text; ref2 text; r1 text; r2 text; r3 text; cl uuid; ib uuid;
+    held_row text; hold1 text; body1 text; t_sao text; settle text; hold_after text; l2_held int; body2 text; lock_held boolean; stale1 text; fresh2 text;
+    c_t1 text; c_t2 text; c_t3 text; c_ok text; c_retired text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('19SA', 'studentaccounts'); b1 := pg_temp.zw_person('19B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    -- L1: the reference drawn, the wallet pays the session, the gateway confirms the retired reference
+    l1 := pg_temp.zw_holder(191, P[1], 150000, sa, b1);
+    PERFORM pg_temp.zw_act(l1, 'student');
+    ref := finance.historical_reference(l1, B, 150000);
+    lock_held := EXISTS (SELECT 1 FROM pg_locks l
+                          WHERE l.locktype = 'advisory' AND l.pid = pg_backend_pid() AND l.granted AND l.objsubid = 1
+                            AND l.classid::bigint = ((hashtext('overpay:' || l1::text || ':' || B)::bigint >> 32) & 4294967295)
+                            AND l.objid::bigint = (hashtext('overpay:' || l1::text || ':' || B)::bigint & 4294967295));
+    PERFORM * FROM finance.apply_wallet_outstanding(l1, B, NULL, 'STUDENT');
+    stale1 := finance.historical_reference_check(ref);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM finance.confirm_payment(ref, 'Quickteller WEB', 'check V795: the gateway confirmed it late');
+    held_row := (SELECT t.amount || '/' || t.credit || '/' || cardinality(t.wallet_references) || '/' || (t.settled_at IS NULL)
+                   FROM finance.wallet_retired_payment t WHERE t.reference = ref);
+    hold1 := finance.wallet_past_hold(l1, B);
+    body1 := (SELECT n.body FROM platform.notice n WHERE n.about_id = l1 AND n.channel = 'EMAIL' AND n.subject = 'Your payment is confirmed' AND n.body LIKE '%' || ref || '%' LIMIT 1);
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    t_sao := pg_temp.zw_try(format('SELECT finance.wallet_retired_payment_settle(%L, ''short'')', (SELECT t.id FROM finance.wallet_retired_payment t WHERE t.reference = ref)));
+    settle := (SELECT x.settled_office || '/' || (x.settled_at IS NOT NULL) FROM finance.wallet_retired_payment_settle((SELECT t.id FROM finance.wallet_retired_payment t WHERE t.reference = ref), 'check V795: refunded by hand against the late payment') x);
+    hold_after := coalesce(finance.wallet_past_hold(l1, B), '-');
+    -- L2: the late payment only completes what the wallet left
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    l2 := pg_temp.zw_holder(192, P[1], 50000, sa, b1);
+    PERFORM pg_temp.zw_act(l2, 'student');
+    ref2 := finance.historical_reference(l2, B, 100000);
+    PERFORM * FROM finance.apply_wallet_outstanding(l2, B, NULL, 'STUDENT');
+    fresh2 := coalesce(finance.historical_reference_check(ref2), '-');
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM finance.confirm_payment(ref2, 'Quickteller WEB', 'check V795: the gateway confirmed it late');
+    l2_held := (SELECT count(*) FROM finance.wallet_retired_payment t WHERE t.student_id = l2);
+    body2 := (SELECT n.body FROM platform.notice n WHERE n.about_id = l2 AND n.channel = 'EMAIL' AND n.subject = 'Your payment is confirmed' AND n.body LIKE '%' || ref2 || '%' LIMIT 1);
+    -- C1: the current session's Apply waits for a payment on its way
+    c1 := pg_temp.zw_student(193, P[1], C, 200, 'DIRECT_ENTRY');
+    PERFORM pg_temp.zw_credit(c1, C, 'CREDIT', 100000, 'LEGACY_WALLET');
+    PERFORM pg_temp.zw_act(c1, 'student');
+    r1 := finance.new_reference(c1, C, 30000, NULL);
+    INSERT INTO finance.gateway_attempt (reference, gateway, kind, account_id, opened_at, checks) VALUES (r1, 'interswitch', 'FEE', c1, now() - interval '10 minutes', 0);
+    c_t1 := pg_temp.zw_try(format('SELECT finance.apply_wallet(%L, %L, NULL)', c1, C));
+    UPDATE finance.gateway_attempt SET opened_at = now() - interval '4 days' WHERE reference = r1;
+    r2 := finance.new_reference(c1, C, 20000, NULL);
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    INSERT INTO finance.paydirect_claim (reference, account_id, payment_log_id, paid_on, claimed_by, claimed_office) VALUES (r2, c1, 'ZW-LOG-193', current_date, sa, 'studentaccounts') RETURNING id INTO cl;
+    PERFORM pg_temp.zw_act(c1, 'student');
+    c_t2 := pg_temp.zw_try(format('SELECT finance.apply_wallet(%L, %L, NULL)', c1, C));
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    UPDATE finance.paydirect_claim SET not_found_at = now(), not_found_by = sa, not_found_office = 'studentaccounts', not_found_note = 'check V795: the bank has no such payment' WHERE id = cl;
+    PERFORM pg_temp.zw_act(c1, 'student');
+    r3 := finance.new_reference(c1, C, 10000, NULL);
+    INSERT INTO finance.paydirect_inbox (payment_log_id, is_reversal, reference, amount, payment) VALUES ('ZW-LOG-194', false, r3, 10000, '{}'::jsonb) RETURNING id INTO ib;
+    c_t3 := pg_temp.zw_try(format('SELECT finance.apply_wallet(%L, %L, NULL)', c1, C));
+    UPDATE finance.paydirect_inbox SET state = 'SETTLED', settled_at = now(), outcome = 'check V795' WHERE id = ib;
+    ref := finance.apply_wallet(c1, C, NULL);
+    c_ok := (SELECT p.amount::text FROM finance.payment_reference p WHERE p.reference = ref);
+    c_retired := (SELECT string_agg((p.expires_at <= now() AND p.confirmed_at IS NULL)::text, ',' ORDER BY p.amount DESC) FROM finance.payment_reference p WHERE p.reference IN (r1, r2, r3));
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (19a): a payment confirmed late on a reference the wallet retired, paying the session twice, stands and is held for the Bursary — the session under review for the wallet, the e-mail saying the wallet had already paid and the Bursary refunds the NGN 150,000.00 paid twice; the Students Account Officer settles it once refunded (with a reason); a late payment that only completes what the wallet left is not held',
+      coalesce(v_err IS NULL AND held_row = '150000.00/150000.00/1/true' AND hold1 = 'UNDER_REVIEW'
+               AND body1 LIKE '%Your wallet had already paid the 9794/9795 school fees when this payment arrived; the Bursary refunds the NGN 150,000.00 paid twice.%'
+               AND t_sao = 'WALLET_RETIRED_NOTE' AND settle = 'studentaccounts/true' AND hold_after = '-'
+               AND l2_held = 0 AND body2 LIKE '%Your school fees for 9794/9795 are settled in full.%', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', held_row, hold1, body1, t_sao, settle, hold_after, l2_held, body2));
+  PERFORM pg_temp.assert('V795 (19b): a reference drawn holds the session''s overpay lock (the wallet''s door and the drawing wait for each other); a reference of a session the wallet then paid reads stale (HFA_REFERENCE_STALE), one for what is still owed does not',
+      coalesce(v_err IS NULL AND lock_held AND stale1 LIKE 'HFA_REFERENCE_STALE: nothing is owed for 9794/9795 now%' AND fresh2 = '-', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', lock_held, stale1, fresh2));
+  PERFORM pg_temp.assert('V795 (19c): the current session''s Apply waits for a payment on its way (WALLET_PAYMENT_IN_PROGRESS) — a card checkout ten minutes old, a bank-branch claim standing, a PAYDirect notification not settled; once they are done it pays and retires the session''s open references',
+      coalesce(v_err IS NULL AND c_t1 = 'WALLET_PAYMENT_IN_PROGRESS' AND c_t2 = 'WALLET_PAYMENT_IN_PROGRESS' AND c_t3 = 'WALLET_PAYMENT_IN_PROGRESS'
+               AND c_ok = '100000.00' AND c_retired = 'true,true,true', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', c_t1, c_t2, c_t3, c_ok, c_retired));
+END $$;
+
+-- ── V795 · 20. The wallet waits while a correction is about to pay the session (the review of 1 December 2026, W4, W20). K1 paid 150,000 of
+--           9794/9795 as departmental dues and the Students Account Officer opened its reallocation to school fees: the session is under review,
+--           the automatic use applies nothing; once the Bursar approves it the session owes nothing and the wallet pays nothing (cleared, never
+--           in credit). A swap of a school-fees payment of the session to K1 awaiting the Bursar holds it too; evidence verified against a payment
+--           that is not yet school fees holds it until the payment is corrected. The old fees reset: K2's and K3's old-portal school-fee records
+--           of 9794/9795 are reset to be reloaded — both are marked stale and held; K2's record comes back and the wallet pays only what is
+--           still owed (cleared, never in credit); K3's never does, until the Bursar (not the Students Account Officer, and with a note) says the
+--           reload is complete; K4, with nothing reset, is never held. K5's second old-portal OUTSTANDING FEES payment of 9794/9795 is still on
+--           the Bursary's desk (waiting, then verified): the session is held for the press and the job; once credited the job pays it and 37,920
+--           stays on the wallet; a Post-UTME application payment of the session holds nothing ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; k1 uuid; k2 uuid; k3 uuid; k4 uuid; k5 uuid; k6 uuid; t uuid;
+    dues text; dues_id uuid; x1 uuid; sw uuid; ev_pay uuid; o5 uuid;
+    h_realloc text; a_realloc text; a_after text; acct1 text; h_swap text; h_swap_t text; h_ev text; h_ev_after text;
+    reset_res text; stale23 text; h_k2 text; h_k3 text; h_k4 text; a_k2_held text; a_k2 text; acct2 text; t_sa text; t_note text; a_k3 text;
+    h_w text; t_w text; a_w text; h_v text; a_k5 text; left5 numeric; h_putme text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('20SA', 'studentaccounts'); b1 := pg_temp.zw_person('20B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    -- K1: departmental dues of 9794/9795 being reallocated to its school fees
+    INSERT INTO policy.semester (id, session, number, state) VALUES (gen_random_uuid(), B, 1, 'CLOSED'), (gen_random_uuid(), B, 2, 'CLOSED')
+    ON CONFLICT (session, number) DO NOTHING;
+    k1 := pg_temp.zw_holder(201, P[1], 200000, sa, b1);
+    PERFORM finance.historical_refresh(ARRAY[k1]);
+    dues := 'MOAUM-OTH-ZW-201D';
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no, note)
+    VALUES (k1, B, dues, 'Other check V795 departmental dues', 150000, now() - interval '300 days', now() - interval '299 days', now() - interval '300 days', b1, 'BANK_BRANCH', 'RCT-ZW-201D', 'check V795')
+    RETURNING id INTO dues_id;
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    x1 := finance.initiate_payment_reallocation(dues_id, 'SCHOOL_FEES', B, 1, 'WRONG_PURPOSE', 'The student paid the school fees of 9794/9795 as departmental dues', 'Teller 795', true);
+    h_realloc := finance.wallet_past_hold(k1, B);
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a_realloc := pg_temp.zw_auto(k1);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM finance.decide_payment_reallocation(x1, 'APPROVE', 'Teller seen', true);
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a_after := pg_temp.zw_auto(k1);
+    acct1 := pg_temp.zw_acct(k1, B);
+    -- a swap of a school-fees payment of 9794/9795 to K1 awaiting the Bursar
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    t := pg_temp.zw_student(202, P[1], B, 200); PERFORM pg_temp.zw_paid(t, B, 30000, '202B');
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    sw := finance.initiate_payment_swap((SELECT p.id FROM finance.payment_reference p WHERE p.reference = 'MOAUM-FEE-ZW-202B'), k1,
+                                        'The parent of K1 paid this under the wrong student''s number', 'Teller 202', true);
+    h_swap := coalesce(finance.wallet_past_hold(k1, B), '-'); h_swap_t := coalesce(finance.wallet_past_hold(t, B), '-');
+    UPDATE finance.payment_swap SET status = 'REJECTED', decided_by = b1, decided_office = 'bursar', decided_at = now() WHERE id = sw;
+    -- evidence verified against a payment that is not yet school fees
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no, note)
+    VALUES (t, B, 'MOAUM-OTH-ZW-202E', 'Other check V795 sundry', 20000, now() - interval '300 days', now() - interval '299 days', now() - interval '300 days', b1, 'BANK_BRANCH', 'RCT-ZW-202E', 'check V795')
+    RETURNING id INTO ev_pay;
+    INSERT INTO finance.historical_payment_evidence (reference, student_id, session, semester, amount, paid_on, channel, payment_reference, state, payment_id, decided_by, decided_office, decided_at)
+    VALUES ('HPE/9795/000202', t, B, 1, 20000, current_date - 300, 'BANK', 'TELLER-ZW-202', 'VERIFIED', ev_pay, sa, 'studentaccounts', now());
+    h_ev := coalesce(finance.wallet_past_hold(t, B), '-');
+    UPDATE finance.payment_reference SET purpose = 'School fees ' || B WHERE id = ev_pay;   -- the correction made
+    h_ev_after := coalesce(finance.wallet_past_hold(t, B), '-');
+    -- the old fees reset: K2's and K3's school-fee records of 9794/9795 deleted to be loaded again
+    k2 := pg_temp.zw_holder(203, P[1], 100000, sa, b1); k3 := pg_temp.zw_holder(204, P[1], 100000, sa, b1); k4 := pg_temp.zw_holder(205, P[1], 100000, sa, b1);
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no, note)
+    VALUES (k2, B, 'MOAUM-LEG-ZW-203S', 'School fees ' || B, 90000, now() - interval '400 days', now() - interval '400 days', now() - interval '400 days', b1, 'Legacy', 'LEG-ZW-203S', 'Imported from the old portal · CARD'),
+           (k3, B, 'MOAUM-LEG-ZW-204S', 'School fees ' || B, 90000, now() - interval '400 days', now() - interval '400 days', now() - interval '400 days', b1, 'Legacy', 'LEG-ZW-204S', 'Imported from the old portal · CARD');
+    PERFORM finance.historical_refresh(ARRAY[k2, k3, k4]);
+    reset_res := (SELECT x.deleted || '/' || x.kept_in_use FROM finance.reset_legacy_payments(B, 'RESET', 5000) x);
+    stale23 := (SELECT count(*)::text FROM finance.historical_stale x WHERE x.student_id IN (k2, k3));
+    h_k2 := coalesce(finance.wallet_past_hold(k2, B), '-'); h_k3 := coalesce(finance.wallet_past_hold(k3, B), '-'); h_k4 := coalesce(finance.wallet_past_hold(k4, B), '-');
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a_k2_held := pg_temp.zw_auto(k2);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no, note)
+    VALUES (k2, B, 'MOAUM-LEG-ZW-203S', 'School fees ' || B, 90000, now() - interval '400 days', now() - interval '400 days', now() - interval '400 days', b1, 'Legacy', 'LEG-ZW-203S', 'Imported from the old portal · CARD');
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a_k2 := pg_temp.zw_auto(k2);
+    acct2 := pg_temp.zw_acct(k2, B);
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    t_sa := pg_temp.zw_state(format('SELECT finance.legacy_reload_done(%L, ''the reload was checked against the export'')', B));
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    t_note := pg_temp.zw_try(format('SELECT finance.legacy_reload_done(%L, ''done'')', B));
+    PERFORM finance.legacy_reload_done(B, 'the reload was checked against the export');
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a_k3 := pg_temp.zw_auto(k3);
+    -- K5: a second OUTSTANDING FEES payment of 9794/9795 still on the Bursary's desk
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    k5 := pg_temp.zw_holder(206, P[1], 131460, sa, b1);
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no, note)
+    VALUES (k5, B, 'MOAUM-LEG-ZW-206W', 'OUTSTANDING FEES', 56460, now() - interval '400 days', now() - interval '400 days', now() - interval '400 days', b1, 'Legacy', 'LEG-ZW-206W', 'Imported from the old portal · CARD');
+    o5 := (SELECT p.id FROM finance.payment_reference p WHERE p.reference = 'MOAUM-LEG-ZW-206W');
+    h_w := coalesce(finance.wallet_past_hold(k5, B), '-');
+    PERFORM pg_temp.zw_act(k5, 'student');
+    t_w := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', k5, B));
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a_w := pg_temp.zw_auto(k5);
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    PERFORM finance.legacy_outstanding_payment_verify(ARRAY[o5], 'check V795: the old portal''s statement shows it');
+    h_v := coalesce(finance.wallet_past_hold(k5, B), '-');
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM finance.legacy_outstanding_payment_credit(ARRAY[o5], 'check V795');
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a_k5 := pg_temp.zw_auto(k5);
+    left5 := finance.wallet_balance(k5);
+    -- a Post-UTME application payment of the session alone holds nothing
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    k6 := pg_temp.zw_holder(207, P[1], 50000, sa, b1);
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no, note)
+    VALUES (k6, B, 'MOAUM-LEG-ZW-207P', 'POST UTME APPLICATION (legacy)', 2000, now() - interval '400 days', now() - interval '400 days', now() - interval '400 days', b1, 'Legacy', 'LEG-ZW-207P', 'Imported from the old portal · CARD');
+    h_putme := coalesce(finance.wallet_past_hold(k6, B), '-');
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (20a): a correction open on a payment of the session holds the wallet — a reallocation to its school fees awaiting approval (the automatic use applies nothing; once approved nothing is owed and nothing is paid: cleared, never in credit), a swap of a school-fees payment of the session awaiting the Bursar (for both students), evidence verified against a payment not yet school fees (until it is corrected)',
+      coalesce(v_err IS NULL AND h_realloc = 'UNDER_REVIEW' AND a_realloc = '9794/9795 0 UNDER_REVIEW' AND a_after = '- 0 NOTHING_OWED'
+               AND acct1 = 's1 CLEARED 0, s2 CLEARED 0' AND h_swap = 'UNDER_REVIEW' AND h_swap_t = 'UNDER_REVIEW' AND h_ev = 'UNDER_REVIEW' AND h_ev_after = '-', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', h_realloc, a_realloc, a_after, acct1, h_swap, h_swap_t, h_ev, h_ev_after));
+  PERFORM pg_temp.assert('V795 (20b): the old fees reset holds the wallet on the session for a student whose record is not back — the reset marks them stale; a record loaded back lets the wallet pay only what is still owed (cleared, never in credit); a record never back waits for the Bursar (not the Students Account Officer, 42501, and with a note) to say the reload is complete; a student with nothing reset is never held',
+      coalesce(v_err IS NULL AND reset_res = '2/4' AND stale23 = '2' AND h_k2 = 'UNDER_REVIEW' AND h_k3 = 'UNDER_REVIEW' AND h_k4 = '-'
+               AND a_k2_held = '9794/9795 0 UNDER_REVIEW' AND a_k2 = '9794/9795 60000.00 APPLIED' AND acct2 = 's1 CLEARED 0, s2 CLEARED 0'
+               AND t_sa = '42501 LEGACY_RELOAD_OFFICE' AND t_note = 'LEGACY_RELOAD_NOTE' AND a_k3 = '9794/9795 100000.00 APPLIED', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', reset_res, stale23, h_k2, h_k3, h_k4, a_k2_held, a_k2, acct2, t_sa, t_note, a_k3));
+  PERFORM pg_temp.assert('V795 (20c): an old-portal OUTSTANDING FEES payment of the session still on the Bursary''s desk (waiting, verified) holds the session for the press and the job; once credited the job pays the session and 37,920 stays on the wallet; a Post-UTME application payment of the session holds nothing',
+      coalesce(v_err IS NULL AND h_w = 'UNDER_REVIEW' AND t_w = 'WALLET_PAST_UNDER_REVIEW' AND a_w = '9794/9795 0 UNDER_REVIEW' AND h_v = 'UNDER_REVIEW'
+               AND a_k5 = '9794/9795 150000.00 APPLIED' AND left5 = 37920 AND h_putme = '-', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', h_w, t_w, a_w, h_v, a_k5, left5, h_putme));
+END $$;
+
+-- ── V795 · 21. Money a two-officer swap names as someone else's is not spent (the review of 1 December 2026, W12; the owner's Q-B: no settling
+--           period, V710's rule after the fact). M1's credited OUTSTANDING FEES payment of 150,000 was paid by T1's parent: the Students Account
+--           Officer opens its swap to T1, taking M1's wallet lock; while it awaits the Bursar the money pays nothing (UNDER_CORRECTION) — the
+--           automatic use waits (UNDER_REVIEW) and the press is refused — and once the Bursar rejects it the job pays. M2's was spent by the job
+--           before the swap: the swap completes with M2's wallet owing (FROM_WALLET_OWES), M2's session still cleared and T2's wallet holding the
+--           money (V710) ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; sa uuid; b1 uuid; m1 uuid; t1 uuid; m2 uuid; t2 uuid; o1 uuid; o2 uuid; sw uuid; sw2 uuid; done jsonb;
+    lock_held boolean; u1 text; a1 text; p1 text; a1b text; a2 text; flags text; acct2 text; w_m2 numeric; w_t2 numeric; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('21SA', 'studentaccounts'); b1 := pg_temp.zw_person('21B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    m1 := pg_temp.zw_holder(211, P[1], 0, sa, b1); t1 := pg_temp.zw_holder(212, P[1], 0, sa, b1);
+    o1 := pg_temp.zw_outstanding(m1, B, 150000, '211O', sa, b1);
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    sw := finance.initiate_payment_swap(o1, t1, 'The parent of T1 paid this under the number of M1 at the bank', 'Teller 211', true);
+    lock_held := EXISTS (SELECT 1 FROM pg_locks l
+                          WHERE l.locktype = 'advisory' AND l.pid = pg_backend_pid() AND l.granted AND l.objsubid = 1
+                            AND l.classid::bigint = ((hashtext('wallet:' || m1::text)::bigint >> 32) & 4294967295)
+                            AND l.objid::bigint = (hashtext('wallet:' || m1::text)::bigint & 4294967295));
+    u1 := (SELECT u.usable || ' ' || coalesce(u.why_not, '-') FROM finance.wallet_usable(m1, B) u WHERE u.source_code = 'LEGACY_OUTSTANDING');
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a1 := pg_temp.zw_auto(m1);
+    PERFORM pg_temp.zw_act(m1, 'student');
+    p1 := pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''STUDENT'')', m1, B));
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    PERFORM finance.decide_payment_swap(sw, false, 'The teller does not show T1''s parent', true);
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a1b := pg_temp.zw_auto(m1);
+    -- M2: spent before the swap
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    m2 := pg_temp.zw_holder(213, P[1], 0, sa, b1); t2 := pg_temp.zw_holder(214, P[1], 0, sa, b1);
+    o2 := pg_temp.zw_outstanding(m2, B, 150000, '213O', sa, b1);
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    a2 := pg_temp.zw_auto(m2);
+    PERFORM pg_temp.zw_act(sa, 'studentaccounts');
+    sw2 := finance.initiate_payment_swap(o2, t2, 'The parent of T2 paid this under the number of M2 at the bank', 'Teller 213', true);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    done := finance.decide_payment_swap(sw2, true, 'Teller seen: T2''s parent', true);
+    flags := (SELECT string_agg(x, ',') FROM jsonb_array_elements_text(done -> 'flags') x);
+    acct2 := pg_temp.zw_acct(m2, B); w_m2 := finance.wallet_balance(m2); w_t2 := finance.wallet_balance(t2);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (21): a credited old-portal payment whose swap to another student awaits the Bursar pays nothing — the swap opened under the student''s wallet lock, the money UNDER_CORRECTION, the automatic use waiting (UNDER_REVIEW) and the press refused — and once the swap is rejected the job pays; spent before the swap, the swap completes with the wallet owing (V710: FROM_WALLET_OWES), the session still cleared and the payer''s student holding the money',
+      coalesce(v_err IS NULL AND lock_held AND u1 = '0.00 UNDER_CORRECTION' AND a1 = '- 0 UNDER_REVIEW' AND p1 = 'WALLET_NOTHING_TO_APPLY'
+               AND a1b = '9794/9795 150000.00 APPLIED' AND a2 = '9794/9795 150000.00 APPLIED' AND flags LIKE '%FROM_WALLET_OWES%'
+               AND acct2 = 's1 CLEARED 0, s2 CLEARED 0' AND w_m2 = -150000 AND w_t2 = 150000, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', lock_held, u1, a1, p1, a1b, a2, flags, acct2, w_m2, w_t2));
+END $$;
+
+-- ── V795 · 22. An overpayment only the wallet's money covers (the review of 1 December 2026, W11; the owner's Q-A). N1 paid 9795/9796 wholly
+--           from the Fund's loan on the wallet, N2 wholly from a scholarship, N3 through the gateway; the line then fell by 10,000. The refund
+--           decided for N1 is raised in cash (a loan is refundable under the Bursar's refund policy) against no payment, its reason naming the
+--           wallet's payment; N2's grant money never leaves as cash — the student is held, no refund raised — and carrying it into the next
+--           session still works; N3's refund is raised against the gateway's payment ──
+DO $$
+DECLARE
+    P text[]; C constant text := '9795/9796'; L constant text := '9796/9797'; sa uuid; b1 uuid; n1 uuid; n2 uuid; n3 uuid; ref1 text; ref2 text;
+    d1 text; rf1 text; d2 text; rf2 int; c2 text; d3 text; rf3 text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('22SA', 'studentaccounts'); b1 := pg_temp.zw_person('22B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES (gen_random_uuid(), L, date '9796-10-01', date '9797-09-30', 'PLANNED')
+    ON CONFLICT (name) DO UPDATE SET state = 'PLANNED';
+    n1 := pg_temp.zw_student(221, P[1], C, 200, 'DIRECT_ENTRY'); PERFORM pg_temp.zw_credit(n1, C, 'CREDIT', 100000, 'NELFUND');
+    n2 := pg_temp.zw_student(222, P[1], C, 200, 'DIRECT_ENTRY'); PERFORM pg_temp.zw_credit(n2, C, 'CREDIT', 100000, 'SCHOLARSHIP');
+    n3 := pg_temp.zw_student(223, P[1], C, 200, 'DIRECT_ENTRY'); PERFORM pg_temp.zw_paid(n3, C, 100000, '223C');
+    PERFORM pg_temp.zw_act(n1, 'student'); ref1 := finance.apply_wallet(n1, C, NULL);
+    PERFORM pg_temp.zw_act(n2, 'student'); ref2 := finance.apply_wallet(n2, C, NULL);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    UPDATE finance.fee_schedule SET amount = 30000 WHERE session = C AND programme_code = P[1] AND level = 200 AND semester = 2;
+    d1 := (SELECT x.refunds || '/' || x.held FROM finance.decide_overpayments(C, 'REFUND', ARRAY[n1], 'check V795: the fee was lowered after it was paid', 2000, NULL, true) x);
+    rf1 := (SELECT coalesce(f.source_reference, '-') || '/' || f.amount || '/' || (f.reason LIKE '%(paid from the wallet: ' || ref1 || ')%') FROM finance.refund f WHERE f.student_id = n1);
+    d2 := (SELECT x.refunds || '/' || x.held FROM finance.decide_overpayments(C, 'REFUND', ARRAY[n2], 'check V795: the fee was lowered after it was paid', 2000, NULL, true) x);
+    rf2 := (SELECT count(*) FROM finance.refund f WHERE f.student_id = n2);
+    c2 := (SELECT x.carried || '/' || x.held FROM finance.decide_overpayments(C, 'CARRY', ARRAY[n2], 'check V795: the fee was lowered after it was paid', 2000, NULL, true) x);
+    d3 := (SELECT x.refunds || '/' || x.held FROM finance.decide_overpayments(C, 'REFUND', ARRAY[n3], 'check V795: the fee was lowered after it was paid', 2000, NULL, true) x);
+    rf3 := (SELECT f.source_reference FROM finance.refund f WHERE f.student_id = n3);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (22): an overpayment only the wallet''s money covers — paid from the Fund''s loan, it is refunded in cash under the refund policy against no payment, the reason naming the wallet''s payment; paid from a grant, the student is held and nothing is raised, while carrying it into the next session works; paid through the gateway, refunded against that payment',
+      coalesce(v_err IS NULL AND d1 = '1/0' AND rf1 = '-/10000.00/true' AND d2 = '0/1' AND rf2 = 0 AND c2 = '1/0' AND d3 = '1/0' AND rf3 = 'MOAUM-FEE-ZW-223C', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', d1, rf1, d2, rf2, c2, d3, rf3));
+END $$;
+
+-- ── V795 · 23. What the wallet may use, three edges (the review of 1 December 2026, W7, W22 with the owner's Q-F, W31). U1 owes 9795/9796
+--           and holds the Fund's loan of 9794/9795 (70,000) and the old e-wallet (30,000): the top-up's shortfall is 70,000 (what the wallet may
+--           pay of the session is 30,000, never every source), and the Apply confirms 30,000. U2's overpaid money (50,000) is kept back 20,000 for
+--           9795/9796, and its wallet owes 40,000 on a reversed scholarship beside 30,000 of the old e-wallet: a past session may use 20,000 in
+--           all, never the money kept back, and the door leaves it; U3 (no past debt, the same shape) may have 20,000 refunded, never the kept
+--           money. Between sessions (none current) money of unknown origin pays the last session, never an earlier one ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; u1 uuid; u2 uuid; u3 uuid; u4 uuid; ref text;
+    short1 text; app1 text; use2 text; door2 text; left2 numeric; kept2 numeric; ref3 text; unk_c text; unk_b text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('23SA', 'studentaccounts'); b1 := pg_temp.zw_person('23B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    -- U1
+    u1 := pg_temp.zw_student(231, P[1], C, 200, 'DIRECT_ENTRY');
+    PERFORM pg_temp.zw_credit(u1, B, 'CREDIT', 70000, 'NELFUND'); PERFORM pg_temp.zw_credit(u1, C, 'CREDIT', 30000, 'LEGACY_WALLET');
+    short1 := (SELECT t.reason || '/' || t.shortfall FROM finance.topup_eligibility(u1, C) t);
+    PERFORM pg_temp.zw_act(u1, 'student');
+    ref := finance.apply_wallet(u1, C, NULL);
+    app1 := (SELECT p.amount::text FROM finance.payment_reference p WHERE p.reference = ref);
+    -- U2: 300 Level, 9795/9796 paid twice, 50,000 to the wallet, the fee then rose to 120,000; 30,000 of the old e-wallet; owes 40,000 on a reversed scholarship
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    u2 := pg_temp.zw_student(232, P[1], B, 300);
+    PERFORM pg_temp.zw_paid(u2, C, 100000, '232A'); PERFORM pg_temp.zw_paid(u2, C, 50000, '232B');
+    INSERT INTO finance.overpayment_decision (student_id, session, due, paid, amount, decision, reference, decided_by, reason, fee_setup_checked)
+    VALUES (u2, C, 100000, 150000, 50000, 'WALLET', 'OCR-ZW-232', b1, 'check V795: credited to the wallet', true);
+    PERFORM pg_temp.zw_credit(u2, C, 'CREDIT', 50000, 'OVERPAID'); PERFORM pg_temp.zw_credit(u2, B, 'CREDIT', 30000, 'LEGACY_WALLET');
+    PERFORM pg_temp.zw_credit(u2, C, 'REVERSED', 40000, 'SCHOLARSHIP');
+    -- U3: the same shape with no past debt (entered 9795/9796 by Direct Entry)
+    u3 := pg_temp.zw_student(233, P[1], C, 200, 'DIRECT_ENTRY');
+    PERFORM pg_temp.zw_paid(u3, C, 100000, '233A'); PERFORM pg_temp.zw_paid(u3, C, 50000, '233B');
+    INSERT INTO finance.overpayment_decision (student_id, session, due, paid, amount, decision, reference, decided_by, reason, fee_setup_checked)
+    VALUES (u3, C, 100000, 150000, 50000, 'WALLET', 'OCR-ZW-233', b1, 'check V795: credited to the wallet', true);
+    PERFORM pg_temp.zw_credit(u3, C, 'CREDIT', 50000, 'OVERPAID'); PERFORM pg_temp.zw_credit(u3, C, 'CREDIT', 30000, 'LEGACY_WALLET');
+    PERFORM pg_temp.zw_credit(u3, C, 'REVERSED', 40000, 'SCHOLARSHIP');
+    UPDATE finance.fee_schedule SET amount = 80000 WHERE session = C AND programme_code = P[1] AND level IN (200, 300) AND semester = 1;
+    use2 := (SELECT string_agg(u.source_code || ' ' || u.usable || ' ' || coalesce(u.why_not, '-'), '; ' ORDER BY u.ord) FROM finance.wallet_usable(u2, B) u WHERE u.source_code IN ('OVERPAID', 'LEGACY_WALLET'));
+    PERFORM pg_temp.zw_act(u2, 'student');
+    door2 := (SELECT a.applied || '/' || a.split FROM finance.apply_wallet_outstanding(u2, B, NULL, 'STUDENT') a);
+    left2 := finance.wallet_balance(u2); kept2 := finance.overpaid_kept_back(u2);
+    ref3 := (SELECT x.eligible || ':' || x.self_refundable FROM finance.withdrawal_eligibility(u3, C) x);
+    -- between sessions: none current
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    u4 := pg_temp.zw_student(234, P[1], B, 200);
+    PERFORM pg_temp.zw_credit(u4, C, 'CREDIT', 30000, NULL, 'check V795: a credit of unknown origin');
+    UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE name = C;
+    unk_c := (SELECT u.usable || ' ' || coalesce(u.why_not, '-') FROM finance.wallet_usable(u4, policy.university_current_session()) u WHERE u.source_code = 'UNATTRIBUTED')
+             || CASE WHEN people.student_current_session(u4) IS NULL THEN '' ELSE ' (a session is current)' END;
+    unk_b := (SELECT u.usable || ' ' || coalesce(u.why_not, '-') FROM finance.wallet_usable(u4, B) u WHERE u.source_code = 'UNATTRIBUTED');
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (23a): the top-up''s shortfall is measured against what the wallet may pay of the session (70,000 short beside the Fund''s loan of another session), and the current session''s Apply confirms exactly that much (30,000)',
+      coalesce(v_err IS NULL AND short1 = 'ALLOWED/70000.00' AND app1 = '30000.00', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', short1, app1));
+  PERFORM pg_temp.assert('V795 (23b): money kept back for the current session is reserved against the whole wallet (the owner''s Q-F) — a wallet owing on another source pays a past session 20,000 in all and keeps the 20,000 kept back; nor is that money refunded (20,000 may be, of 60,000 of own money)',
+      coalesce(v_err IS NULL AND use2 = 'OVERPAID 20000.00 KEPT_FOR_CURRENT_SESSION; LEGACY_WALLET 0 WALLET_OWES' AND door2 = '20000.00/OVERPAID 20000.00'
+               AND left2 = 20000 AND kept2 = 20000 AND ref3 = 'true:20000.00', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', use2, door2, left2, kept2, ref3));
+  PERFORM pg_temp.assert('V795 (23c): between sessions money of unknown origin pays the session the University last ran (the API''s current), never an earlier one',
+      coalesce(v_err IS NULL AND unk_c = '30000.00 -' AND unk_b = '0 UNKNOWN_ORIGIN', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', unk_c, unk_b));
+END $$;
+
+-- ── V795 · 24. What the student and the Bursary are told (the review of 1 December 2026, W8, W9, W19 with the owner's Q-C). The refund's reason
+--           never tells a student to apply the wallet when nothing on it may pay: after a partial automatic payment (an empty wallet), with
+--           historical fees settled with the Bursary, with the session under review — each reads the same sentence. The automatic use reaches only
+--           a record the historical summary keeps: a suspended, a deferred and a withdrawn holder are out of reach (OUT_OF_REACH, an automatic
+--           call refused WALLET_PAST_OUT_OF_REACH, never listed), while their own press still pays; the pages' flag says so. The holders' list is
+--           empty while historical fees are settled with the Bursary, and the credit notice says whom the automatic use reaches ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; sa uuid; b1 uuid; e1 uuid; e2 uuid; e3 uuid; q uuid; s text; st text; auto_q text := ''; door_q text := ''; listed_q int := 0;
+    reach_q text := ''; press_q text := ''; reasons text; reach_active boolean; off_list int; notice_ok boolean; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('24SA', 'studentaccounts'); b1 := pg_temp.zw_person('24B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    -- the reasons: E1 an empty wallet after a partial automatic payment, E2 online payment off, E3 under review
+    e1 := pg_temp.zw_holder(241, P[1], 100000, sa, b1);
+    PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+    PERFORM pg_temp.zw_auto(e1);
+    PERFORM pg_temp.zw_act(b1, 'bursar');
+    e2 := pg_temp.zw_holder(242, P[1], 100000, sa, b1);
+    e3 := pg_temp.zw_holder(243, P[1], 100000, sa, b1);
+    INSERT INTO finance.historical_payment_evidence (reference, student_id, session, semester, amount, paid_on, channel, payment_reference, state)
+    VALUES ('HPE/9795/000243', e3, B, 1, 90000, current_date - 300, 'BANK', 'TELLER-ZW-243', 'SUBMITTED');
+    UPDATE finance.historical_setting SET online_payment = false WHERE id = 1;
+    off_list := (SELECT count(*) FROM finance.wallet_past_holders(NULL, 100000));
+    reasons := (SELECT string_agg(x.reason, ' || ' ORDER BY s.n) FROM unnest(ARRAY[e1, e2, e3]) WITH ORDINALITY s(id, n) CROSS JOIN LATERAL finance.withdrawal_eligibility(s.id, '9795/9796') x);
+    UPDATE finance.historical_setting SET online_payment = true WHERE id = 1;
+    -- the automatic use's reach
+    reach_active := finance.wallet_past_auto_reach(e2);
+    FOREACH st IN ARRAY ARRAY['SUSPENDED', 'DEFERRED', 'WITHDRAWN'] LOOP
+        PERFORM pg_temp.zw_act(b1, 'bursar');
+        q := pg_temp.zw_holder(244 + array_position(ARRAY['SUSPENDED', 'DEFERRED', 'WITHDRAWN'], st), P[1], 100000, sa, b1);
+        INSERT INTO people.enrolment (id, student_id, session, level) VALUES (gen_random_uuid(), q, B, 100), (gen_random_uuid(), q, '9795/9796', 200);
+        UPDATE people.student SET status = st WHERE id = q;
+        PERFORM set_config('moaum.actor_id', '', true); PERFORM set_config('moaum.actor_office', '', true);
+        auto_q := auto_q || pg_temp.zw_auto(q) || ',';
+        PERFORM pg_temp.zw_act(b1, 'bursar');
+        door_q := door_q || pg_temp.zw_try(format('SELECT * FROM finance.apply_wallet_outstanding(%L, %L, NULL, ''AUTOMATIC'')', q, B)) || ',';
+        listed_q := listed_q + (SELECT count(*)::int FROM finance.wallet_past_holders(NULL, 100000) h WHERE h.student_id = q);
+        reach_q := reach_q || finance.wallet_past_auto_reach(q) || ',';
+        PERFORM pg_temp.zw_act(q, 'student');
+        press_q := press_q || (SELECT a.applied::text FROM finance.apply_wallet_outstanding(q, B, NULL, 'STUDENT') a) || ',';
+    END LOOP;
+    notice_ok := (SELECT t.email_body LIKE '%for you while you are studying, on probation or graduated.%' OR t.updated_by IS NOT NULL
+                    FROM platform.notice_template t WHERE t.key = 'LEGACY_OUTSTANDING_CREDITED');
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (24a): the refund''s reason never tells a student to apply the wallet — after a partial automatic payment (nothing left on it), with historical fees settled with the Bursary, with the session under review, it reads that nothing is refunded until the debt is paid, by the wallet where own money may pay it, otherwise on the Fees page; the holders'' list is empty while fees are settled with the Bursary',
+      coalesce(v_err IS NULL AND reasons = 'NGN 50,000.00 is owed for 9794/9795; nothing is refunded until it is paid (by the wallet where your own money may pay it, otherwise on your Fees page).'
+                                           || ' || NGN 150,000.00 is owed for 9794/9795; nothing is refunded until it is paid (by the wallet where your own money may pay it, otherwise on your Fees page).'
+                                           || ' || NGN 150,000.00 is owed for 9794/9795; nothing is refunded until it is paid (by the wallet where your own money may pay it, otherwise on your Fees page).'
+               AND reasons NOT LIKE '%apply it%' AND off_list = 0, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', reasons, off_list));
+  PERFORM pg_temp.assert('V795 (24b): the automatic use reaches only a record the historical summary keeps (the owner''s Q-C) — a suspended, a deferred and a withdrawn holder are out of reach (OUT_OF_REACH; an automatic call refused WALLET_PAST_OUT_OF_REACH; never listed; the pages'' flag false while a studying student''s is true) and their own press still pays; the credit notice says whom the automatic use reaches',
+      coalesce(v_err IS NULL AND auto_q = '- 0 OUT_OF_REACH,- 0 OUT_OF_REACH,- 0 OUT_OF_REACH,'
+               AND door_q = 'WALLET_PAST_OUT_OF_REACH,WALLET_PAST_OUT_OF_REACH,WALLET_PAST_OUT_OF_REACH,' AND listed_q = 0
+               AND reach_q = 'false,false,false,' AND reach_active AND press_q = '100000.00,100000.00,100000.00,' AND notice_ok, false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', auto_q, door_q, listed_q, reach_q, reach_active, press_q, notice_ok));
+END $$;
+
+-- ── V795 · 25. The wallet page's one read (the review of 1 December 2026, W29, W30). V1 owes 9794/9795: wallet_past_payable reads what the
+--           wallet may pay and what holds the session once a session (the hold function called once, never once a row it is read into). Given
+--           the page's session, the row of that session is there whenever it is on the account: a graduate whose award session 9795/9796 is owed
+--           there, and one who paid it (owed 0, on the account), read it; a studying student's current session is not on the account and reads
+--           no row ──
+DO $$
+DECLARE
+    P text[]; B constant text := '9794/9795'; C constant text := '9795/9796'; sa uuid; b1 uuid; v1 uuid; g1 uuid; g2 uuid; calls bigint; n_rows int;
+    g1_rows text; g2_rows text; v1_rows text; v_err text;
+BEGIN
+  BEGIN
+    P := pg_temp.zw_world(); sa := pg_temp.zw_person('25SA', 'studentaccounts'); b1 := pg_temp.zw_person('25B1', 'bursar'); PERFORM pg_temp.zw_act(b1, 'bursar');
+    v1 := pg_temp.zw_holder(251, P[1], 50000, sa, b1);
+    PERFORM set_config('track_functions', 'all', true);
+    calls := coalesce(pg_stat_get_xact_function_calls('finance.wallet_past_hold(uuid,text)'::regprocedure), 0);
+    n_rows := (SELECT count(*)::int FROM finance.wallet_past_payable(v1) p);
+    calls := coalesce(pg_stat_get_xact_function_calls('finance.wallet_past_hold(uuid,text)'::regprocedure), 0) - calls;
+    v1_rows := (SELECT string_agg(p.session || ' ' || p.owed || ' ' || p.periods, '; ' ORDER BY p.session) FROM finance.wallet_past_payable(v1, C) p);
+    -- G1 graduated owing its award session; G2 graduated with it paid
+    g1 := pg_temp.zw_student(252, P[1], B, 200); g2 := pg_temp.zw_student(253, P[1], B, 200);
+    PERFORM pg_temp.zw_paid(g2, B, 150000, '253B'); PERFORM pg_temp.zw_paid(g2, C, 100000, '253C');
+    INSERT INTO people.enrolment (id, student_id, session, level) VALUES (gen_random_uuid(), g1, B, 100), (gen_random_uuid(), g1, C, 200),
+                                                                        (gen_random_uuid(), g2, B, 100), (gen_random_uuid(), g2, C, 200);
+    UPDATE people.student SET status = 'GRADUATED' WHERE id IN (g1, g2);
+    g1_rows := (SELECT string_agg(p.session || ' ' || p.owed || ' ' || p.periods, '; ' ORDER BY p.session) FROM finance.wallet_past_payable(g1, C) p);
+    g2_rows := (SELECT string_agg(p.session || ' ' || p.owed || ' ' || p.periods || ' ' || p.payable, '; ' ORDER BY p.session) FROM finance.wallet_past_payable(g2, C) p);
+    RAISE EXCEPTION 'the V795 check undoes its writes';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'the V795 check undoes its writes' THEN v_err := SQLERRM; END IF;
+  END;
+  PERFORM pg_temp.assert('V795 (25): the page''s read reads what holds a session once a session (the hold called once for one session owed), and given the page''s session returns its row whenever it is on the account — owed (a graduate''s award session) or paid (owed 0) — and none for a studying student''s current session',
+      coalesce(v_err IS NULL AND n_rows = 1 AND calls = 1 AND v1_rows = '9794/9795 150000.00 2'
+               AND g1_rows = '9794/9795 150000.00 2; 9795/9796 100000.00 2' AND g2_rows = '9795/9796 0 2 false', false),
+      coalesce(v_err, '') || ' | ' || concat_ws(' | ', n_rows, calls, v1_rows, g1_rows, g2_rows));
+END $$;
+
+-- ── V795 (26): a past session's reference stays payable by card or at the bank while the session is under review (only the wallet waits
+--          for the review), and an approved Old Fees upload never clears a session's reload marker (it may be one of several loads; the
+--          Bursar's "Reload complete" does) — the two medium findings of the second review round. ──
+DO $$
+DECLARE chk text; appr text; done text;
+BEGIN
+    SELECT p.prosrc INTO chk FROM pg_proc p WHERE p.oid = 'finance.historical_reference_check(text)'::regprocedure;
+    SELECT p.prosrc INTO appr FROM pg_proc p WHERE p.oid = 'finance.legacy_upload_approve(uuid,text,integer)'::regprocedure;
+    SELECT p.prosrc INTO done FROM pg_proc p WHERE p.oid = 'finance.legacy_reload_done(text,text)'::regprocedure;
+    PERFORM pg_temp.assert('V795 (26a): the card and bank paths refuse a past session''s reference only when it is stale (nothing owed now, or more than is owed) — never because the session is under review, which stops the wallet only',
+        coalesce(chk LIKE '%nothing is owed for%' AND chk LIKE '%draw a new reference for what is owed%'
+                 AND chk NOT LIKE '%wallet_past_hold%' AND chk NOT LIKE '%h.pending%' AND chk NOT LIKE '%under review%', false),
+        'finance.historical_reference_check carries the two staleness rules and no review branch');
+    PERFORM pg_temp.assert('V795 (26b): an approved Old Fees upload leaves a session''s reload marker standing — only the Bursar''s "Reload complete" (finance.legacy_reload_done) clears it',
+        coalesce(appr NOT LIKE '%legacy_reload_pending%' AND done LIKE '%legacy_reload_pending%' AND done LIKE '%cleared_at = now()%', false),
+        'legacy_upload_approve does not touch the marker; legacy_reload_done clears it');
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

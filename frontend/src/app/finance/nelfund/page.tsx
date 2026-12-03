@@ -16,6 +16,8 @@ export default async function NelfundPage({ searchParams }: { searchParams: Prom
   const filter = typeof params.filter === "string" ? params.filter : "ALL";
   const q = typeof params.q === "string" ? params.q : "";
   const page = typeof params.page === "string" && Number(params.page) > 0 ? Number(params.page) : 1;
+  /* V795: a link that names a student (the historical fees desk) opens the wallet lookup on them */
+  const lookupNumber = typeof params.number === "string" && params.number.trim() ? params.number.trim() : null;
   const { scope, sessions } = await loadScope(params);
   const [me, desk, report, figures, students, legacy] = await Promise.all([
     api<Me>("/api/v1/iam/me"),
@@ -30,7 +32,8 @@ export default async function NelfundPage({ searchParams }: { searchParams: Prom
   return (
     <Shell route={route} me={me.ok ? me.data : null}>
       {desk.ok ? <Nelfund d={desk.data} report={report.ok ? report.data : null} tab={tab} sessions={sessions} actingOffice={me.ok ? me.data.activeOffice : null}
-        figures={figures && figures.ok ? figures.data : null} students={students && students.ok ? { ...students.data, q } : null} legacy={legacy && legacy.ok ? legacy.data : null} /> : <ProblemNotice problem={desk.problem} />}
+        figures={figures && figures.ok ? figures.data : null} students={students && students.ok ? { ...students.data, q } : null} legacy={legacy && legacy.ok ? legacy.data : null}
+        lookupNumber={tab === "batches" ? lookupNumber : null} /> : <ProblemNotice problem={desk.problem} />}
     </Shell>
   );
 }

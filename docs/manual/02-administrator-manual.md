@@ -1019,7 +1019,8 @@ See `docs/old-fees-double-charges.md`.
 - **Load a remittance**: The Fund's reference (e.g. `NLF/2026/0918`), Received on, Note, and the rows (template **Matriculation Number, Name, Amount**, or pasted) → **Load and match**: each row is matched on the register; matched rows credit the student's wallet; unmatched rows go to **Suspense** owned by the Registry (no such number) or the Bursary (withdrawn/graduated/bad amount).
 - **Suspense** (`?tab=match`): Registry offices **Credit** a row with "Number on the register" and one line of evidence; the Bursary **Reverse**s to the Fund with a reason.
 - **The Fund's decisions** (`?tab=status`): paste number, name, decision (approved / not approved / pending), reason → **Load the list**; correctable refusals (BVN, institution code, name mismatch) are flagged so each student sees the field to fix.
-- **Credit a student's wallet** (number, source, amount, reason) and **Reset wallet to zero** (confirm + reason; deletes every entry — destructive).
+- **Credit a student's wallet** (number, source, amount, reason) and **Reset wallet to zero** (confirm + reason; deletes every entry — destructive). From V795 a wallet whose money paid school fees that stand (`WALLET_RESET_APPLIED`) or that holds an old-portal outstanding fees or e-wallet credit (`WALLET_RESET_LEGACY`) is not reset.
+- **Look up a student's wallet → Fees owed from earlier sessions** (V795; §3.4.16): the past sessions the student owes on the historical account, what the wallet may pay each and what stops it; **Apply** for the Students Account Officer, the Bursar and the Super Administrator, with a reason.
 - **Withdrawals** (`?tab=withdrawals`): **Approve** / **Decline** (reason); a **different** officer **Mark paid** with the bank transfer reference — "the officer who approved a withdrawal does not also pay it". The portal records the payout; it does not move the money.
 - **Sources** (`/finance/sources` or the tab): Code, Name, Nature (Loan — repaid / Grant — never repaid / Own money), Sponsor, Holding account, Sort order, Note; seeded NELFUND (LOAN), SCHOLARSHIP (GRANT), SELF.
 - **Report** (`?tab=report`): funded, applied, withdrawn, held; by source; by nature; cash-flow reconciliation ("The wallet reconciles with school payments" or "does not reconcile — investigate"). No Excel/PDF export on any NELFUND tab.
@@ -1066,7 +1067,8 @@ Students Account Officer's dashboards carry the panel **Overpaid school fees** f
 6. **Excel** downloads the filtered list.
 
 The approval **pays no fees**: the credit stays on the student's wallet until the student applies it on the Wallet page or asks there for a
-refund. A decision above what is paid (a charge that rose after it) is listed "Decided above the excess" and kept back from refunds; it
+refund; from V795 the portal applies it on its own to the fees the student owes for **past** sessions while the Bursar's automatic use is on
+(§3.4.16). A decision above what is paid (a charge that rose after it) is listed "Decided above the excess" and kept back from refunds; it
 is not paid back automatically. Overpayments are reconciled while the session is the students' current one: a past session is listed
 held. A hand credit of source OVERPAID on Sources & Wallets is refused, and so is a wallet reset over one.
 
@@ -1083,6 +1085,72 @@ held. A hand credit of source OVERPAID on Sources & Wallets is refused, and so i
    - **Reopen** (with a reason) a credit settled by hand in error, while its payment still stands as the Summer payment. A credit that a reinstatement of the programme fee closed (item 6) is not reopened (`SUMMER_CREDIT_REINSTATED`): its money pays the programme fee again, and the panel shows "Pays the programme fee: not reopened" in place of **Reopen**.
 5. **A decision's credit pays the same Summer's other courses by itself (V796).** When a student selects a course, or the Office's decision leaves a course selected and unpaid, an open credit of a decision on a course, of exactly the course fee, on a payment that still stands as the Summer payment, pays it from that payment (registered, nothing owed), once the programme fee is paid; the credit shows as applied with "Applied to the course fee of …" and **cannot be reopened**. The Bursar's own doors (refund, apply by hand) are unchanged and still settle what is never used. **Applied to the next Summer is accounting, not a discount.** The next Summer's charges are not credit-aware: an applied credit records where the money went and does not by itself reduce the next Summer's fee (V739 and V751 did not either). The portal does not hold a payment that has only an open decision credit left against a correction; the University may ask for that hold after the merge.
 6. **A student who selects a course again** in the same Summer before the Bursar has settled the programme-fee credit has that programme fee put back from the same payment and is not charged twice; the credit is closed as applied ("Reinstated as the programme fee: …") and cannot be reopened. Once the Bursar has settled it, a new programme fee is charged. A programme fee put back this way and cancelled again (the student's last course goes once more) is credited again, as a new open credit. The money is never lost or counted twice: a student's paid Summer charges plus open Summer credits always equal their confirmed Summer payments.
+
+**3.4.16 Wallet money on fees owed from earlier sessions (V795).** Status: IMPLEMENTED. Sources & Wallets — `/finance/nelfund`
+(*NELFUND Reports & Wallets* on the Students Account Officer's menu) → **Look up a student's wallet**; the switch on the **Overview** tab;
+the dashboards' panel *Wallets and fees owed from earlier sessions*. Full account: `docs/wallet-pays-outstanding-fees.md`.
+
+What is owed for a past session is the historical account's figure (Historical Fees & Clearance), never today's fee position. Money on a
+student's wallet pays it oldest session first, recorded as that session's school fees (`School fees <S> (historical)`, channel
+`NELFUND wallet`, a receipt of the session's series). The student's own money (old-portal outstanding fees payments, overpaid school fees,
+the old e-wallet, top-ups) pays any session; NELFUND money and a grant only the session they were credited for; money of unknown origin
+never a past session; money a refund awaiting the Bursary holds, never.
+
+1. **Look the student up** (number) on Sources & Wallets: *Fees owed from earlier sessions* lists each session with *Owed*, *Wallet may pay*
+   and *Stops it*, in the office's words: *Under review: …* (payment evidence, an archived payment, an assessment or a waiver not yet
+   decided, a payment correction, old-portal records being reloaded, an old-portal outstanding fees payment awaiting the Bursary, or a
+   payment received twice), *A payment for this session is on its way*, *Record closed (deceased or merged): the Bursary settles its
+   wallet by hand*, *Nothing on this wallet may pay this session*, *Nothing on this wallet*, or *Students may not apply it themselves
+   now; the Bursary may* (the Bursar's switch "settled with the Bursary" stops the student, not this door). The pill says how the
+   automatic use stands for this student: *Applied automatically: …* (the sources), *Not applied automatically for this student* (a
+   deferred, suspended or departed student, or a wallet holding none of the sources), *Automatic use off*, or *Automatic use stopped:
+   settled with the Bursary*. From a student's account on Historical Fees & Clearance, **Look up the wallet** opens it on that student
+   (shown to the offices the lookup admits; not to the School of Postgraduate Studies' offices).
+2. **Apply** (Students Account Officer, Bursar, Super Administrator): an amount (blank: what the wallet may pay, never more than owed), a
+   **reason of ten characters or more**, and the confirmation that names the session, the amount and the money it is taken from. One
+   officer is enough: no money leaves the University. The reason is kept with the payment and on the audit trail; the student is told
+   (`WALLET_PAST_FEES_APPLIED`). The Bursary's door works while historical fees are "settled with the Bursary" (that switch stops the
+   student and the automatic use only); a session under review or with a payment on its way is refused until it is not. A refused Apply
+   looks the student up again: the figures may have moved.
+3. **The automatic use** (Bursar, on Overview: *Students' own money on fees owed from earlier sessions* — "Applied automatically, oldest
+   session first", with old-portal outstanding fees payments and overpaid school fees ticked, or "Applied only when the student or the
+   Bursary presses Apply"). It ships **on** by the owner's decision of 1 December 2026. The portal's job then runs every fifteen minutes
+   for each student whose wallet holds such money while the historical summary says they owe, or while the summary is being worked out
+   again: one session a transaction, the oldest owed first and strictly (it waits while that session is under review or has a payment
+   on its way); never the old e-wallet, a top-up, NELFUND money or a grant. It reaches students in study, on probation or graduated
+   (and approved graduands); a deferred, suspended or departed student's wallet is applied from the lookup. While historical fees are
+   "settled with the Bursary" it applies nothing, and the policy says it is stopped.
+4. **Watch the dashboard panel**: *Own money on wallets while past fees are owed* (the students the historical summary keeps and says owe,
+   their own money, how much of it is of the kinds applied on their own, and "N more being worked out again" for students whose summary
+   is stale), *Applied to past fees*, *Automatic use* (On with its sources, Off, or Stopped) and, when one is open, *Paid after the wallet
+   paid*. On Legacy Financial Reconciliation → Outstanding fees payments, the filter **Credited, still on the wallet while fees are owed**
+   lists the credited old-portal payments whose money waits; the student's first credited row says where the money was applied, with
+   the receipt (the report's three columns are per student, given once).
+5. **A payment received twice** (the dashboard's list *Payments that arrived after the wallet paid their session*): a card, bank or
+   PAYDirect payment of a session confirmed after the wallet had paid it, leaving the session in credit. The session is held for the
+   wallet and the student is told the Bursary refunds what was paid twice. Refund it by hand on Refunds & Credits against **that
+   payment's** reference (the wallet's own payment is refused `REFUND_WALLET_PAID`), then press **Settled** with a note of ten characters
+   or more (Students Account Officer, Bursar, Super Administrator; `WALLET_RETIRED_NOTE`, `WALLET_RETIRED_DONE`, `WALLET_RETIRED_OFFICE`
+   403). No money moves on its own: that is the default the University may change.
+6. **After an Old Fees "Start over"** (Old Fees History → *Start over* → *Sessions being loaded again*): each session whose school-fee
+   records the reset deleted is listed. Until the reload is marked complete, the wallet does not pay that session for a student whose
+   record is not back. Once the export is loaded again, the Bursar (or the Super Administrator) presses **Reload complete** with a note
+   of ten characters or more (`LEGACY_RELOAD_NOTE`, `LEGACY_RELOAD_NONE`, `LEGACY_RELOAD_OFFICE` 403); an upload never clears it, since one upload may
+   be one of several loads of the session.
+
+Refusals: `WALLET_PAST_NOT_ON_ACCOUNT` (the session is not on the historical account: the current session is paid with the wallet's own
+Apply; a session before the assessment start owes nothing here), `WALLET_PAST_NOTHING_OWED`, `WALLET_PAST_UNDER_REVIEW`,
+`WALLET_PAYMENT_IN_PROGRESS`, `WALLET_NOTHING_TO_APPLY` (naming each source that may not pay and why), `HFA_PAY_AMOUNT`,
+`WALLET_PAST_CLOSED` (a deceased or merged record: settle its wallet by hand), `WALLET_PAST_REASON`, `WALLET_PAST_OFFICE` (403). The refund's
+"fees owed from a previous session" now reads the whole historical account, whichever session's page asks, and names the session and the
+amount ("NGN x is owed for S; nothing is refunded until it is paid (by the wallet where your own money may pay it, otherwise on your Fees
+page)."); the student's own money is refunded from another session's page only while the current session is paid in full, and the
+approval checks it again; a refund is asked on a session of the calendar (`WALLET_REFUND_SESSION`). Old-portal outstanding fees and
+e-wallet money is refundable from any session's page; money kept back for the current session never is. A cash refund of a wallet-paid
+reference is refused on Refunds & Credits (`REFUND_WALLET_PAID`). An overpayment the wallet paid is refunded by the overpaid decision
+(`finance.decide_overpayments`, REFUND) only when the money the wallet paid is of a nature the refund policy allows (a loan, own
+money), the reason naming the wallet's payment; one a grant paid is held for a decision by hand. The defaults the review took (Q-A to Q-G) are listed in
+`docs/wallet-pays-outstanding-fees.md` §18; the University may change any of them.
 
 ### 3.5 Internal Audit
 
@@ -1571,6 +1639,8 @@ Every configurable item found in the audit, in one table. "Screen" means an admi
 | Deferment limits and reasons (`people.deferment_setting`, `deferment_reason`) | `PUT /api/v1/deferments/settings` (limits); migration (reasons) | Registry; ICT | max 2 sessions; extension on; remind 14 d; overdue after 30 d; 9 reasons | No screen for the limits or the reasons |
 | Deferment clock (`moaum.deferments.cron`) | property | ICT | `0 20 6 * * *` Africa/Lagos | — |
 | Transfer carry-over clearance re-check (`moaum.transfer-clearance.sweep-cron`, `moaum.transfer-clearance.enabled`; V789) | property | ICT | `0 35 * * * *` Africa/Lagos; enabled `true` | Hourly: lists completed transfers not yet on the desk and adds the courses found since to recorded clearances; the integration tests set `enabled=false` |
+| Wallet money on past fees, the automatic use (`finance.wallet_setting.apply_past_auto`, `apply_past_sources`; V795) | Sources & Wallets → Overview → the wallet policy | Bursar, super | on; `{LEGACY_OUTSTANDING,OVERPAID}` | Only those two sources may be chosen (`ck_ws_apply_past_sources`); off stops only the automatic use, not the student's Apply or the Bursary's door |
+| Wallet past fees job (`moaum.wallet-past-apply-seconds`, environment `MOAUM_WALLET_PAST_APPLY_SECONDS`; `moaum.wallet-past-apply-initial-ms`; V795) | property | ICT | 900 seconds; first run after 120,000 ms | One instance; pages of 200 students from `finance.wallet_past_holders`, one session a transaction (at most 12 a student a pass), the student's summary worked out again after; at most 60 s of work a tick; 0 turns it off; the integration tests set 0 |
 | Carry-over re-check (`moaum.carryover-recheck-seconds`, environment `MOAUM_CARRYOVER_RECHECK_SECONDS`; V791) | property | ICT | 60 seconds | Drains `registration.carryover_recheck`, 200 students a call and up to 25 calls a tick: takes a carry-over no longer owed off drafts and returned registrations, and nothing else; the sweep runs at the first tick and then hourly; 0 turns both off; the integration tests set 0 |
 | Clearance units and purposes | migration | ICT | 8 units; 8 purposes | — |
 | Document policies (`credentials.document_policy`) | `/credentials/documents/settings` | registrar, dregistrar, academic, super | five kinds (§2.14) | Number prefix `^[A-Z]{2,6}$` |
@@ -1777,6 +1847,32 @@ The rest of the batch stands. `SUMMER_PASSED_CONFIRM` (a pass is on record: deci
 
 **A paid Summer course is not on the registration.**
 The registration could not take it (for example a course that ended after it was selected). A both-semesters course the student already holds in the First or Second Semester of the session is not a cause: its Summer entry registers. The payment stands, and the course is listed under "Paid, not yet registered": **Retry** after the cause is put right, or decide it (Not outstanding or Reject: the fee becomes a Summer credit).
+
+**422 `WALLET_RESET_APPLIED` or `WALLET_RESET_LEGACY` on Reset wallet to zero (V795).**
+The wallet's money paid school fees that stand, or it holds an old-portal outstanding fees or e-wallet credit. A reset would delete the
+entries and leave the payment with nothing behind it, or let the old payment be credited a second time. Correct the payment first; the
+old portal's money is used on the student's fees or refunded from the wallet, never wiped.
+
+**422 `REFUND_WALLET_PAID` on Refunds & Credits (V795).**
+The payment was made from the student's wallet. It is not refunded in cash: the student's own money left on the wallet is refunded from
+the wallet (the student asks on the Wallet page; Sources & Wallets → Refunds), and NELFUND or grant money never leaves as cash.
+
+**A student's wallet holds money but a past session is not paid (V795).**
+Look the student up on Sources & Wallets: *Stops it* says why:
+- the session under review: evidence, an archived payment, an assessment or a waiver awaiting a decision; a reallocation or a swap of a
+  payment of the session open; evidence verified against a payment not yet corrected; the old portal's records being reloaded after a
+  Start over (mark the reload complete); an old-portal outstanding fees payment of the session still on the legacy desk; or a payment
+  received twice;
+- a payment on its way: a card or bank checkout the gateway sweep still asks about, or opened within the hanging desk's abandon hours
+  (24 by default), a bank claim, a notification not settled;
+- the switch "settled with the Bursary": apply it yourself;
+- nothing on the wallet that may pay that session: NELFUND or a grant of another session, money of unknown origin, overpaid money kept
+  for the current session, or old-portal money whose payment has a swap or an archive open.
+
+A session the historical account does not list (before the assessment start) owes nothing there. The automatic use waits on the oldest
+session owed while it is held, and pays no newer one. It reaches only students the historical summary covers (active, probation,
+graduated, approved graduands); for a deferred, suspended or departed student, apply it from the lookup. A student whose summary is
+being worked out again is listed for it and counted apart on the tile.
 
 **The Summer's e-mails are slow to arrive.**
 The 18,588 eligible students of the live-shaped copy migrated to main take two days of e-mail at the mailbox's pace (30 a minute, 10,000 a day; the daily cap binds); the OPEN and CLOSING notices go at low priority so receipts and password resets are not queued behind them (`docs/mail-sending.md`).

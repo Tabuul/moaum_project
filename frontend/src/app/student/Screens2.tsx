@@ -22,6 +22,11 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { isTransferPurpose } from "@/lib/transfer-fee";
 import { isSummerPurpose } from "@/lib/summer";
 import { isSiwesPurpose } from "@/lib/siwes";
+import { ownMoneyNote } from "@/lib/wallet-past";
+
+/** V795 (review W26): what the Fees page's own-money note reads of the outstanding fees answer — the student's current session, what it
+ *  and the past sessions owe now, its payment window and the Bursar's switch for past sessions */
+export interface OwnMoneyFacts { currentSession: string; currentOwed: number; pastOwed: number; windowOpen: boolean; onlinePayment: boolean | null }
 
 /** V528: the student gives the bank account a refund of overpaid fees is paid into — while it awaits approval (and may change it
  *  then), or once after approval when none was given; the database refuses anything else */
@@ -67,7 +72,7 @@ function PayFromHistory({ reference, amount, purpose }: { reference: string; amo
   );
 }
 
-export function FeesScreen({ s, fees, paid }: { s: MeCore; fees: Fees; paid: string | null }) {
+export function FeesScreen({ s, fees, paid, ownFacts = null }: { s: MeCore; fees: Fees; paid: string | null; /** V795: the outstanding fees answer's facts for the own-money note */ ownFacts?: OwnMoneyFacts | null }) {
   const { act, busy, problem } = useAct();
   const [now] = useState(() => new Date().getTime());
   const [sel, setSel] = useState<number>(fees.balance);
@@ -81,6 +86,11 @@ export function FeesScreen({ s, fees, paid }: { s: MeCore; fees: Fees; paid: str
   // V361: "no charge" is a charge not yet stated; a ₦0 charge the Bursary stated on purpose is a charge
   const noCharge = fees.stated === false || (fees.stated === undefined && fees.due === 0);
   const w = fees.window ?? null;   // V288: the portal's school-fees window
+  // V795: the student's own money on the wallet — said on the current session's page only, from what each part owes now (never this page's
+  // balance taken from the total), and never "apply it" to past fees the Bursary settles itself for now
+  const own = ownMoneyNote(ownFacts
+    ? { walletOwn: fees.walletOwn, currentOwed: ownFacts.currentOwed, pastOwed: ownFacts.pastOwed, windowOpen: ownFacts.windowOpen, onlinePayment: ownFacts.onlinePayment, pageIsCurrent: fees.session === ownFacts.currentSession }
+    : { walletOwn: fees.walletOwn, currentOwed: noCharge ? 0 : fees.balance, pastOwed: 0, windowOpen: !w || w.state === "OPEN", pageIsCurrent: fees.session === s.session });
   const whenAt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" }) : "—");
   const canPay = !w || w.state === "OPEN";
   // V451: an open semester whose fees are not yet stated for the student, while another's are — never read as settled
@@ -122,8 +132,10 @@ export function FeesScreen({ s, fees, paid }: { s: MeCore; fees: Fees; paid: str
           </Note>
         );
       })}
-      {/* V781: overpaid school fees on the wallet — the student applies them on the Wallet page, and pays only the rest */}
-      {Number(fees.walletOverpaid ?? 0) > 0 && !noCharge && fees.balance > 0 ? (
+      {/* V795: the student's own money on the wallet while any session is owed — it pays earlier sessions' fees too */}
+      {own ? <Note kind="info" title={own.title} action={<LinkBtn kind="ghost" size="sm" href="/student/wallet">Wallet page</LinkBtn>}>{own.text}</Note> : null}
+      {/* V781: overpaid school fees on the wallet — the student applies them on the Wallet page, and pays only the rest (an older answer) */}
+      {fees.walletOwn == null && Number(fees.walletOverpaid ?? 0) > 0 && !noCharge && fees.balance > 0 ? (
         <Note kind="info" title={`${naira(Number(fees.walletOverpaid))} of overpaid school fees is on your wallet`} action={<LinkBtn kind="ghost" size="sm" href="/student/wallet">Wallet page</LinkBtn>}>
           Apply it to these fees on the Wallet page{w && w.state !== "OPEN" ? " when payment opens" : ""}; you pay only the rest.
         </Note>

@@ -281,10 +281,41 @@ class LegacyReconciliationController {
                                                   @RequestParam(defaultValue = "500") int limit) {
         if (student != null) reach.check(student);
         OfficeScope.Bound b = scope.bound(blank(fac), blank(dept), null);
-        return jdbc.sql("SELECT * FROM finance.legacy_outstanding_payment_rows(:st, :s, :q, :fac, :dept, :limit, :student)")
+        return withWalletUse(jdbc.sql("SELECT * FROM finance.legacy_outstanding_payment_rows(:st, :s, :q, :fac, :dept, :limit, :student)")
                 .param("st", blank(status), Types.VARCHAR).param("s", blank(session), Types.VARCHAR).param("q", blank(q), Types.VARCHAR)
                 .param("fac", b.fac(), Types.VARCHAR).param("dept", b.dept(), Types.VARCHAR)
-                .param("limit", Math.max(1, Math.min(limit, 5000))).param("student", student, Types.OTHER).query().listOfRows();
+                .param("limit", Math.max(1, Math.min(limit, 5000))).param("student", student, Types.OTHER).query().listOfRows());
+    }
+
+    /** V795: what became of each listed student's credited money (finance.legacy_outstanding_wallet_use, one grouped pass over the students
+     *  of the page): wallet_credited and wallet_applied (LEGACY_OUTSTANDING credited and applied), applied_to (to which sessions, with the
+     *  receipts), on_wallet (still on the wallet, not held for a refund), past_owed and past_status (what the historical summary says is owed
+     *  for past sessions: past_owed null with BEING_WORKED_OUT while the summary is being worked out again, null with no status for a
+     *  record the summary does not keep — never "nothing") — per STUDENT, so only on the student's first CREDITED row of the answer (the
+     *  review's W28: on every row an export summed them once a payment) */
+    private List<Map<String, Object>> withWalletUse(List<Map<String, Object>> rows) {
+        if (rows.isEmpty()) return rows;
+        String[] students = rows.stream().map(r -> r.get("student_id")).filter(java.util.Objects::nonNull).map(String::valueOf).distinct().toArray(String[]::new);
+        Map<String, Map<String, Object>> use = new java.util.HashMap<>();
+        for (Map<String, Object> u : jdbc.sql("SELECT * FROM finance.legacy_outstanding_wallet_use(CAST(:ids AS uuid[]))").param("ids", students, Types.ARRAY).query().listOfRows()) {
+            use.put(String.valueOf(u.get("student_id")), u);
+        }
+        List<Map<String, Object>> out = new java.util.ArrayList<>(rows.size());
+        java.util.Set<String> given = new java.util.HashSet<>();
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> m = new LinkedHashMap<>(r);
+            Map<String, Object> u = use.get(String.valueOf(r.get("student_id")));
+            if (u != null && "CREDITED".equals(String.valueOf(r.get("status"))) && given.add(String.valueOf(r.get("student_id")))) {
+                m.put("wallet_credited", u.get("credited"));
+                m.put("wallet_applied", u.get("applied"));
+                m.put("applied_to", u.get("applied_to"));
+                m.put("on_wallet", u.get("on_wallet"));
+                m.put("past_owed", u.get("past_owed"));
+                m.put("past_status", u.get("past_status"));
+            }
+            out.add(m);
+        }
+        return out;
     }
 
     /** the officer verifies the ticked payments against the records: nothing is credited here; the Bursar is told */
@@ -330,8 +361,8 @@ class LegacyReconciliationController {
         reach.check(student);
         jdbc.sql("SELECT finance.legacy_outstanding_payment_decide(:id, :a, :r)").param("id", id).param("a", blank(body.action()), Types.VARCHAR)
                 .param("r", blank(body.reason()), Types.VARCHAR).query().listOfRows();
-        return jdbc.sql("SELECT * FROM finance.legacy_outstanding_payment_rows(NULL, NULL, NULL, NULL, NULL, 5000, :s) r WHERE r.payment_id = :id")
-                .param("s", student, Types.OTHER).param("id", id).query().listOfRows().stream().findFirst()
+        return withWalletUse(jdbc.sql("SELECT * FROM finance.legacy_outstanding_payment_rows(NULL, NULL, NULL, NULL, NULL, 5000, :s) r WHERE r.payment_id = :id")
+                .param("s", student, Types.OTHER).param("id", id).query().listOfRows()).stream().findFirst()
                 .orElseThrow(() -> new NotFound("outstanding fees payment", id));
     }
 
