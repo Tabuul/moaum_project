@@ -211,6 +211,25 @@ class JupebPortalController {
         return mine(auth);
     }
 
+    /** V803: the grade of a subject entered as awaited (AR), once released — its sitting and subject as entered */
+    public record Released(@Min(1) @Max(2) int sitting, @NotBlank @Size(max = 60) String subject,
+                           @NotBlank @Pattern(regexp = "A1|B2|B3|C4|C5|C6|D7|E8|F9") String grade) {
+    }
+
+    public record AwaitedIn(@NotNull @Size(min = 1, max = 24) List<@Valid Released> grades) {
+    }
+
+    /** V803: an awaited O'Level result, supplied once released at any stage after submission: only a subject entered as AR takes a
+     *  grade, in its own sitting (its body, number and year unchanged); a released grade is never changed here (jupeb.supply_awaited_results) */
+    @PutMapping("/olevel/awaited")
+    @Transactional
+    Map<String, Object> awaited(Authentication auth, @Valid @RequestBody AwaitedIn body) {
+        UUID app = me(auth);
+        jdbc.sql("SELECT jupeb.supply_awaited_results(:a, :g::jsonb)").param("a", app)
+                .param("g", JSON.writeValueAsString(body.grades())).query(Integer.class).single();
+        return mine(auth);
+    }
+
     /* ── the documents: private, read back only by their owner and the JUPEB Office ── */
 
     public record DocumentIn(@NotBlank @Size(max = 200) String filename, @NotBlank @Size(max = 100) String contentType, @NotBlank String base64) {
@@ -238,9 +257,12 @@ class JupebPortalController {
         Integer sit = sittingOf(app, k, sitting);
         String current = jdbc.sql("SELECT status FROM jupeb.document WHERE application_id = :a AND kind = :k AND coalesce(sitting, 0) = coalesce(:s, 0)")
                 .param("a", app).param("k", k).param("s", sit, Types.INTEGER).query(String.class).optional().orElse(null);
-        // a draft or returned application takes any document; afterwards only one the office asked to be replaced
+        // a draft or returned application takes any document; afterwards only one the office asked to be replaced — and (V803) the
+        // O'Level result of a sitting that has none on file, the one awaited at submission
         boolean replacing = "REJECTED".equals(current) || "REPLACEMENT_REQUIRED".equals(current);
-        if (!replacing) requireEditable(app);
+        boolean awaitedSlip = !replacing && sit != null && Boolean.TRUE.equals(jdbc.sql("SELECT jupeb.awaited_result_upload_open(:a, :s)")
+                .param("a", app).param("s", sit).query(Boolean.class).single());
+        if (!replacing && !awaitedSlip) requireEditable(app);
         boolean image = Boolean.TRUE.equals(dk.get("image"));
         String ct = body.contentType().trim().toLowerCase();
         if (!TYPES.contains(ct) || (image && "application/pdf".equals(ct))) {
@@ -284,6 +306,8 @@ class JupebPortalController {
         old.stream().filter(o -> !o.equals(oid)).forEach(files::forget);
         if (replacing) {
             jdbc.sql("SELECT jupeb.app_event(:a, 'DOCUMENT_REPLACED', :n)").param("a", app).param("n", k + (sit == null ? "" : " (sitting " + sit + ")") + " replaced as the JUPEB Office asked").query().listOfRows();
+        } else if (awaitedSlip) {
+            jdbc.sql("SELECT jupeb.app_event(:a, 'OLEVEL_RESULT_UPLOADED', :n)").param("a", app).param("n", "O'Level result of sitting " + sit + " uploaded after submission, for the JUPEB Office to verify").query().listOfRows();
         }
         return mine(auth);
     }

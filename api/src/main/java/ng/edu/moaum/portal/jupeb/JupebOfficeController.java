@@ -182,7 +182,8 @@ class JupebOfficeController {
                    a.state, a.fee_confirmed_at, a.submitted_at, a.admission_ref, a.admission_decided_at, a.exam_no, a.screening_state, cl.name AS class_name,
                    a.subjects_registered_at, a.activated_at, sf.category AS fee_category, sf.indigene, sf.total AS school_fee, sf.paid AS school_fee_paid,
                    sf.outstanding AS school_fee_outstanding, sf.status AS school_fee_status, a.created_at,
-                   jupeb.paid_at(a.id, 'STATUS_CHECKING') AS checking_paid_at, jupeb.paid_at(a.id, 'ACCEPTANCE') AS accepted_at, count(*) OVER () AS total_rows
+                   jupeb.paid_at(a.id, 'STATUS_CHECKING') AS checking_paid_at, jupeb.paid_at(a.id, 'ACCEPTANCE') AS accepted_at, a.legacy_source,
+                   count(*) OVER () AS total_rows
               FROM jupeb.application a
               LEFT JOIN ref.programme g ON g.code = a.programme_code
               LEFT JOIN ref.faculty f ON f.code = g.faculty_code
@@ -197,10 +198,38 @@ class JupebOfficeController {
                AND (:fac = '' OR g.faculty_code = :fac)
                AND (:fee = '' OR (:fee = 'PAID') = (a.fee_confirmed_at IS NOT NULL))
                AND (:screening = '' OR a.screening_state = :screening)
+               -- V803: the old portal's students who still owe a fee here
+               AND (:owes = '' OR (:owes = 'OLD_PORTAL' AND a.legacy_source = 'OLD_PORTAL' AND a.state NOT IN ('COMPLETED', 'WITHDRAWN')
+                    AND (jupeb.paid_at(a.id, 'STATUS_CHECKING') IS NULL OR jupeb.paid_at(a.id, 'ACCEPTANCE') IS NULL OR sf.outstanding > 0)))
                AND (:q = '' OR a.application_no ILIKE '%' || :q || '%' OR coalesce(a.exam_no, '') ILIKE '%' || :q || '%'
                     OR (a.surname || ' ' || a.first_name || ' ' || coalesce(a.middle_name, '')) ILIKE '%' || :q || '%'
                     OR a.email ILIKE '%' || :q || '%' OR coalesce(a.phone, '') LIKE '%' || :q || '%' OR coalesce(a.nin, '') = :q)
             """;
+
+    /** V803: the O'Level filter — a result still awaited (AR), met, not met — appended only when asked, so jupeb.olevel_check is not
+     *  read for every application of the session on every page */
+    private static final String OLEVEL_FILTER = """
+               AND EXISTS (SELECT 1 FROM jupeb.olevel_check(a.id) oc
+                            WHERE (:olevel = 'AWAITING' AND oc.awaiting > 0) OR (:olevel = 'MET' AND oc.ok AND NOT oc.provisional)
+                               OR (:olevel = 'NOT_MET' AND oc.sittings > 0 AND NOT oc.ok))
+            """;
+
+    /** V803: the O'Level of the rows shown, read for those rows alone */
+    private List<Map<String, Object>> withOlevel(List<Map<String, Object>> rows) {
+        List<Map<String, Object>> out = rows.stream().map(r -> (Map<String, Object>) new LinkedHashMap<>(r)).toList();
+        if (out.isEmpty()) return out;
+        String ids = out.stream().map(r -> String.valueOf(r.get("id"))).collect(java.util.stream.Collectors.joining(",", "{", "}"));
+        Map<Object, Map<String, Object>> byId = new java.util.HashMap<>();
+        jdbc.sql("""
+                SELECT x.id, oc.sittings AS olevel_entered, oc.ok AS olevel_ok, oc.provisional AS olevel_provisional, oc.awaiting AS olevel_awaiting
+                  FROM unnest(:ids::uuid[]) x(id) CROSS JOIN LATERAL jupeb.olevel_check(x.id) oc
+                """).param("ids", ids).query().listOfRows().forEach(r -> byId.put(r.get("id"), r));
+        for (Map<String, Object> r : out) {
+            Map<String, Object> o = byId.get(r.get("id"));
+            if (o != null) o.forEach((k, v) -> { if (!"id".equals(k)) r.put(k, v); });
+        }
+        return out;
+    }
 
     @GetMapping("/applications")
     @PreAuthorize(READ)
@@ -209,7 +238,8 @@ class JupebOfficeController {
                                      @RequestParam(required = false) String combination, @RequestParam(required = false) String programme,
                                      @RequestParam(required = false) String faculty, @RequestParam(required = false) String fee,
                                      @RequestParam(required = false) String screening, @RequestParam(required = false) String q,
-                                     @RequestParam(required = false) String stream,
+                                     @RequestParam(required = false) String stream, @RequestParam(required = false) String olevel,
+                                     @RequestParam(required = false) String owes,
                                      @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size,
                                      @RequestParam(defaultValue = "submitted") String sort) {
         String s = sessionOr(session);
@@ -220,10 +250,13 @@ class JupebOfficeController {
             case "created" -> "a.created_at DESC";
             default -> "a.submitted_at NULLS LAST, a.application_no";
         };
-        List<Map<String, Object>> rows = jdbc.sql(LIST + " ORDER BY " + order + " LIMIT :n OFFSET :o")
+        String ol = up(olevel);
+        boolean byOlevel = Set.of("AWAITING", "MET", "NOT_MET").contains(ol);
+        List<Map<String, Object>> rows = withOlevel(jdbc.sql(LIST + (byOlevel ? OLEVEL_FILTER : "") + " ORDER BY " + order + " LIMIT :n OFFSET :o")
                 .param("s", s).param("state", up(state)).param("comb", up(combination)).param("prog", up(programme)).param("fac", up(faculty))
-                .param("fee", up(fee)).param("screening", up(screening)).param("stream", up(stream)).param("q", q == null ? "" : q.trim())
-                .param("n", n).param("o", Math.max(0, page) * n).query().listOfRows();
+                .param("fee", up(fee)).param("screening", up(screening)).param("stream", up(stream)).param("olevel", ol).param("owes", up(owes))
+                .param("q", q == null ? "" : q.trim())
+                .param("n", n).param("o", Math.max(0, page) * n).query().listOfRows());
         long total = rows.isEmpty() ? 0 : ((Number) rows.get(0).get("total_rows")).longValue();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("session", s);
@@ -281,6 +314,26 @@ class JupebOfficeController {
             jdbc.sql("SELECT jupeb.tell(:a, :s, :b)").param("a", id).param("s", "A JUPEB document needs replacing")
                     .param("b", "The JUPEB Office could not accept your " + label + ": " + body.note().trim() + " Sign in and upload it again.").query().listOfRows();
         }
+        return view.of(id, true);
+    }
+
+    /** V803: an O'Level grade on record corrected after submission — a released grade the candidate entered wrongly, or AR again for
+     *  the candidate to supply — with the reason (the result slip seen) */
+    public record OlevelCorrection(@Min(1) @Max(2) int sitting, @NotBlank @Size(max = 60) String subject,
+                                   @NotBlank @Pattern(regexp = "A1|B2|B3|C4|C5|C6|D7|E8|F9|AR") String grade, @NotBlank @Size(max = 600) String reason) {
+    }
+
+    @PostMapping("/applications/{id}/olevel/correct")
+    @PreAuthorize(WRITE)
+    @Transactional
+    Map<String, Object> correctOlevel(@PathVariable UUID id, @Valid @RequestBody OlevelCorrection body) {
+        requireApp(id);
+        String was = jdbc.sql("SELECT jupeb.correct_olevel_grade(:a, :s, :sub, :g, :r)").param("a", id).param("s", body.sitting())
+                .param("sub", body.subject()).param("g", body.grade()).param("r", body.reason()).query(String.class).single();
+        jdbc.sql("SELECT jupeb.tell(:a, :s, :b)").param("a", id).param("s", "Your JUPEB O'Level record was corrected")
+                .param("b", "The JUPEB Office corrected your " + body.subject().trim() + " grade (sitting " + body.sitting() + ") from " + was + " to " + body.grade()
+                        + ": " + body.reason().trim() + (("AR").equals(body.grade()) ? " Enter the released grade on your JUPEB portal once you have it." : ""))
+                .query().listOfRows();
         return view.of(id, true);
     }
 

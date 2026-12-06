@@ -21,8 +21,9 @@ import { DocViewer, viewerClick, type ViewDoc } from "./DocViewer";
 import { AdviceDialog, PracticeWatch, adviceFor, type Advice } from "./PracticeWatch";
 import { SEMESTER, SyllabusModal, UnitsBySemester, unitId, type UnitRow } from "./Syllabus";
 import { BoardPanel, ExamTimetablePanel } from "./examination/ExamYear";
+import { oldPortalOwes, olevelListWord, olevelVerdict } from "@/lib/jupeb-owed";
 import {
-  DOC_STATUS, EVENT_LABEL, FEE_KIND, PAPER_KIND, REQUEST_STATE, SCREENING_LABEL, STATE_SHORT, day, feeCategoryLabel, fileBase64, fullName, jcall, laterSessions, naira, readSheet,
+  DOC_STATUS, EVENT_LABEL, FEE_KIND, OLEVEL_GRADES, PAPER_KIND, REQUEST_STATE, SCREENING_LABEL, STATE_SHORT, day, feeCategoryLabel, fileBase64, fullName, jcall, laterSessions, naira, readSheet,
   stateKind, streamLabel, when, eventDates, type Candidate, type ChangeRequest, type Combination, type Doc, type Paper, type Registered, type CalendarEvent, type ClearanceCheck,
 } from "@/lib/jupeb";
 
@@ -152,12 +153,22 @@ interface AppRow {
   fee_confirmed_at: string | null; submitted_at: string | null; admission_ref: string | null; exam_no: string | null; screening_state: string | null; class_name: string | null;
   fee_category: string | null; indigene: boolean | null; school_fee: number | null; school_fee_paid: number; school_fee_outstanding: number; school_fee_status: string; created_at: string;
   checking_paid_at: string | null; accepted_at: string | null;
+  /** V803: from the old portal; the O'Level as jupeb.olevel_check reads it (entered sittings, met, met only by counting the awaited, awaited) */
+  legacy_source: string | null; olevel_entered: number | null; olevel_ok: boolean | null; olevel_provisional: boolean | null; olevel_awaiting: number | null;
 }
+/** V803: the application fee of a student the old portal admitted was the old portal's; the upload only stamped it */
+const appFeeWord = (a: AppRow) => (a.legacy_source ? "Old portal" : a.fee_confirmed_at ? "Paid" : "Unpaid");
+/** V803: what a student the old portal admitted still owes here, for the export */
+const owesWords = (a: AppRow) => {
+  const o = oldPortalOwes(a);
+  if (!o.inStudy) return "";
+  return [o.checking ? "status checking fee" : "", o.acceptance ? "acceptance fee" : "", Number(a.school_fee_outstanding) > 0 ? "school fees" : ""].filter(Boolean).join(", ") || "nothing";
+};
 interface AppList { session: string; total: number; page: number; size: number; rows: AppRow[] }
 interface BulkRow { application_id: string; application_no: string; name: string; state: string; ok: boolean; reason: string | null }
 
 export function JupebApplications({ canWrite, initial }: { canWrite: boolean; initial: Record<string, string> }) {
-  const [filters, setFilters] = useState<Record<string, string>>({ session: "", state: "", combination: "", fee: "", screening: "", q: "", ...initial });
+  const [filters, setFilters] = useState<Record<string, string>>({ session: "", state: "", combination: "", fee: "", screening: "", olevel: "", owes: "", q: "", ...initial });
   const [page, setPage] = useState(0);
   const [list, setList] = useState<AppList | null>(null);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -186,10 +197,12 @@ export function JupebApplications({ canWrite, initial }: { canWrite: boolean; in
     if (!r.ok) { notifyProblem(r.problem); return; }
     const blob = await brandedXlsx(`JUPEB applications — ${r.data.session}`,
       ["Application No", "Name", "Sex", "Date of birth", "Phone", "Email", "NIN", "State of origin", "LGA", "Programme", "Combination", "Status",
-        "Application fee", "Submitted", "Admission ref", "Status checked", "Accepted", "Fee category", "Indigene", "School fee", "Paid", "Outstanding", "Screening", "Class", "JUPEB exam no"],
+        "Application fee", "Submitted", "Admission ref", "Status checked", "Accepted", "Fee category", "Indigene", "School fee", "Paid", "Outstanding", "Screening", "Class", "JUPEB exam no",
+        "O'Level", "Still owes (old portal)"],
       r.data.rows.map((a) => [a.application_no, a.name, a.sex, a.date_of_birth, a.phone, a.email, a.nin, a.state_of_origin, a.lga, streamLabel(a.stream),
-        a.combination_code, STATE_SHORT[a.state] ?? a.state, a.fee_confirmed_at ? "Paid" : "Unpaid", day(a.submitted_at), a.admission_ref, day(a.checking_paid_at), day(a.accepted_at), feeCategoryLabel(a.fee_category),
-        a.indigene == null ? "" : a.indigene ? "Yes" : "No", a.school_fee, a.school_fee_paid, a.school_fee_outstanding, a.screening_state, a.class_name, a.exam_no]),
+        a.combination_code, STATE_SHORT[a.state] ?? a.state, appFeeWord(a), day(a.submitted_at), a.admission_ref, day(a.checking_paid_at), day(a.accepted_at), feeCategoryLabel(a.fee_category),
+        a.indigene == null ? "" : a.indigene ? "Yes" : "No", a.school_fee, a.school_fee_paid, a.school_fee_outstanding, a.screening_state, a.class_name, a.exam_no,
+        olevelListWord(a), owesWords(a)]),
       { sheetName: "Applications", serial: docSerial("JUPEB"), meta: Object.entries(filters).filter(([, v]) => v).map(([k, v]) => [k, v] as [string, string]) });
     downloadBlob(blob, `jupeb-applications-${r.data.session.replace("/", "-")}.xlsx`);
   }
@@ -227,6 +240,10 @@ export function JupebApplications({ canWrite, initial }: { canWrite: boolean; in
               <option value="">All</option><option value="PAID">Paid</option><option value="UNPAID">Unpaid</option></select></Field>
             <Field id="f-scr" label="Screening"><select id="f-scr" className="ctl" value={filters.screening} onChange={(e) => set("screening", e.target.value)}>
               <option value="">All</option>{Object.entries(SCREENING_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+            <Field id="f-olevel" label="O'Level"><select id="f-olevel" className="ctl" value={filters.olevel ?? ""} onChange={(e) => set("olevel", e.target.value)}>
+              <option value="">All</option><option value="AWAITING">Result awaited (AR)</option><option value="MET">Meets the requirement</option><option value="NOT_MET">Does not meet it</option></select></Field>
+            <Field id="f-owes" label="From the old portal"><select id="f-owes" className="ctl" value={filters.owes ?? ""} onChange={(e) => set("owes", e.target.value)}>
+              <option value="">All</option><option value="OLD_PORTAL">Still owing a fee here</option></select></Field>
             <Field id="f-stream" label="Programme"><select id="f-stream" className="ctl" value={filters.stream ?? ""} onChange={(e) => set("stream", e.target.value)}>
               <option value="">All</option><option value="SCIENCE">Science</option><option value="NON_SCIENCE">Non-Science</option></select></Field>
             <Field id="f-q" label="Search" hint="Name, application or exam number, email, phone, NIN"><input id="f-q" className="ctl" value={filters.q} onChange={(e) => set("q", e.target.value)} /></Field>
@@ -244,13 +261,14 @@ export function JupebApplications({ canWrite, initial }: { canWrite: boolean; in
         <Btn kind="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Btn><span className="sub2">Page {page + 1} of {pages}</span>
         <Btn kind="ghost" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Next</Btn></span>}>
         <PBody>
-          <DTable pageSize={0} cols={[...(canWrite ? ["|mid"] : []), "S/N|num", "Application No", "Name", "Programme", "Combination", "Status", "Fee", "Submitted", "Checked", "Accepted", "Exam no"]}
+          <DTable pageSize={0} cols={[...(canWrite ? ["|mid"] : []), "S/N|num", "Application No", "Name", "Programme", "Combination", "Status", "Fee", "O'Level", "Submitted", "Checked", "Accepted", "Exam no"]}
             rows={rows.map((a, i) => [
               ...(canWrite ? [<input key="c" type="checkbox" aria-label={`Select ${a.application_no}`} checked={picked.has(a.id)} onChange={(e) => {
                 const n = new Set(picked); if (e.target.checked) n.add(a.id); else n.delete(a.id); setPicked(n);
               }} />] : []),
               page * 50 + i + 1, <Link key="l" href={`/jupeb/applications/${a.id}`} className="tnum">{a.application_no}</Link>, a.name, streamLabel(a.stream), a.combination_code ?? "—",
-              <Pil key="s" kind={stateKind(a.state)}>{STATE_SHORT[a.state] ?? a.state}</Pil>, a.fee_confirmed_at ? "Paid" : "Unpaid", day(a.submitted_at), a.checking_paid_at ? "Yes" : "—", a.accepted_at ? "Yes" : "—", a.exam_no ?? "—",
+              <Pil key="s" kind={stateKind(a.state)}>{STATE_SHORT[a.state] ?? a.state}</Pil>, appFeeWord(a), olevelListWord(a), day(a.submitted_at),
+              a.checking_paid_at ? "Yes" : oldPortalOwes(a).checking ? "Owed" : "—", a.accepted_at ? "Yes" : oldPortalOwes(a).acceptance ? "Owed" : "—", a.exam_no ?? "—",
             ])} />
         </PBody>
       </Panel>
@@ -384,8 +402,10 @@ export function JupebApplication({ id, canWrite }: { id: string; canWrite: boole
         </Panel>
         <Panel title="Status">
           <PBody><KvGrid cls="grid--2" pairs={[
-            ["Application fee", c.fee_confirmed_at ? `Paid ${day(c.fee_confirmed_at)}` : "Unpaid"], ["Submitted", day(c.submitted_at)],
-            ["Status checking fee", c.checking_paid_at ? `Paid ${day(c.checking_paid_at)}` : "Not paid"], ["Acceptance fee", c.accepted_at ? `Paid ${day(c.accepted_at)}` : "Not paid"],
+            ["Application fee", c.legacy_source ? "On the old portal" : c.fee_confirmed_at ? `Paid ${day(c.fee_confirmed_at)}` : "Unpaid"], ["Submitted", day(c.submitted_at)],
+            /* V803: the old portal never took these from the students it admitted; they are owed here */
+            ["Status checking fee", c.checking_paid_at ? `Paid ${day(c.checking_paid_at)}` : oldPortalOwes(c).checking ? "Not paid — owed here (not taken on the old portal)" : "Not paid"],
+            ["Acceptance fee", c.accepted_at ? `Paid ${day(c.accepted_at)}` : oldPortalOwes(c).acceptance ? "Not paid — owed here (not taken on the old portal)" : "Not paid"],
             ["Eligibility", c.eligibility_decided_at ? `${s === "INELIGIBLE" ? "Not eligible" : "Eligible"} · ${day(c.eligibility_decided_at)}${c.decidedBy?.eligibility ? ` · ${c.decidedBy.eligibility}` : ""}` : "—"],
             ["Admission", c.admission_decided_at ? `${c.admission_ref ?? STATE_SHORT[s]} · ${day(c.admission_decided_at)}${c.decidedBy?.admission ? ` · ${c.decidedBy.admission}` : ""}` : "—"],
             ["Return note", c.return_note ?? "—"], ["Screening", c.screening_state ? `${SCREENING_LABEL[c.screening_state]}${c.screening_reason ? ` — ${c.screening_reason}` : ""}` : "—"],
@@ -393,9 +413,10 @@ export function JupebApplication({ id, canWrite }: { id: string; canWrite: boole
           ]} /></PBody>
         </Panel>
       </div>
-      <Panel title={`O'Level · ${c.olevel_sittings === 2 ? "two sittings" : c.olevel_sittings === 1 ? "one sitting" : "sittings not declared"}`} right={<Pil kind={c.olevelCheck.ok ? "ok" : "bad"}>{c.olevelCheck.ok ? `${c.olevelCheck.credits} credits — meets the requirement` : c.olevelCheck.reasons.join("; ") || "Not entered"}</Pil>}>
+      <Panel title={`O'Level · ${c.olevel_sittings === 2 ? "two sittings" : c.olevel_sittings === 1 ? "one sitting" : "sittings not declared"}`} right={<Pil kind={olevelVerdict(c.olevelCheck).kind}>{olevelVerdict(c.olevelCheck).label}</Pil>}>
         <PBody><DTable noPrint pageSize={0} cols={["Sitting|num", "Examination", "Number", "Year", "Subject", "Grade|mid"]}
-          rows={c.olevel.map((o) => [o.sitting, o.exam_type, o.exam_number ?? "—", o.exam_year ?? "—", o.subject, o.grade])} /></PBody>
+          rows={c.olevel.map((o) => [o.sitting, o.exam_type, o.exam_number ?? "—", o.exam_year ?? "—", o.subject, o.grade])} />
+          {canWrite && c.olevel.length && !["DRAFT", "RETURNED"].includes(c.state) ? <OlevelCorrect c={c} busy={busy} act={act} /> : null}</PBody>
       </Panel>
       <Panel title="Documents">
         <PBody><DTable noPrint pageSize={0} cols={["Document", "File", "Uploaded", "Status", ...(canWrite ? ["Review|mid"] : [])]} rows={c.documents.map((d) => [
@@ -486,6 +507,37 @@ const CLAIM_STATUS: Record<string, [string, "ok" | "info" | "bad" | "grey" | "wa
   AWAITING_DETAILS: ["Waiting for the candidate's account", "warn"], WITH_BURSARY: ["With the Bursary", "info"], REFUND_PROPOSED: ["Refund raised, awaiting approval", "info"],
   REFUND_APPROVED: ["Refund approved, to be paid", "info"], REFUND_PAID: ["Refund paid", "ok"], DECLINED: ["Declined by the Bursary", "bad"],
 };
+
+/** V803: the JUPEB Office corrects an O'Level grade on record after submission — a released grade the candidate entered wrongly, or AR
+ *  again for the candidate to supply — with the reason (the result slip seen); the candidate is told */
+function OlevelCorrect({ c, busy, act }: { c: Candidate; busy: boolean; act: (path: string, body: unknown, reason: string) => Promise<boolean> }) {
+  const [open, setOpen] = useState(false);
+  const [row, setRow] = useState("");
+  const [grade, setGrade] = useState("");
+  const [reason, setReason] = useState("");
+  const picked = c.olevel.find((o) => `${o.sitting}|${o.subject}` === row) ?? null;
+  if (!open) return <div className="row mt-2"><Btn kind="ghost" onClick={() => setOpen(true)}>Correct a grade…</Btn></div>;
+  async function save() {
+    if (!picked) return;
+    const ok = await act("/olevel/correct", { sitting: picked.sitting, subject: picked.subject, grade, reason: reason.trim() }, `O'Level grade corrected: ${reason.trim()}`);
+    if (ok) { setOpen(false); setRow(""); setGrade(""); setReason(""); }
+  }
+  return (
+    <div className="mt-3">
+      <div className="grid grid--3">
+        <Field id="oc-row" label="Subject"><select id="oc-row" className="ctl" value={row} onChange={(e) => setRow(e.target.value)}>
+          <option value="">— Choose —</option>{c.olevel.map((o) => <option key={`${o.sitting}|${o.subject}`} value={`${o.sitting}|${o.subject}`}>{o.subject} (sitting {o.sitting}): {o.grade}</option>)}</select></Field>
+        <Field id="oc-grade" label="Correct grade" hint="AR sends it back to the candidate to supply"><select id="oc-grade" className="ctl" value={grade} onChange={(e) => setGrade(e.target.value)}>
+          <option value="">— Choose —</option>{OLEVEL_GRADES.map((g) => <option key={g}>{g}</option>)}</select></Field>
+        <Field id="oc-reason" label="Reason" hint="The result slip seen; the candidate is told"><input id="oc-reason" className="ctl" maxLength={600} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+      </div>
+      <div className="row mt-2">
+        <Btn kind="primary" disabled={busy || !picked || !grade || grade === picked?.grade || !reason.trim()} onClick={() => void save()}>Correct the grade</Btn>
+        <Btn kind="ghost" onClick={() => setOpen(false)}>Cancel</Btn>
+      </div>
+    </div>
+  );
+}
 
 function PracticeAndRefund({ c, canWrite }: { c: Candidate; canWrite: boolean }) {
   const [advise, setAdvise] = useState<Advice | null>(null);

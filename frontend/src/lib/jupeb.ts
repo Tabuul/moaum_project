@@ -4,6 +4,7 @@
 import type { Problem } from "@/lib/api";
 import { reasonHeader } from "@/lib/reason";
 import { csvRows, xlsxRows } from "@/lib/xlsx";
+import type { OlevelCheck } from "@/lib/jupeb-owed";
 
 export interface Subject { id: string; code: string; title: string }
 export interface Combination {
@@ -17,6 +18,8 @@ export interface Olevel { sitting: number; exam_type: string; exam_number: strin
 export interface Doc {
   kind: string; sitting: number | null; label: string; required: boolean; image: boolean; id: string | null; filename: string | null; content_type: string | null; size_bytes: number | null;
   status: string | null; review_note: string | null; reviewed_at: string | null; uploaded_at: string | null; exam_body: string | null; exam_year: number | null;
+  /** V803: an O'Level result whose every subject is awaited (not yet issued); one that may be uploaded after submission (none on file) */
+  awaited?: boolean; upload_open?: boolean;
 }
 /** the guided application (V342): each step, whether complete, and what to correct field by field */
 export interface StepProblem { field: string; message: string }
@@ -61,7 +64,7 @@ export interface Candidate {
   olevel_sittings: number | null; checking_paid_at: string | null; accepted_at: string | null; has_passport: boolean;
   screening_state: string | null; screening_venue: string | null; screening_at: string | null; screening_reason: string | null; screening_decided_at: string | null;
   created_at: string; updated_at: string; editable: boolean; application_fee: number;
-  subjects: Subject[]; olevel: Olevel[]; olevelCheck: { credits: number; english: boolean; mathematics: boolean; sittings: number; ok: boolean; reasons: string[] };
+  subjects: Subject[]; olevel: Olevel[]; olevelCheck: OlevelCheck;
   documents: Doc[]; missing: string[]; steps: Steps; statusChecking: StatusChecking;
   /** absent from the candidate's view until they may read their admission status */
   fees?: Fees;
@@ -78,6 +81,8 @@ export interface Candidate {
   requests: ChangeRequest[]; papers?: Paper[]; withdrawn_at: string | null; deferred_from: string | null; deferred_to: string | null;
   /** V345: uploaded from the old portal (its App No), and a first password — the temporary one, or since V718 the App No itself — still to be changed */
   legacy_source: string | null; legacy_ref: string | null; legacy_batch: string | null; must_change_password: boolean;
+  /** V803: what holds a school fee back (jupeb.school_fee_hold), and whether the Science or Non-Science fee cannot be told yet */
+  school_fee_hold?: "OLD_PORTAL_FEES" | "PROGRAMME" | null; fee_category_open?: boolean;
   /** V344: the attendance standing, subject by subject, once a student */
   attendanceStanding: AttendanceStanding[];
   /** V349: the JUPEB Office's notices that reach the candidate and are not yet opened */
@@ -132,6 +137,7 @@ export const EVENT_LABEL: Record<string, string> = {
   REFUND_CLAIM_OPENED: "Refund claim opened with the Bursary", REFUND_DETAILS_GIVEN: "Account for a refund given", REFUND_PROPOSED: "Refund raised by the Bursary",
   REFUND_DECLINED: "Refund claim declined by the Bursary", REFUND_PAID: "Refund paid by the Bursary", PRACTICE_ADVICE: "Advised on practice tests",
   SESSION_REFILED: "Re-filed under another session", SUBJECT_OPTION: "Subject option chosen",
+  OLEVEL_RESULT_SUPPLIED: "Awaited O'Level result supplied", OLEVEL_RESULT_UPLOADED: "O'Level result uploaded after submission", OLEVEL_CORRECTED: "O'Level grade corrected by the JUPEB Office",
   BOARD_SENT: "Sent to the JUPEB Board", BOARD_CONFIRMED: "Registration confirmed by the Board", BOARD_CORRECTION_NEEDED: "Correction asked by the Board",
   BOARD_CORRECTED: "Correction sent to the Board", BOARD_WITHDRAWN: "Withdrawn from the Board's registration",
 };

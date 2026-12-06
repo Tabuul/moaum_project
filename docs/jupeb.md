@@ -59,6 +59,29 @@ copies of them.
 - **O'Level sittings.** The candidate declares one or two sittings. Each sitting has its examination body, number and
   year; the same result is not entered twice; combined, five credits (A1–C6) with English and Mathematics. **Each sitting's
   result is its own document, and both are required.**
+- **A result awaited (AR, V803).** A subject sat whose result is not yet released is entered with the grade AR. An awaited
+  subject counts toward the requirement provisionally: five credits including English and Mathematics, at no more than two
+  sittings, counting the subjects awaited (and not a credit at the other sitting), meets it **provisionally**
+  (`jupeb.olevel_check`: `awaiting`, `awaiting_subjects`, `provisional`; a fail not awaited still fails); the step says so and
+  the application is submitted. A sitting whose every subject is awaited needs no result slip at submission
+  (`jupeb.olevel_sitting_awaited`); a sitting with any grade released does. The JUPEB Office sees the O'Level as *Awaiting
+  result (AR) in …* (amber) on the record and on the Applications list (column O'Level, filter *Result awaited*), and
+  decides eligibility and admission as for anyone — nothing after submission reads the O'Level. The admission letter states
+  the condition while the admission stands on the awaited result, and once a result on record falls short it says so rather
+  than printing a plain offer. English and Mathematics are one subject each however a sitting spells them ("English",
+  "General Mathematics"), so an awaited subject is never counted beside its own credit. Once released, the candidate supplies it on their
+  portal (Overview → *Your O'Level result awaited*) at any stage after submission: the grade of each subject entered as AR,
+  in its own sitting, body, number and year (`jupeb.supply_awaited_results`, `PUT /api/v1/jupeb/me/olevel/awaited`;
+  `JUPEB_OLEVEL_NOT_AWAITED` for a grade already released; `JUPEB_OLEVEL_GRADE`, `_TWICE`, `_NONE`,
+  `JUPEB_OLEVEL_ON_THE_FORM` for a draft or returned application, which edits its O'Level step; the candidate confirms they
+  checked each grade against the result before saving), written on the record as `OLEVEL_RESULT_SUPPLIED`; then the
+  sitting's result slip on the Documents tab — open for a sitting on record with none on file (`jupeb.awaited_result_upload_open`;
+  `OLEVEL_RESULT_UPLOADED`), and, for a sitting whose slip was on file at submission (some grades released, showing AR), asked
+  again: that slip is set to *Replacement required* as the grades are supplied — which the JUPEB Office verifies as any
+  document. A grade entered wrongly is corrected by the JUPEB Office on the record (O'Level panel → *Correct a grade…*:
+  `jupeb.correct_olevel_grade`, `POST /api/v1/jupeb/office/applications/{id}/olevel/correct`, the JUPEB Office only, a reason
+  required, the candidate told, `OLEVEL_CORRECTED`; AR again sends the subject back to the candidate to supply). A result
+  released below the requirement reads *does not meet it* (red) for the JUPEB Office; nothing is decided on its own.
 - **Programme and subject combination.** The candidate chooses Science or Non-Science and one **offered** combination
   of it (Science: the Science and Engineering areas; Non-Science: every other; no area suits both). The application is
   complete only with one while any is offered for the programme. The student registers it — or another offered one
@@ -123,8 +146,27 @@ copies of them.
   for an old-portal-shaped number such as S007202609174486 after the staff and postgraduate doors — and, when no door opens,
   answers with the refusal of the door that knows the account (locked, a temporary password) rather than the staff door's;
   each student can also be emailed a seven-day link to set their own password. Nothing else is announced while the records
-  are written; no fee reminder reaches them (what they paid on the old portal is the Bursary's), and the Payments tab says
-  so. Their programme is set by the combination they register.
+  are written; no fee reminder reaches them (V347). Their programme is set by the combination they register.
+- **What the old portal's students pay here (V803).** The upload makes each student a STUDENT and writes no payment; the old
+  portal took neither the admission status checking fee nor the acceptance fee from them. While such a student is in study
+  (not COMPLETED) both are owed: the checking fee is payable on the Admission tab whatever the session's checking window
+  (the window is the new applicants'), and their admission status, status slip and admission letter open once it is paid
+  (`jupeb.status_checking`); the acceptance fee follows it, then the acceptance letter, as for every applicant; school fees
+  follow both (`JUPEB_OLD_PORTAL_FEES_FIRST`). They stay students throughout — classes, subjects and attendance go on; the
+  examination clearance reads the school fee as before. A school fee is frozen on the record the first time it is charged, so
+  none is charged until the programme can be told (`JUPEB_PROGRAMME_FIRST`): a student whose programme the upload did not
+  carry registers the subject combination first, which sets it (a combination naming no area sets none, and the fee is then
+  charged as before V803 rather than held for good). What holds a school fee back is one rule, `jupeb.school_fee_hold`
+  (`OLD_PORTAL_FEES`, `PROGRAMME`), which the API gives the pages as `school_fee_hold` with `fee_category_open`. Their
+  Payments tab shows the summary (checking and acceptance *Unpaid*), the pay buttons, why a school fee waits, no school-fee
+  amount — and no invoice — until the programme is on record, and a word that a fee already paid on the old portal is not
+  paid again but put on the record (Old-Portal Payments). Their admission letter's steps are a student's: the acceptance fee,
+  then the school fee (after the combination where the programme is not on record), with no screening clause. The Applications list shows their application fee as *Old portal*, *Owed* under Checked and
+  Accepted, and the filter *From the old portal: still owing a fee here*; the export has *Still owes (old portal)*. A student
+  whose checking fee the old portal's payments upload put on the record reads their status as before; one whose studies are
+  completed is asked nothing. The reminders are as V347 left them — none while no old-portal payment of theirs is on the
+  record — save that the school-fee reminder waits while the fee is held (`jupeb.due_reminders`), never asking for a fee the
+  portal refuses; no reminder names the checking or acceptance fee.
 - **An upload filed under the wrong session (V659).** JUPEB → Old-Portal Students → *Uploaded into the wrong session* lists every
   old-portal upload with the sessions its students are now in. *Move…* asks for the session they belong to (one of the same list
   as the upload) and a reason, and *Check the students* judges each before anything is written: a student moves with the subjects
@@ -426,7 +468,8 @@ copies of them.
   `/fee-reference?kind=`, `/submit`, `/register-subjects`, `/attendance`, `/papers`, `/requests` (with `/{id}/cancel`),
   `/support`, and (V347) `/contact`, `/corrections`, `/timetable`, `/practice` (with `/{test}/start`, `/attempts/{id}`,
   `/attempts/{id}/answers/{question}`, `/attempts/{id}/submit`), and (V349) `/announcements` (with `/{id}/read`),
-  `/practice/attempts/{id}/questions/{question}/image`, `/id-card`.
+  `/practice/attempts/{id}/questions/{question}/image`, `/id-card`, and (V803) `/olevel/awaited` (PUT); the JUPEB Office (V803)
+  `/applications/{id}/olevel/correct`, and the Applications list's `olevel` (AWAITING, MET, NOT_MET) and `owes` (OLD_PORTAL).
 - **Public verification:** `/api/v1/verify/jupeb/{code}`.
 - **JUPEB Office:** `/api/v1/jupeb/office/...`, including `/subjects/offered`, `/combinations/offered`,
   `/subjects/{code}/units`, `/applications/{id}/papers`, `/papers/{code}/revoke`, `/requests`, `/applications/{id}/requests`,
@@ -475,6 +518,11 @@ copies of them.
   on the old App No — with the application number as the first password however typed, refused as the new password and by the
   reset link, opening nothing once a password is chosen (V718) — and with the temporary password, the forced password change,
   re-upload skipped, no fee reminder); `applicationToResult` the Board list.
+- `JupebOldPortalFeesIT` covers V803 through the API: an old-portal student pays the status checking fee with the window
+  closed, then the acceptance fee, the school fee refused before both and before the programme; an applicant with results
+  awaited submits without the awaited sitting's slip, is admitted, supplies the released grades (a released one refused) and
+  uploads the slip after submission, the JUPEB Office corrects a grade with a reason, the paid-up student leaves the "still owing"
+  list and a portal applicant is never on it. `db/check.sql` holds the rules (V803 P1–P5, R1–R5).
 - `JupebIT.supportOldPaymentsSelfServiceTimetablePracticeAndReports` covers V347: the student's contact details (and the phone
   kept), a correction asked and approved, the old portal's payments (Bursary refused, preview, a failed row, an ambiguous
   "school fees", posted once, not twice, then the second instalment charged as the balance it leaves), a slot and its clash, a practice test (opened only with questions, no key before

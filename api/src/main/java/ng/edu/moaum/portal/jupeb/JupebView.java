@@ -73,6 +73,11 @@ class JupebView {
                    jupeb.paid_at(a.id, 'STATUS_CHECKING') AS checking_paid_at, jupeb.paid_at(a.id, 'ACCEPTANCE') AS accepted_at,
                    EXISTS (SELECT 1 FROM jupeb.document p WHERE p.application_id = a.id AND p.kind = 'PASSPORT') AS has_passport,
                    a.withdrawn_at, a.deferred_from, a.deferred_to, a.legacy_source, a.legacy_ref, a.legacy_batch,
+                   /* V803: what holds a school fee back (the old portal's admission fees, a programme not on record), and whether the
+                      Science or Non-Science fee can be told yet (until then no amount is stated) */
+                   jupeb.school_fee_hold(a.id) AS school_fee_hold,
+                   (a.school_fee_total IS NULL AND a.fee_category IS NULL AND a.stream IS NULL AND a.programme_code IS NULL
+                    AND a.subjects_registered_at IS NULL) AS fee_category_open,
                    (SELECT acc.must_change_password FROM jupeb.account acc WHERE acc.id = a.account_id) AS must_change_password
               FROM jupeb.application a
               LEFT JOIN ref.programme g ON g.code = a.programme_code
@@ -229,7 +234,11 @@ class JupebView {
                        AND NOT EXISTS (SELECT 1 FROM jupeb.required_documents(:id) q WHERE q.kind = d.kind AND coalesce(q.sitting, 0) = coalesce(d.sitting, 0))
                        AND NOT (NOT k.required AND k.active AND d.sitting IS NULL))
                 SELECT w.kind, w.sitting, w.label, w.required, k.image, d.id, d.filename, d.content_type, d.size_bytes, d.status, d.review_note, d.reviewed_at,
-                       d.uploaded_at, d.exam_body, d.exam_year
+                       d.uploaded_at, d.exam_body, d.exam_year,
+                       /* V803: an O'Level result whose every subject is awaited (not yet issued, not asked at submission); one that may be
+                          uploaded after submission (none on file for a sitting on record) */
+                       w.kind = 'OLEVEL_RESULT' AND w.sitting IS NOT NULL AND jupeb.olevel_sitting_awaited(:id, w.sitting) AS awaited,
+                       w.kind = 'OLEVEL_RESULT' AND w.sitting IS NOT NULL AND jupeb.awaited_result_upload_open(:id, w.sitting) AS upload_open
                   FROM want w JOIN jupeb.document_kind k ON k.code = w.kind
                   LEFT JOIN jupeb.document d ON d.application_id = :id AND d.kind = w.kind AND coalesce(d.sitting, 0) = coalesce(w.sitting, 0)
                  ORDER BY w.ord, w.sitting NULLS FIRST, w.label

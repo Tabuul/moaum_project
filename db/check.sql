@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1124
+\set EXPECTED 1135
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -55032,6 +55032,329 @@ BEGIN
       coalesce(m8c = 'SIWES_ALLOW_REASON ok SIWES_ALLOW_ENDED | true Registered the course | entry REGISTERED ZZL 305:HELD | b4n false ok true', false), coalesce(m8c, '-'));
   PERFORM pg_temp.assert('V802 P9: a SIWES course a portal deferment set aside is in reach on its own (DEFERRED: the page in the menu, the fee payable) and that student is not suggested; one whose portal deferment set none aside is suggested, with the deferment''s reference',
       coalesce(m9 = 'before false false | not over false | after true true ZZL 305:DEFERRED | suggested MOAU/ZSL/98/0215:ZZL 305:DEF-9802-00015', false), coalesce(m9, '-'));
+END $$;
+
+-- ── V803. JUPEB: a student the old portal admitted owes the admission status checking fee (payable whatever the window, the status and the
+--    admission letter read once it is paid) and the acceptance fee, both before school fees, and a school fee is never frozen on a programme
+--    the record does not carry; nobody else's checking changes; an awaited O'Level result (AR) meets the requirement provisionally, the
+--    application is submitted without that sitting's slip and admitted, and the candidate supplies the released grades — AR ones alone —
+--    and the slip afterwards ──
+DO $$
+DECLARE who uuid := gen_random_uuid(); ses text := jupeb.current_session(); win text; app uuid; port uuid; done_old uuid; acc uuid; cand uuid; draft uuid;
+        msg text; ref text; sc record; k record; fs jupeb.fee_setting; sci uuid; sci_code text; v_sf record; v_after record;
+        m1 text; m1b text; m2 text; m3 text; m4 text; m5 text; m5b text;
+        r_acc text; r_sf1 text; r_sf2 text; r_prog text; r_chk text; r_draft text; r_grade text; r_not text; r_twice text; r_none text;
+        v_paper_before boolean; v_paper_after boolean; v_slip_before boolean; v_amt numeric; v_n int; v_open1 boolean; v_open2 boolean; v_open3 boolean;
+        v_steps jsonb; v_rem int;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', who::text, true);
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        INSERT INTO iam.person (id, surname, given_names) VALUES (who, 'CHECKJUPEB803', 'Officer');
+        win := (SELECT w.state FROM policy.window_state('JUPEB_ADMISSION_STATUS_CHECKING', ses, NULL) w);
+        fs := jupeb.fee_setting_of(ses);
+        SELECT c.id, c.code INTO sci, sci_code FROM jupeb.combination c
+         WHERE jupeb.combination_offered(c.id) AND c.area IN ('Science', 'Engineering') ORDER BY c.code LIMIT 1;
+
+        -- ── P1: a student the old portal admitted, the programme not on the file ──
+        PERFORM set_config('moaum.jupeb_quiet', 'on', true);
+        PERFORM jupeb.import_old_portal_students(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK803001', 'firstName', 'Ada', 'surname', 'Checkeight', 'sex', 'Female', 'phone', '08011112803',
+                               'dob', '1/2/2006', 'state', 'Benue', 'email', 'zz.check803.a@example.com', 'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345'),
+            jsonb_build_object('row', 3, 'appNo', 'S0CHECK803002', 'firstName', 'Ben', 'surname', 'Checkeight', 'sex', 'Male', 'phone', '08011113803',
+                               'dob', '1/3/2006', 'state', 'Benue', 'email', 'zz.check803.b@example.com', 'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345'),
+            jsonb_build_object('row', 4, 'appNo', 'S0CHECK803003', 'firstName', 'Cee', 'surname', 'Checkeight', 'sex', 'Male', 'phone', '08011114803',
+                               'dob', '1/4/2006', 'state', 'Benue', 'email', 'zz.check803.c@example.com', 'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345')),
+            ses, true, true, 'check-v803.xlsx', who);
+        PERFORM set_config('moaum.jupeb_quiet', 'off', true);
+        app := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK803001');
+        SELECT * INTO sc FROM jupeb.status_checking(app);
+        v_paper_before := jupeb.paper_facts(app, 'ADMISSION_LETTER', NULL, false) IS NOT NULL;
+        v_slip_before := jupeb.paper_facts(app, 'STATUS_SLIP', NULL, false) IS NOT NULL;
+        v_rem := (SELECT count(*) FROM jupeb.due_reminders(now() + interval '90 days') d WHERE d.application_id = app);
+        m1 := format('win %s | before pay %s check %s status %s letter %s slip %s', win, sc.may_pay, sc.may_check, coalesce(sc.status, '-'), v_paper_before, v_slip_before);
+        BEGIN PERFORM jupeb.new_fee_reference(app, 'ACCEPTANCE'); EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_acc := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.new_fee_reference(app, 'SCHOOL_FIRST'); EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_sf1 := split_part(msg, ':', 1); END;
+        ref := jupeb.new_fee_reference(app, 'STATUS_CHECKING');
+        v_amt := (SELECT amount FROM jupeb.fee_reference WHERE reference = ref);
+        PERFORM jupeb.confirm_fee(ref, 'check');
+        SELECT * INTO sc FROM jupeb.status_checking(app);
+        v_paper_after := jupeb.paper_facts(app, 'ADMISSION_LETTER', NULL, false) IS NOT NULL;
+        m1 := m1 || format(' | refused %s %s | checking %s | after pay %s check %s status %s letter %s', coalesce(r_acc, '-'), coalesce(r_sf1, '-'),
+                           v_amt = fs.checking_fee, sc.may_pay, sc.may_check, coalesce(sc.status, '-'), v_paper_after);
+        BEGIN PERFORM jupeb.new_fee_reference(app, 'SCHOOL_FIRST'); EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_sf2 := split_part(msg, ':', 1); END;
+        ref := jupeb.new_fee_reference(app, 'ACCEPTANCE');
+        v_amt := (SELECT amount FROM jupeb.fee_reference WHERE reference = ref);
+        PERFORM jupeb.confirm_fee(ref, 'check');
+        BEGIN PERFORM jupeb.new_fee_reference(app, 'SCHOOL_FIRST'); EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_prog := split_part(msg, ':', 1); END;
+        m1b := format('sf %s | acceptance %s | sf %s frozen %s', coalesce(r_sf2, '-'), v_amt = fs.acceptance_fee, coalesce(r_prog, '-'),
+                      (SELECT school_fee_total IS NOT NULL FROM jupeb.application WHERE id = app));
+        PERFORM jupeb.register_subjects(app, who, sci);
+        ref := jupeb.new_fee_reference(app, 'SCHOOL_FIRST');
+        SELECT * INTO v_sf FROM jupeb.school_fees(app);
+        v_amt := (SELECT amount FROM jupeb.fee_reference WHERE reference = ref);
+        m1b := m1b || format(' | stream %s category %s first %s | state %s | reminders %s',
+                             (SELECT stream FROM jupeb.application WHERE id = app), v_sf.category,
+                             v_amt = v_sf.first_amount AND v_sf.total = jupeb.school_fee_amount(ses, 'SCIENCE', true),
+                             (SELECT state FROM jupeb.application WHERE id = app), v_rem);
+
+        -- ── P2: nobody else's checking changes — a portal student, an old-portal student whose checking fee the old portal's upload put on
+        --        the record, one whose studies are completed ──
+        INSERT INTO jupeb.account (email, password_hash) VALUES ('zz.check803.p@example.com', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345') RETURNING id INTO acc;
+        INSERT INTO jupeb.application (account_id, session, application_no, surname, first_name, email, state, fee_confirmed_at, submitted_at, activated_at, stream)
+        VALUES (acc, ses, 'JUPEB/APP/2091/980301', 'CHECKEIGHT', 'Portal', 'zz.check803.p@example.com', 'STUDENT', now(), now(), now(), 'SCIENCE') RETURNING id INTO port;
+        SELECT * INTO sc FROM jupeb.status_checking(port);
+        BEGIN PERFORM jupeb.new_fee_reference(port, 'STATUS_CHECKING'); EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_chk := split_part(msg, ':', 1); END;
+        m2 := format('portal pay %s check %s status %s %s', sc.may_pay, sc.may_check, sc.status, coalesce(r_chk, '-'));
+        PERFORM jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK803002', 'reference', 'OLD-803-CHK', 'purpose', 'Admission status checking fee', 'amount', '1000', 'date', '15/09/2026', 'status', 'Successful')),
+            true, true, 'pay-v803.xlsx', who);
+        SELECT * INTO sc FROM jupeb.status_checking((SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK803002'));
+        m2 := m2 || format(' | old-paid pay %s check %s status %s', sc.may_pay, sc.may_check, sc.status);
+        done_old := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK803003');
+        UPDATE jupeb.application SET state = 'COMPLETED' WHERE id = done_old;
+        SELECT * INTO sc FROM jupeb.status_checking(done_old);
+        m2 := m2 || format(' | completed pay %s check %s status %s', sc.may_pay, sc.may_check, sc.status);
+
+        -- ── P3: an awaited result meets the requirement provisionally; without AR nothing reads differently ──
+        INSERT INTO jupeb.account (email, password_hash) VALUES ('zz.check803.ar@example.com', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345') RETURNING id INTO acc;
+        INSERT INTO jupeb.application (account_id, session, application_no, surname, first_name, email, sex, date_of_birth, nin, phone, state_of_origin, lga, contact_address,
+                                       next_of_kin_name, next_of_kin_phone, olevel_sittings, state, fee_confirmed_at)
+        VALUES (acc, ses, 'JUPEB/APP/2091/980302', 'CHECKEIGHT', 'Awaiting', 'zz.check803.ar@example.com', 'F', '2008-01-01', '12345678803', '08012348030', 'Benue', 'Makurdi', '1 Road',
+                'Kin', '08011118030', 2, 'DRAFT', now()) RETURNING id INTO cand;
+        PERFORM jupeb.choose(cand, 'SCIENCE', sci_code);
+        INSERT INTO jupeb.document (application_id, kind, filename, content_type, size_bytes)
+        SELECT cand, q.code, q.code || '.pdf', 'application/pdf', 10 FROM jupeb.document_kind q WHERE q.required AND q.active AND q.code <> 'OLEVEL_RESULT';
+        -- (a) four credits with English and Mathematics, a fifth subject awaited at the second sitting
+        INSERT INTO jupeb.olevel (application_id, sitting, exam_type, exam_number, exam_year, subject, grade) VALUES
+            (cand, 1, 'WAEC', '4250803001', 2025, 'English Language', 'C5'), (cand, 1, 'WAEC', '4250803001', 2025, 'Mathematics', 'B3'),
+            (cand, 1, 'WAEC', '4250803001', 2025, 'Physics', 'C6'), (cand, 1, 'WAEC', '4250803001', 2025, 'Chemistry', 'D7'),
+            (cand, 1, 'WAEC', '4250803001', 2025, 'Biology', 'C4'),
+            (cand, 2, 'NECO', '1010803002', 2026, 'Chemistry', 'AR'), (cand, 2, 'NECO', '1010803002', 2026, 'Agricultural Science', 'AR');
+        SELECT * INTO k FROM jupeb.olevel_check(cand);
+        m3 := format('a ok %s prov %s credits %s awaiting %s %s', k.ok, k.provisional, k.credits, k.awaiting, array_to_string(k.awaiting_subjects, '/'));
+        -- (b) a credit at the other sitting is a credit: the subject is not awaited; five credits met outright are not provisional
+        UPDATE jupeb.olevel SET grade = 'B2' WHERE application_id = cand AND sitting = 1 AND subject = 'Chemistry';
+        SELECT * INTO k FROM jupeb.olevel_check(cand);
+        m3 := m3 || format(' | b ok %s prov %s awaiting %s %s', k.ok, k.provisional, k.awaiting, array_to_string(k.awaiting_subjects, '/'));
+        -- (c) English a fail and not awaited: not met; three credits and one awaited: fewer than five
+        UPDATE jupeb.olevel SET grade = 'F9' WHERE application_id = cand AND sitting = 1 AND subject = 'English Language';
+        UPDATE jupeb.olevel SET grade = 'D7' WHERE application_id = cand AND sitting = 1 AND subject = 'Chemistry';
+        DELETE FROM jupeb.olevel WHERE application_id = cand AND sitting = 2 AND subject = 'Chemistry';
+        SELECT * INTO k FROM jupeb.olevel_check(cand);
+        m3 := m3 || format(' | c ok %s prov %s %s', k.ok, k.provisional, array_to_string(k.reasons, '; '));
+        -- (d) English awaited at the second sitting with the rest: met provisionally
+        INSERT INTO jupeb.olevel (application_id, sitting, exam_type, exam_number, exam_year, subject, grade) VALUES
+            (cand, 2, 'NECO', '1010803002', 2026, 'English Language', 'AR'), (cand, 2, 'NECO', '1010803002', 2026, 'Chemistry', 'AR'),
+            (cand, 2, 'NECO', '1010803002', 2026, 'Biology', 'AR');
+        SELECT * INTO k FROM jupeb.olevel_check(cand);
+        v_steps := jupeb.step_status(cand);
+        m3 := m3 || format(' | d ok %s prov %s credits %s awaiting %s | olevel %s documents %s complete %s',
+                           k.ok, k.provisional, k.credits, k.awaiting,
+                           (SELECT st->>'ok' FROM jsonb_array_elements(v_steps->'steps') st WHERE st->>'step' = 'OLEVEL'),
+                           (SELECT st->>'ok' FROM jsonb_array_elements(v_steps->'steps') st WHERE st->>'step' = 'DOCUMENTS'),
+                           v_steps->>'complete');
+        -- the first sitting's grades are released: its slip is asked for; the second, all awaited, is not
+        m3 := m3 || format(' | asked %s', (SELECT string_agg(p->>'field', ',') FROM jsonb_array_elements(v_steps->'steps') st, jsonb_array_elements(st->'problems') p
+                                              WHERE st->>'step' = 'DOCUMENTS'));
+
+        -- ── P4: submitted without the awaited sitting's slip, admitted, and the grades supplied afterwards — the AR ones alone ──
+        INSERT INTO jupeb.document (application_id, kind, sitting, filename, content_type, size_bytes) VALUES (cand, 'OLEVEL_RESULT', 1, 'waec.pdf', 'application/pdf', 10);
+        PERFORM jupeb.submit(cand);
+        v_open1 := jupeb.awaited_result_upload_open(cand, 2);
+        v_open2 := jupeb.awaited_result_upload_open(cand, 1);
+        PERFORM jupeb.decide_eligibility(cand, true, NULL, NULL);
+        PERFORM jupeb.decide_admission(cand, 'ADMITTED', 'Admitted with the result awaited', NULL);
+        m4 := format('state %s | upload awaited %s released %s', (SELECT state FROM jupeb.application WHERE id = cand), v_open1, v_open2);
+        BEGIN PERFORM jupeb.supply_awaited_results(cand, '[{"sitting": 2, "subject": "English Language", "grade": "AR"}]');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_grade := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.supply_awaited_results(cand, '[{"sitting": 1, "subject": "Mathematics", "grade": "A1"}]');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_not := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.supply_awaited_results(cand, '[{"sitting": 2, "subject": "Biology", "grade": "B3"}, {"sitting": 2, "subject": "biology ", "grade": "B2"}]');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_twice := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.supply_awaited_results(cand, '[]');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_none := split_part(msg, ':', 1); END;
+        v_n := jupeb.supply_awaited_results(cand, '[{"sitting": 2, "subject": "chemistry", "grade": "B3"}, {"sitting": 2, "subject": "Agricultural Science ", "grade": "C6"}]');
+        SELECT * INTO k FROM jupeb.olevel_check(cand);
+        m4 := m4 || format(' | refused %s %s %s %s | supplied %s, still awaiting %s %s prov %s | event %s',
+                           coalesce(r_grade, '-'), coalesce(r_not, '-'), coalesce(r_twice, '-'), coalesce(r_none, '-'), v_n, k.awaiting,
+                           array_to_string(k.awaiting_subjects, '/'), k.provisional,
+                           (SELECT note FROM jupeb.application_event WHERE application_id = cand AND kind = 'OLEVEL_RESULT_SUPPLIED' ORDER BY at DESC LIMIT 1));
+        -- the last released below a credit: no longer provisional, not met; the JUPEB Office sees it — nothing is decided on its own
+        PERFORM jupeb.supply_awaited_results(cand, '[{"sitting": 2, "subject": "English Language", "grade": "E8"}, {"sitting": 2, "subject": "Biology", "grade": "B3"}]');
+        SELECT * INTO k FROM jupeb.olevel_check(cand);
+        INSERT INTO jupeb.document (application_id, kind, sitting, filename, content_type, size_bytes) VALUES (cand, 'OLEVEL_RESULT', 2, 'neco.pdf', 'application/pdf', 10);
+        v_open3 := jupeb.awaited_result_upload_open(cand, 2);
+        m5 := format('ok %s prov %s awaiting %s %s | state %s | slip on file, upload %s', k.ok, k.provisional, k.awaiting, array_to_string(k.reasons, '; '),
+                     (SELECT state FROM jupeb.application WHERE id = cand), v_open3);
+        -- a draft edits its own O'Level step; a withdrawn application supplies nothing
+        INSERT INTO jupeb.account (email, password_hash) VALUES ('zz.check803.d@example.com', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345') RETURNING id INTO acc;
+        INSERT INTO jupeb.application (account_id, session, application_no, surname, first_name, email, state, olevel_sittings)
+        VALUES (acc, ses, 'JUPEB/APP/2091/980303', 'CHECKEIGHT', 'Draft', 'zz.check803.d@example.com', 'DRAFT', 1) RETURNING id INTO draft;
+        INSERT INTO jupeb.olevel (application_id, sitting, exam_type, exam_number, exam_year, subject, grade) VALUES (draft, 1, 'WAEC', '4250803009', 2026, 'Physics', 'AR');
+        BEGIN PERFORM jupeb.supply_awaited_results(draft, '[{"sitting": 1, "subject": "Physics", "grade": "B3"}]');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r_draft := split_part(msg, ':', 1); END;
+        m5b := format('draft %s upload %s', coalesce(r_draft, '-'), jupeb.awaited_result_upload_open(draft, 1));
+        UPDATE jupeb.application SET state = 'WITHDRAWN', withdrawn_at = now() WHERE id = draft;
+        m5b := m5b || format(' | withdrawn upload %s', jupeb.awaited_result_upload_open(draft, 1));
+        RAISE EXCEPTION 'the V803 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        NULL;
+    END;
+    PERFORM pg_temp.assert('V803 P1: a student the old portal admitted owes the status checking fee — payable with the window closed, the admission status, status slip and letter read once it is paid; acceptance only after it, school fees only after both (JUPEB_OLD_PORTAL_FEES_FIRST)',
+        coalesce(m1 = 'win CLOSED | before pay t check f status - letter f slip f | refused JUPEB_ACCEPTANCE_NOT_YET JUPEB_OLD_PORTAL_FEES_FIRST | checking t | after pay f check t status ADMITTED letter t', false),
+        coalesce(m1, '-'));
+    PERFORM pg_temp.assert('V803 P1: a school fee waits for both admission fees, then for the programme (JUPEB_PROGRAMME_FIRST, nothing frozen); the combination registered sets Science and the Science first share is charged; the student stays a STUDENT and, with no old-portal payment of theirs on the record, no reminder reaches them (V347)',
+        coalesce(m1b = 'sf JUPEB_OLD_PORTAL_FEES_FIRST | acceptance t | sf JUPEB_PROGRAMME_FIRST frozen f | stream SCIENCE category SCIENCE first t | state STUDENT | reminders 0', false),
+        coalesce(m1b, '-'));
+    PERFORM pg_temp.assert('V803 P2: nobody else''s checking changes — a portal student reads the status and cannot pay with the window closed (JUPEB_CHECKING_CLOSED); an old-portal student whose checking fee the old portal''s upload put on the record reads it; one whose studies are completed is asked nothing',
+        coalesce(m2 = 'portal pay f check t status ADMITTED JUPEB_CHECKING_CLOSED | old-paid pay f check t status ADMITTED | completed pay f check t status ADMITTED', false),
+        coalesce(m2, '-'));
+    PERFORM pg_temp.assert('V803 P3: an awaited subject (AR) counts toward five credits, English and Mathematics provisionally; a credit at the other sitting is not awaited; a fail not awaited is not met; the application is complete without the slip of the sitting whose every subject is awaited, never the other''s',
+        coalesce(m3 = 'a ok t prov t credits 4 awaiting 2 Agricultural Science/Chemistry | b ok t prov f awaiting 1 Agricultural Science'
+                   || ' | c ok f prov f fewer than five credits (3, and 1 awaited); no credit in English Language'
+                   || ' | d ok t prov t credits 3 awaiting 3 | olevel true documents false complete false | asked doc:OLEVEL_RESULT:1', false),
+        coalesce(m3, '-'));
+    PERFORM pg_temp.assert('V803 P4: submitted with the result awaited and admitted; afterwards only an AR subject takes a released grade (an AR grade, a released subject, the same subject twice, nothing at all refused), written on the record; the awaited sitting''s slip may be uploaded, the released one''s not',
+        coalesce(m4 = 'state ADMITTED | upload awaited t released f | refused JUPEB_OLEVEL_GRADE JUPEB_OLEVEL_NOT_AWAITED JUPEB_OLEVEL_TWICE JUPEB_OLEVEL_NONE'
+                   || ' | supplied 2, still awaiting 1 English Language prov t | event Awaited O''Level result supplied: Chemistry B3 (sitting 2), Agricultural Science C6 (sitting 2)', false),
+        coalesce(m4, '-'));
+    PERFORM pg_temp.assert('V803 P5: a result released below the requirement reads as not met, the admission untouched; once the slip is on file no other is uploaded; a draft edits its O''Level step (JUPEB_OLEVEL_ON_THE_FORM) and uploads nothing here, nor does a withdrawn application',
+        coalesce(m5 = 'ok f prov f awaiting 0 no credit in English Language | state ADMITTED | slip on file, upload f', false)
+        AND coalesce(m5b = 'draft JUPEB_OLEVEL_ON_THE_FORM upload f | withdrawn upload f', false),
+        coalesce(m5, '-') || ' || ' || coalesce(m5b, '-'));
+END $$;
+
+-- ── V803 (review). What holds a school fee back is one rule (jupeb.school_fee_hold) for the fee and its reminder: a student the old portal
+--    admitted whose old-portal payment is on the record is not reminded of a balance the portal refuses, and is once the hold lifts; a
+--    student whose studies are completed is held by nothing; a combination that names no area lifts the hold (charged as before V803,
+--    never held for good); an awaited subject is one subject however English or Mathematics is spelt; a sitting with a grade released
+--    still needs its slip, and once its awaited grades are supplied the slip on file is asked again; the JUPEB Office corrects a grade
+--    with a reason ──
+DO $$
+DECLARE who uuid := gen_random_uuid(); ses text := jupeb.current_session(); app uuid; done_old uuid; noarea_app uuid; cand uuid; cand2 uuid; draft uuid; acc uuid;
+        msg text; ref text; sci uuid; noarea uuid; k record; v_steps jsonb; v_was text; v_n int;
+        r1 text; r2 text; r3 text; r4 text; r5 text; e_reason text; e_same text; e_subject text; e_grade text; e_form text;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', who::text, true);
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        INSERT INTO iam.person (id, surname, given_names) VALUES (who, 'CHECKJUPEB803R', 'Officer');
+        SELECT c.id INTO sci FROM jupeb.combination c WHERE jupeb.combination_offered(c.id) AND c.area IN ('Science', 'Engineering') ORDER BY c.code LIMIT 1;
+        INSERT INTO jupeb.combination (code, name, subject1, subject2, subject3, area)
+        SELECT 'ZZ803NA', 'Check no area', c.subject1, c.subject2, c.subject3, NULL FROM jupeb.combination c WHERE c.id = sci RETURNING id INTO noarea;
+        PERFORM set_config('moaum.jupeb_quiet', 'on', true);
+        PERFORM jupeb.import_old_portal_students(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK803101', 'firstName', 'Ada', 'surname', 'Checkreview', 'state', 'Benue', 'email', 'zz.check803r.a@example.com',
+                               'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345'),
+            jsonb_build_object('row', 3, 'appNo', 'S0CHECK803102', 'firstName', 'Ben', 'surname', 'Checkreview', 'state', 'Benue', 'email', 'zz.check803r.b@example.com',
+                               'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345'),
+            jsonb_build_object('row', 4, 'appNo', 'S0CHECK803103', 'firstName', 'Cee', 'surname', 'Checkreview', 'state', 'Benue', 'email', 'zz.check803r.c@example.com',
+                               'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345')),
+            ses, true, true, 'check-v803r.xlsx', who);
+        PERFORM set_config('moaum.jupeb_quiet', 'off', true);
+        app := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK803101');
+        done_old := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK803102');
+        noarea_app := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK803103');
+
+        -- ── R1: the old portal's first instalment on the record: reminded (V347), but never of a fee the portal refuses ──
+        PERFORM jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK803101', 'reference', 'OLD-803R-SF1', 'purpose', 'School Fees (First Instalment)', 'amount', '80000', 'date', '15/09/2026', 'status', 'Successful')),
+            true, true, 'pay-v803r.xlsx', who);
+        r1 := format('hold %s due %s', coalesce(jupeb.school_fee_hold(app), '-'),
+                     (SELECT count(*) FROM jupeb.due_reminders(now() + interval '120 days') d WHERE d.application_id = app AND d.kind = 'SCHOOL_FEE_UNPAID'));
+        ref := jupeb.new_fee_reference(app, 'STATUS_CHECKING'); PERFORM jupeb.confirm_fee(ref, 'check');
+        ref := jupeb.new_fee_reference(app, 'ACCEPTANCE'); PERFORM jupeb.confirm_fee(ref, 'check');
+        r1 := r1 || format(' | paid hold %s due %s', coalesce(jupeb.school_fee_hold(app), '-'),
+                           (SELECT count(*) FROM jupeb.due_reminders(now() + interval '120 days') d WHERE d.application_id = app AND d.kind = 'SCHOOL_FEE_UNPAID'));
+        PERFORM jupeb.register_subjects(app, who, sci);
+        r1 := r1 || format(' | registered hold %s due %s', coalesce(jupeb.school_fee_hold(app), '-'),
+                           (SELECT count(*) FROM jupeb.due_reminders(now() + interval '120 days') d WHERE d.application_id = app AND d.kind = 'SCHOOL_FEE_UNPAID'));
+
+        -- ── R2: completed studies hold nothing; a combination naming no area lifts the programme hold (charged as before V803) ──
+        UPDATE jupeb.application SET state = 'COMPLETED', stream = 'SCIENCE' WHERE id = done_old;
+        r2 := format('completed hold %s', coalesce(jupeb.school_fee_hold(done_old), '-'));
+        BEGIN ref := jupeb.new_fee_reference(done_old, 'SCHOOL_FIRST'); r2 := r2 || ' drawn';
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; r2 := r2 || ' ' || split_part(msg, ':', 1); END;
+        ref := jupeb.new_fee_reference(noarea_app, 'STATUS_CHECKING'); PERFORM jupeb.confirm_fee(ref, 'check');
+        ref := jupeb.new_fee_reference(noarea_app, 'ACCEPTANCE'); PERFORM jupeb.confirm_fee(ref, 'check');
+        r2 := r2 || format(' | no area before %s', coalesce(jupeb.school_fee_hold(noarea_app), '-'));
+        PERFORM jupeb.register_subjects(noarea_app, who, noarea);
+        ref := jupeb.new_fee_reference(noarea_app, 'SCHOOL_FIRST');
+        r2 := r2 || format(' after stream %s hold %s category %s', coalesce((SELECT stream FROM jupeb.application WHERE id = noarea_app), '-'),
+                           coalesce(jupeb.school_fee_hold(noarea_app), '-'), (SELECT fee_category FROM jupeb.application WHERE id = noarea_app));
+
+        -- ── R3: one subject however spelt; a sitting with a grade released needs its slip ──
+        INSERT INTO jupeb.account (email, password_hash) VALUES ('zz.check803r.d@example.com', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345') RETURNING id INTO acc;
+        INSERT INTO jupeb.application (account_id, session, application_no, surname, first_name, email, state, olevel_sittings)
+        VALUES (acc, ses, 'JUPEB/APP/2091/980311', 'CHECKREVIEW', 'Spelling', 'zz.check803r.d@example.com', 'DRAFT', 2) RETURNING id INTO cand2;
+        INSERT INTO jupeb.olevel (application_id, sitting, exam_type, exam_number, exam_year, subject, grade) VALUES
+            (cand2, 1, 'WAEC', '4250803101', 2025, 'English Language', 'C6'), (cand2, 1, 'WAEC', '4250803101', 2025, 'Mathematics', 'C5'),
+            (cand2, 1, 'WAEC', '4250803101', 2025, 'Biology', 'C4'), (cand2, 1, 'WAEC', '4250803101', 2025, 'Chemistry', 'D7'),
+            (cand2, 1, 'WAEC', '4250803101', 2025, 'Physics', 'F9'),
+            (cand2, 2, 'NECO', '1010803102', 2026, 'English', 'AR'), (cand2, 2, 'NECO', '1010803102', 2026, 'General Mathematics', 'AR');
+        SELECT * INTO k FROM jupeb.olevel_check(cand2);
+        r3 := format('spelt ok %s awaiting %s %s', k.ok, k.awaiting, array_to_string(k.reasons, '; '));
+        INSERT INTO jupeb.account (email, password_hash) VALUES ('zz.check803r.e@example.com', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345') RETURNING id INTO acc;
+        INSERT INTO jupeb.application (account_id, session, application_no, surname, first_name, email, sex, date_of_birth, nin, phone, state_of_origin, lga, contact_address,
+                                       next_of_kin_name, next_of_kin_phone, olevel_sittings, state, fee_confirmed_at)
+        VALUES (acc, ses, 'JUPEB/APP/2091/980312', 'CHECKREVIEW', 'Mixed', 'zz.check803r.e@example.com', 'F', '2008-01-01', '12345678813', '08012348130', 'Benue', 'Makurdi', '1 Road',
+                'Kin', '08011118130', 1, 'DRAFT', now()) RETURNING id INTO cand;
+        PERFORM jupeb.choose(cand, 'SCIENCE', (SELECT code FROM jupeb.combination WHERE id = sci));
+        INSERT INTO jupeb.document (application_id, kind, filename, content_type, size_bytes)
+        SELECT cand, q.code, q.code || '.pdf', 'application/pdf', 10 FROM jupeb.document_kind q WHERE q.required AND q.active AND q.code <> 'OLEVEL_RESULT';
+        INSERT INTO jupeb.olevel (application_id, sitting, exam_type, exam_number, exam_year, subject, grade) VALUES
+            (cand, 1, 'WAEC', '4250803111', 2026, 'English Language', 'C6'), (cand, 1, 'WAEC', '4250803111', 2026, 'Mathematics', 'C5'),
+            (cand, 1, 'WAEC', '4250803111', 2026, 'Biology', 'C4'), (cand, 1, 'WAEC', '4250803111', 2026, 'Agricultural Science', 'C5'),
+            (cand, 1, 'WAEC', '4250803111', 2026, 'Physics', 'AR');
+        SELECT * INTO k FROM jupeb.olevel_check(cand);
+        v_steps := jupeb.step_status(cand);
+        r3 := r3 || format(' | mixed ok %s prov %s asked %s', k.ok, k.provisional,
+                           (SELECT string_agg(p->>'field', ',') FROM jsonb_array_elements(v_steps->'steps') st, jsonb_array_elements(st->'problems') p WHERE st->>'step' = 'DOCUMENTS'));
+
+        -- ── R4: admitted on the mixed sitting; its awaited grade supplied: the slip on file (showing AR) is asked again ──
+        INSERT INTO jupeb.document (application_id, kind, sitting, filename, content_type, size_bytes, status) VALUES (cand, 'OLEVEL_RESULT', 1, 'waec-ar.pdf', 'application/pdf', 10, 'VERIFIED');
+        PERFORM jupeb.submit(cand);
+        PERFORM jupeb.decide_eligibility(cand, true, NULL, NULL);
+        PERFORM jupeb.decide_admission(cand, 'ADMITTED', 'Admitted with Physics awaited', NULL);
+        v_n := jupeb.supply_awaited_results(cand, '[{"sitting": 1, "subject": "Physics", "grade": "B3"}]');
+        SELECT * INTO k FROM jupeb.olevel_check(cand);
+        r4 := format('supplied %s ok %s prov %s | slip %s | event %s', v_n, k.ok, k.provisional,
+                     (SELECT status FROM jupeb.document WHERE application_id = cand AND kind = 'OLEVEL_RESULT' AND sitting = 1),
+                     (SELECT position('in place of the one on file' in note) > 0 FROM jupeb.application_event WHERE application_id = cand AND kind = 'OLEVEL_RESULT_SUPPLIED'));
+
+        -- ── R5: the JUPEB Office corrects a grade, with a reason; AR again is the candidate's to supply; a draft corrects itself ──
+        BEGIN PERFORM jupeb.correct_olevel_grade(cand, 1, 'physics', 'C4', '  ');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_reason := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.correct_olevel_grade(cand, 1, 'Physics', 'B3', 'Seen on the slip');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_same := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.correct_olevel_grade(cand, 1, 'Further Mathematics', 'A1', 'Seen on the slip');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_subject := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.correct_olevel_grade(cand, 1, 'Physics', 'Z9', 'Seen on the slip');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_grade := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.correct_olevel_grade(cand2, 1, 'Physics', 'C4', 'Seen on the slip');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_form := split_part(msg, ':', 1); END;
+        v_was := jupeb.correct_olevel_grade(cand, 1, ' physics ', 'AR', 'The candidate chose B3 by mistake; to be entered again');
+        v_n := jupeb.supply_awaited_results(cand, '[{"sitting": 1, "subject": "Physics", "grade": "C4"}]');
+        r5 := format('refused %s %s %s %s %s | was %s, supplied again %s now %s | event %s', coalesce(e_reason, '-'), coalesce(e_same, '-'), coalesce(e_subject, '-'),
+                     coalesce(e_grade, '-'), coalesce(e_form, '-'), v_was, v_n,
+                     (SELECT grade FROM jupeb.olevel WHERE application_id = cand AND sitting = 1 AND subject = 'Physics'),
+                     (SELECT string_agg(note, ' / ' ORDER BY at) FROM jupeb.application_event WHERE application_id = cand AND kind = 'OLEVEL_CORRECTED'));
+        RAISE EXCEPTION 'the V803 review check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        NULL;
+    END;
+    PERFORM pg_temp.assert('V803 R1: a student the old portal admitted whose old-portal instalment is on the record is reminded (V347) — never of a school fee the portal refuses: not while the admission fees are owed, not while the programme is not on record, and once both are settled the balance is reminded',
+        coalesce(r1 = 'hold OLD_PORTAL_FEES due 0 | paid hold PROGRAMME due 0 | registered hold - due 1', false), coalesce(r1, '-'));
+    PERFORM pg_temp.assert('V803 R2: a student whose studies are completed is held by nothing (the school fee is drawn); a combination that names no area lifts the programme hold and the fee is charged as before V803 (Non-Science), never held for good',
+        coalesce(r2 = 'completed hold - drawn | no area before PROGRAMME after stream - hold - category OTHER', false), coalesce(r2, '-'));
+    PERFORM pg_temp.assert('V803 R3: English and Mathematics awaited under another spelling are not counted beside their credits (three credits stay three); a sitting with a grade released needs its slip though a subject of it is awaited',
+        coalesce(r3 = 'spelt ok f awaiting 0 fewer than five credits (3) | mixed ok t prov t asked doc:OLEVEL_RESULT:1', false), coalesce(r3, '-'));
+    PERFORM pg_temp.assert('V803 R4: the awaited grade of a sitting whose slip was on file at submission supplied: the slip (showing AR, verified) is asked again, said on the record',
+        coalesce(r4 = 'supplied 1 ok t prov f | slip REPLACEMENT_REQUIRED | event t', false), coalesce(r4, '-'));
+    PERFORM pg_temp.assert('V803 R5: the JUPEB Office corrects a grade on record only with a reason, to a grade, of a subject on record, to another grade, never a draft''s (the candidate corrects that); AR again is the candidate''s to supply; on the record',
+        coalesce(r5 = 'refused JUPEB_REASON JUPEB_OLEVEL_SAME JUPEB_OLEVEL_SUBJECT JUPEB_OLEVEL_GRADE JUPEB_OLEVEL_ON_THE_FORM | was B3, supplied again 1 now C4'
+                   || ' | event Physics (sitting 1) B3 to AR: The candidate chose B3 by mistake; to be entered again', false), coalesce(r5, '-'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

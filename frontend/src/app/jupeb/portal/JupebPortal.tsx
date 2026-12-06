@@ -40,6 +40,7 @@ import {
   SCREENING_LABEL, STATE_SHORT, day, feeCategoryLabel, fileBase64, fullName, jcall, naira, stateKind, streamLabel, when, type Announcement, type Candidate, type Combination,
   type Doc, type FeeRef, type PracticePaper, type RefundClaim, type Slot, type StepProblem,
 } from "@/lib/jupeb";
+import { SCHOOL_FEE_HOLD_WORDS, admissionFeeStatus, awaitedLines, oldPortalOwes, olevelVerdict, releasedGrades, slipAfterSupply } from "@/lib/jupeb-owed";
 
 type Tab = "overview" | "announcements" | "profile" | "admission" | "payments" | "subjects" | "timetable" | "practice" | "cbt" | "attendance" | "exams" | "results" | "documents" | "idcard"
   | "requests" | "password" | "support";
@@ -177,7 +178,7 @@ export function JupebPortal({ tab: tabIn }: { tab?: string }) {
       case "documents": return <DocumentCentre me={me} act={act} />;
       case "idcard": return studying ? <IdCardSection me={me} /> : notYet("Your identity card", "once your studentship is activated by the school fee");
       case "requests": return <Requests me={me} act={act} />;
-      default: return <><Profile me={me} /><Overview me={me} /></>;
+      default: return <><Profile me={me} /><Overview me={me} act={act} /></>;
     }
   })();
 
@@ -648,7 +649,14 @@ function OlevelStep({ me, act, errors, onSaved, onBack }: { me: Candidate; act: 
               <option value={1}>One sitting</option><option value={2}>Two sittings</option>
             </select>
           </Field>
-          {c.sittings > 0 ? <Note kind={c.ok ? "ok" : "info"} title={c.ok ? `Requirement met — ${c.credits} credits` : "Not yet meeting the requirement"}>{c.ok ? "Your combined O’Level meets the JUPEB requirement." : c.reasons.join("; ") + "."}</Note> : null}
+          {c.sittings > 0 ? (c.ok && c.provisional ? (
+            /* V803: a result awaited (AR) counts toward the requirement provisionally: the application is submitted, and the result supplied once released */
+            <Note kind="info" title={`Met provisionally — result awaited in ${(c.awaiting_subjects ?? []).join(", ")}`}>
+              With the subjects awaited your O’Level meets the requirement, so you may submit. If you are admitted, the admission stands on that result: once it is released, enter
+              the grades and upload the result on your JUPEB portal. A sitting whose every subject is awaited needs no result slip until then.
+            </Note>
+          ) : <Note kind={c.ok ? "ok" : "info"} title={c.ok ? `Requirement met — ${c.credits} credits` : "Not yet meeting the requirement"}>{c.ok ? "Your combined O’Level meets the JUPEB requirement." : c.reasons.join("; ") + "."}</Note>) : null}
+          <p className="sub2">Results not yet released: enter each subject you sat with the grade AR (awaiting result).</p>
         </PBody>
       </Panel>
       <datalist id="olevel-subjects">{OLEVEL_SUBJECTS.map((x) => <option key={x} value={x} />)}</datalist>
@@ -715,10 +723,11 @@ function DocumentRows({ me, act, editable, errors }: { me: Candidate; act: Act; 
     {viewer}
     <DTable noPrint pageSize={0} cols={["Document", "Status", "File", "Uploaded", "Action|mid"]} rows={me.documents.map((d) => {
       const replace = d.status === "REJECTED" || d.status === "REPLACEMENT_REQUIRED";
-      const can = editable || replace;
+      /* V803: after submission, the result slip of a sitting that was awaited is uploaded once released */
+      const can = editable || replace || !!d.upload_open;
       const err = errors?.[`doc:${d.kind}${d.sitting ? `:${d.sitting}` : ""}`];
       return [
-        <span key="l"><b>{d.label}</b>{d.required ? <span className="sub2"> · required</span> : null}{d.exam_body ? <div className="sub2">{d.exam_body}{d.exam_year ? ` ${d.exam_year}` : ""}</div> : null}
+        <span key="l"><b>{d.label}</b>{d.awaited ? <span className="sub2"> · once your result is released</span> : d.required ? <span className="sub2"> · required</span> : null}{d.exam_body ? <div className="sub2">{d.exam_body}{d.exam_year ? ` ${d.exam_year}` : ""}</div> : null}
           {d.review_note ? <div className="sub2">{d.review_note}</div> : null}{err ? <div className="ferr">{err}</div> : null}</span>,
         d.status ? <Pil key="s" kind={stateKind(d.status)}>{DOC_STATUS[d.status] ?? d.status}</Pil> : <Pil key="s" kind={err ? "bad" : "grey"}>Not uploaded</Pil>,
         d.filename ? link(d, "f") : "—",
@@ -742,7 +751,10 @@ function DocumentsStep({ me, act, errors, onContinue, onBack }: { me: Candidate;
   return (
     <Panel title="Step 4 · Documents" right={<span className="sub2">PDF, JPEG or PNG · at most 5 MB · the passport photograph is an image</span>}>
       <PBody>
-        {(me.olevel_sittings ?? 1) === 2 ? <Note kind="info" title="Two sittings">Upload each sitting&rsquo;s O&rsquo;Level result on its own line — both are required.</Note> : null}
+        {(me.olevel_sittings ?? 1) === 2 ? (me.documents.some((d) => d.kind === "OLEVEL_RESULT" && d.awaited)
+          /* V803: a sitting whose every subject is awaited has no result slip yet; it is uploaded once released */
+          ? <Note kind="info" title="Two sittings">Upload each sitting&rsquo;s O&rsquo;Level result on its own line. The sitting whose result is awaited is uploaded once it is released; it is not needed to submit.</Note>
+          : <Note kind="info" title="Two sittings">Upload each sitting&rsquo;s O&rsquo;Level result on its own line — both are required.</Note>) : null}
         <DocumentRows me={me} act={act} editable errors={errors} />
         <StepFoot onBack={onBack}><Btn kind="primary" size="md" onClick={onContinue}>Save & Continue</Btn></StepFoot>
       </PBody>
@@ -850,15 +862,21 @@ function ReviewStep({ me, act, onBack, onGo }: { me: Candidate; act: Act; onBack
 
 /* ── after submission ───────────────────────────────────────────────────────────────────────────── */
 
-function Overview({ me }: { me: Candidate }) {
+function Overview({ me, act }: { me: Candidate; act: Act }) {
   const sc = me.statusChecking;
   const screeningDone = me.screening_state === "CLEARED" || !me.screeningSetting.screening_required;
+  /* V803: a student the old portal admitted: studentship came with the upload, the admission fees and the school fee are paid here */
+  const old = oldPortalOwes(me);
+  const schoolPaid = !!me.fees && (me.fees.first_paid || me.fees.full_paid);
   const steps: ["done" | "now" | "todo", string, string][] = [
     ["done", "Application submitted", day(me.submitted_at)],
-    [sc.paid ? "done" : sc.window_open ? "now" : "todo", "Admission status checked", sc.paid ? day(sc.paid_at) : sc.window_open ? "Checking is open — pay and check" : "Checking is not open yet"],
+    [sc.paid ? "done" : sc.window_open || (old.inStudy && sc.may_pay) ? "now" : "todo", "Admission status checked",
+      sc.paid ? day(sc.paid_at) : old.inStudy && sc.may_pay ? "Not paid on the old portal — pay on the Admission tab" : sc.window_open ? "Checking is open — pay and check" : "Checking is not open yet"],
     [me.accepted_at ? "done" : sc.may_check && sc.status === "ADMITTED" ? "now" : "todo", "Admission accepted (acceptance fee)", me.accepted_at ? day(me.accepted_at) : "—"],
     [me.accepted_at && screeningDone ? "done" : me.accepted_at ? "now" : "todo", "Screening", me.screening_state ? SCREENING_LABEL[me.screening_state] ?? me.screening_state : me.screeningSetting.screening_required ? "Required" : "Not required"],
-    [me.activated_at ? "done" : me.accepted_at ? "now" : "todo", "School fee paid — studentship activated", me.activated_at ? day(me.activated_at) : "—"],
+    old.inStudy
+      ? [schoolPaid ? "done" : me.accepted_at ? "now" : "todo", "School fee paid", schoolPaid ? "Paid" : `Studentship from the old portal (${day(me.activated_at)}); the school fee is paid here`]
+      : [me.activated_at ? "done" : me.accepted_at ? "now" : "todo", "School fee paid — studentship activated", me.activated_at ? day(me.activated_at) : "—"],
     [me.subjects_registered_at ? "done" : me.state === "STUDENT" ? "now" : "todo", "Subject combination registered", me.subjects_registered_at ? day(me.subjects_registered_at) : "—"],
     [me.exam_no ? "done" : "todo", "JUPEB examination number", me.exam_no ?? "—"],
     [me.state === "COMPLETED" ? "done" : "todo", "Results published", me.resultsPublished ? "Published" : "—"],
@@ -880,9 +898,57 @@ function Overview({ me }: { me: Candidate }) {
         </PBody>
       </Panel>
     </div>
+    <AwaitedResult me={me} act={act} />
     <DatesToKnow />
     {me.state === "STUDENT" ? <MyClearance /> : null}
     </>
+  );
+}
+
+/** V803: an O'Level result awaited (AR) at submission, supplied once released: the grade of each subject entered as AR (the sitting, body,
+ *  number and year as entered), then the sitting's result slip on the Documents tab — the JUPEB Office verifies it as any document */
+function AwaitedResult({ me, act }: { me: Candidate; act: Act }) {
+  const lines = awaitedLines(me.olevel);
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const slipsDue = me.documents.filter((d) => d.kind === "OLEVEL_RESULT" && (d.upload_open || d.status === "REPLACEMENT_REQUIRED"));
+  if (["DRAFT", "RETURNED", "WITHDRAWN"].includes(me.state) || (!lines.length && !slipsDue.length)) return null;
+  const grades = releasedGrades(lines, picked);
+  const v = olevelVerdict(me.olevelCheck);
+  async function save() {
+    setBusy(true);
+    try {
+      const r = await act("/api/v1/jupeb/me/olevel/awaited", "PUT", { grades });
+      if (r) { setPicked({}); setChecked(false); notify(`${grades.length} grade${grades.length === 1 ? "" : "s"} saved.${slipAfterSupply(r.documents)}`); }
+    } finally { setBusy(false); }
+  }
+  return (
+    <Panel title="Your O’Level result awaited" right={<Pil kind={v.kind}>{v.kind === "warn" ? "Awaiting result" : v.kind === "ok" ? "Meets the requirement" : v.kind === "bad" ? "Does not meet it" : "—"}</Pil>}>
+      <PBody>
+        {lines.length ? (
+          <>
+            <p className="sub2">You entered these subjects as awaited (AR). Once the result is released, give each grade as it is on the result; the examination number and year stay as you entered them.</p>
+            <DTable noPrint pageSize={0} cols={["Sitting", "Examination", "Subject", "Released grade"]} rows={lines.map((l) => {
+              const key = `${l.sitting}|${l.subject}`;
+              return [l.sitting === 1 ? "First" : "Second", `${l.body ?? ""} ${l.number ?? ""} ${l.year ?? ""}`.trim() || "—", l.subject,
+                <select key="g" className="ctl" style={{ width: 150 }} aria-label={`Released grade of ${l.subject}, sitting ${l.sitting}`} value={picked[key] ?? ""}
+                  onChange={(e) => setPicked({ ...picked, [key]: e.target.value })}>
+                  <option value="">Still awaited</option>{OLEVEL_GRADES.filter((g) => g !== "AR").map((g) => <option key={g}>{g}</option>)}
+                </select>];
+            })} />
+            <label className="mt-2" style={{ display: "flex", gap: "var(--s-2)", alignItems: "flex-start" }}>
+              <input type="checkbox" style={{ marginTop: 3 }} checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+              <span style={{ flex: 1 }}>I have checked each grade against my released result. A grade, once saved, is changed only by the JUPEB Office, with a reason, against the result slip.</span>
+            </label>
+            <div className="row mt-2"><Btn kind="primary" disabled={busy || !grades.length || !checked} onClick={() => void save()}>{busy ? "Saving…" : "Save the released grades"}</Btn></div>
+          </>
+        ) : null}
+        {slipsDue.length ? (
+          <Note kind="info" title="Upload the released result">{slipsDue.map((d) => d.label).join(" and ")}: upload it on the Documents tab once you have it{slipsDue.some((d) => d.status === "REPLACEMENT_REQUIRED") ? ", in place of the one on file" : ""}, for the JUPEB Office to verify.</Note>
+        ) : null}
+      </PBody>
+    </Panel>
   );
 }
 
@@ -935,10 +1001,13 @@ function Admission({ me, reload }: { me: Candidate; reload: () => Promise<void> 
               </div>
             </>
           ) : !sc.valid ? <p className="sub2">Status checking is for a submitted application whose fee is paid.</p>
-            : !sc.window_open ? <Note kind="info" title="Admission status checking is not open yet">The status checking fee of {naira(me.feeRule.checking_fee)} is paid once.</Note>
+            : !sc.window_open && !sc.may_pay ? <Note kind="info" title="Admission status checking is not open yet">The status checking fee of {naira(me.feeRule.checking_fee)} is paid once.</Note>
             : (
               <>
-                <p>Pay the admission status checking fee once ({naira(me.feeRule.checking_fee)}) to see your admission status. You will not pay it again.</p>
+                {/* V803: the old portal admitted the student but never took the checking fee: it is paid here, whatever the window */}
+                {oldPortalOwes(me).checking
+                  ? <p>The admission status checking fee ({naira(me.feeRule.checking_fee)}) was not paid on the old portal. Pay it once to read your admission status and print your status slip and admission letter; the acceptance fee follows it.</p>
+                  : <p>Pay the admission status checking fee once ({naira(me.feeRule.checking_fee)}) to see your admission status. You will not pay it again.</p>}
                 <PayBox kind="STATUS_CHECKING" amount={me.feeRule.checking_fee} me={me} reload={reload} label="Pay and check my status" />
               </>
             )}
@@ -1066,7 +1135,15 @@ function Payments({ me, reload, act }: { me: Candidate; reload: () => Promise<vo
   const rule = me.feeRule;
   /* V347: once the JUPEB Office has put the old portal's payments on the record, the fees read as everyone's — what is paid and what is still owed */
   const oldOnRecord = me.references.some((x) => x.channel === "Old portal");
-  if (me.legacy_source && !oldOnRecord) {
+  /* V803: a student the old portal admitted, in study, pays here what the old portal never took — the status checking fee, the acceptance fee,
+     then the school fees; one whose studies are over keeps the old portal's word */
+  const old = oldPortalOwes(me);
+  const hold = me.school_fee_hold ?? null;
+  /* V803: the Science or Non-Science fee cannot be told until the programme is on record: no amount is stated before then */
+  const feeOpen = !!me.fee_category_open;
+  const [chkWord, chkKind] = admissionFeeStatus("CHECKING", me);
+  const [accWord, accKind] = admissionFeeStatus("ACCEPTANCE", me);
+  if (me.legacy_source && !oldOnRecord && !old.inStudy) {
     return (
       <div className="stack">
         {claim}
@@ -1084,27 +1161,38 @@ function Payments({ me, reload, act }: { me: Candidate; reload: () => Promise<vo
   return (
     <div className="stack">
       {claim}
-      {me.legacy_source && oldOnRecord ? <Note kind="info" title="Your old-portal payments are on your record">The payments you made on the old portal are listed below as &ldquo;Old portal&rdquo;. Anything still owed is paid here.</Note> : null}
+      {me.legacy_source && old.inStudy ? (
+        <Note kind="info" title="From the old portal">
+          {`Old-portal registration ${me.legacy_ref ?? me.application_no}. `}{oldOnRecord ? <>The payments you made on the old portal are listed below as &ldquo;Old portal&rdquo;. </> : null}
+          The fees the old portal did not take are paid here: the admission status checking fee and the acceptance fee (Admission tab), then your school fees.
+          If you paid any of them on the old portal, do not pay again: ask the JUPEB Office to put that payment on your record.
+        </Note>
+      ) : me.legacy_source && oldOnRecord ? <Note kind="info" title="Your old-portal payments are on your record">The payments you made on the old portal are listed below as &ldquo;Old portal&rdquo;. Anything still owed is paid here.</Note> : null}
       <Panel title="Payment summary">
         <PBody>
           <DTable noPrint pageSize={0} cols={["Fee", "Amount|num", "Status"]} rows={[
-            ["Application fee", naira(rule.application_fee), me.fee_confirmed_at ? <Pil key="a" kind="ok">Paid</Pil> : <Pil key="a" kind="warn">Unpaid</Pil>],
-            ["Admission status checking fee", naira(rule.checking_fee), me.checking_paid_at ? <Pil key="b" kind="ok">Paid</Pil> : <Pil key="b" kind="grey">When checking opens</Pil>],
-            ["Acceptance fee", naira(rule.acceptance_fee), me.accepted_at ? <Pil key="c" kind="ok">Paid</Pil> : <Pil key="c" kind="grey">If admitted</Pil>],
-            ["School fees", f ? naira(f.total) : "—", f && admitted ? <Pil key="d" kind={stateKind(f.status)}>{f.status.replace("_", " ").toLowerCase()}</Pil> : <Pil key="d" kind="grey">After acceptance</Pil>],
+            ["Application fee", naira(rule.application_fee), me.legacy_source ? <Pil key="a" kind="grey">On the old portal</Pil> : me.fee_confirmed_at ? <Pil key="a" kind="ok">Paid</Pil> : <Pil key="a" kind="warn">Unpaid</Pil>],
+            ["Admission status checking fee", naira(rule.checking_fee), <Pil key="b" kind={chkKind}>{chkWord}</Pil>],
+            ["Acceptance fee", naira(rule.acceptance_fee), <Pil key="c" kind={accKind}>{accWord}</Pil>],
+            ["School fees", f && !feeOpen ? naira(f.total) : f ? "Set by your subject combination" : "—", f && admitted ? <Pil key="d" kind={stateKind(f.status)}>{f.status.replace("_", " ").toLowerCase()}</Pil> : <Pil key="d" kind="grey">After acceptance</Pil>],
           ]} />
         </PBody>
       </Panel>
       {admitted && f ? (
         <Panel title="School fees">
           <PBody>
-            <KvGrid pairs={[
-              ["Category", `${feeCategoryLabel(f.category)} · ${f.indigene ? `${rule.indigene_state} indigene` : "non-indigene"}`],
-              ["School fee", naira(f.total)], ["Paid", naira(f.paid)], ["Outstanding", naira(f.outstanding)],
-              [`First semester (${Number(f.first_percent)}%)`, `${naira(f.first_amount)}${f.first_paid ? " · paid" : ""}`],
-              [`Second semester (${100 - Number(f.first_percent)}%)`, `${naira(f.second_amount)}${f.second_paid ? " · paid" : ""}`],
-            ]} />
+            {feeOpen ? (
+              <KvGrid pairs={[["Category", "Set by your subject combination (Science or Non-Science)"], ["School fee", "Stated once your combination is registered"], ["Paid", naira(f.paid)]]} />
+            ) : (
+              <KvGrid pairs={[
+                ["Category", `${feeCategoryLabel(f.category)} · ${f.indigene ? `${rule.indigene_state} indigene` : "non-indigene"}`],
+                ["School fee", naira(f.total)], ["Paid", naira(f.paid)], ["Outstanding", naira(f.outstanding)],
+                [`First semester (${Number(f.first_percent)}%)`, `${naira(f.first_amount)}${f.first_paid ? " · paid" : ""}`],
+                [`Second semester (${100 - Number(f.first_percent)}%)`, `${naira(f.second_amount)}${f.second_paid ? " · paid" : ""}`],
+              ]} />
+            )}
             {!me.accepted_at && me.state === "ADMITTED" ? <Note kind="info" title="Acceptance first">Pay the acceptance fee (Admission tab); school fees follow it.</Note>
+              : hold ? <Note kind="info" title={SCHOOL_FEE_HOLD_WORDS[hold][0]}>{SCHOOL_FEE_HOLD_WORDS[hold][1]}</Note>
               : screeningFirst ? <Note kind="info" title="Screening first">School fees open once you are cleared at screening.</Note>
               : f.status !== "PAID" ? (
                 <div className="row mt-3" style={{ flexWrap: "wrap", gap: "var(--s-3)" }}>
@@ -1115,7 +1203,7 @@ function Payments({ me, reload, act }: { me: Candidate; reload: () => Promise<vo
                   {f.allow_full && Number(f.paid) === 0 ? <PayBox kind="SCHOOL_FULL" amount={Number(f.total)} me={me} reload={reload} label="Pay in full" /> : null}
                 </div>
               ) : null}
-            {me.accepted_at ? <div className="row mt-2"><LinkBtn kind="ghost" href="/jupeb/pdf/invoice">School fees invoice</LinkBtn></div> : null}
+            {me.accepted_at && !feeOpen ? <div className="row mt-2"><LinkBtn kind="ghost" href="/jupeb/pdf/invoice">School fees invoice</LinkBtn></div> : null}
           </PBody>
         </Panel>
       ) : null}

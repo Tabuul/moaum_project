@@ -797,6 +797,14 @@ class JupebIT {
         BigDecimal balance = new BigDecimal(String.valueOf(owed.get("total"))).subtract(new BigDecimal("75000"));
         assertThat(new BigDecimal(String.valueOf(owed.get("outstanding")))).isEqualByComparingTo(balance);
         assertThat(new BigDecimal(String.valueOf(owed.get("second_amount")))).isNotEqualByComparingTo(balance);
+        // V803 (on purpose): the old portal never took the status checking and acceptance fees from the students it admitted; the
+        // school fee's balance follows them, as an applicant's school fees follow acceptance
+        assertThat(code(it.call(token, HttpMethod.POST, "/api/v1/jupeb/me/fee-reference?kind=SCHOOL_SECOND", null))).isEqualTo("JUPEB_OLD_PORTAL_FEES_FIRST");
+        for (String k : List.of("STATUS_CHECKING", "ACCEPTANCE")) {
+            Object owedRef = ok(it.call(token, HttpMethod.POST, "/api/v1/jupeb/me/fee-reference?kind=" + k, null)).get("reference");
+            assertThat(ok(it.call(bursar, HttpMethod.POST, "/api/v1/jupeb/fees/payments/" + owedRef + "/confirm",
+                    Map.of("channel", "Bank teller", "reason", "Teller seen at the Bursary"))).get("outcome")).isEqualTo("confirmed");
+        }
         Map<String, Object> second = ok(it.call(token, HttpMethod.POST, "/api/v1/jupeb/me/fee-reference?kind=SCHOOL_SECOND", null));
         assertThat(new BigDecimal(String.valueOf(second.get("amount")))).isEqualByComparingTo(balance);
 

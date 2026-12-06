@@ -8,6 +8,7 @@ import { loadInstitution } from "@/lib/document/institution-server";
 import { PdfDocument, type DocumentMeta } from "@/lib/document/pdf";
 import { formatDocDate } from "@/lib/document/institution";
 import { ADMISSION_STATUS, EXAM_KIND, FEE_KIND, feeCategoryLabel, fullName, streamLabel, type Candidate, type ExamPaper, type MyExams } from "@/lib/jupeb";
+import { awaitedLetterCondition, oldPortalOwes } from "@/lib/jupeb-owed";
 
 export const dynamic = "force-dynamic";
 
@@ -99,9 +100,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ doc: str
     pdf.heading("Conditions");
     [
       "This offer is provisional and subject to the verification of your credentials. Should any of them be found false, the offer is withdrawn.",
+      /* V803: admitted on an O'Level result awaited (AR) — the condition is stated while the admission stands on it, and a result
+         released below the requirement is said, never printed as a plain offer */
+      ...(awaitedLetterCondition(c.olevelCheck) ? [awaitedLetterCondition(c.olevelCheck) as string] : []),
       `Accept the offer by paying the acceptance fee of ${money(c.feeRule.acceptance_fee)} on the JUPEB portal; your acceptance letter is issued once the payment is confirmed.`,
-      `Then pay the school fee. Your studentship is activated when ${c.feeRule.activation === "FULL" ? "the full school fee" : "the first semester's share"} is confirmed, after which you register your three subjects.`,
-      c.screeningSetting.screening_required ? "Attend physical screening with the originals of every document you uploaded; school fees open once you are cleared." : "Bring the originals of every document you uploaded when the JUPEB Office asks for them.",
+      /* V803: a student the old portal admitted is a student already: the subject combination (where the programme is not on record)
+         comes before the school fee, and no screening opens it */
+      ...(oldPortalOwes(c).inStudy
+        ? [`Then pay the school fee on the JUPEB portal${c.fee_category_open ? ", once you have registered your subject combination (it decides whether you pay the Science or the Non-Science fee)" : ""}.`,
+           "Bring the originals of your credentials when the JUPEB Office asks for them."]
+        : [`Then pay the school fee. Your studentship is activated when ${c.feeRule.activation === "FULL" ? "the full school fee" : "the first semester's share"} is confirmed, after which you register your three subjects.`,
+           c.screeningSetting.screening_required ? "Attend physical screening with the originals of every document you uploaded; school fees open once you are cleared." : "Bring the originals of every document you uploaded when the JUPEB Office asks for them."]),
       "Your official JUPEB examination number is issued by the Board and shown on your portal once assigned.",
       "Admission into 200 level of a University programme after JUPEB depends on your JUPEB result and the University's direct-entry requirements.",
     ].forEach((t, i) => pdf.paragraph(`${i + 1}. ${t}`));
@@ -127,6 +136,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ doc: str
   } else if (doc === "invoice") {
     const f = c.fees;
     if (!f || (!office && !c.accepted_at)) return refuse("The school fees invoice is issued once your admission is accepted.");
+    /* V803: the Science or Non-Science fee is not stated before the programme is on record */
+    if (c.fee_category_open && !f.frozen) return refuse("The school fees invoice is issued once your subject combination is registered: it decides whether you pay the Science or the Non-Science fee.");
     pdf = paper("FORM", { title: "JUPEB school fees invoice", reference: c.application_no, subtitle: `${c.session} academic session`, unit: "Bursary · JUPEB programme" });
     pdf.keyValues([...who, ["Category", `${feeCategoryLabel(f.category)} · ${f.indigene ? `${c.feeRule.indigene_state} indigene` : "non-indigene"}`], ["School fee", money(f.total)]]);
     pdf.table(["Instalment", "Amount", "Status"], [
