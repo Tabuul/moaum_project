@@ -89,7 +89,7 @@ const FOOT = { size: 7.5, last: 62, lead: 9 };
 const CONTINUED_TOP = A4.h - 80;
 
 /**
- * The letter: the crest and the University over the Office of the Registrar, the date, the applicant's name and number, the title and
+ * The letter: the crest and the University over the Postgraduate School (the office line under the address), the date, the applicant's name and number, the title and
  * the session, the confirmation sentence, the course, programme, faculty, level and duration, the notes, then the signatory's block —
  * the signature, the name, the title (and a second title the template states) — with the QR that verifies the offer beside it. Notes or
  * a block that would run into the foot of the page go on to a second page. Pages, for the route to finish (finishPdf).
@@ -123,7 +123,7 @@ export function pgOfferPages(s: PgOfferLetter, art: PgOfferArt): Page[] {
   if (art.crest) p.jpeg(cx - 24, y - 46, 48, 48, art.crest);
   p.textCenter(cx, y - 60, "REV. FR. MOSES ORSHIO ADASU UNIVERSITY, MAKURDI", 13, true);
   p.textCenter(cx, y - 74, "P.M.B 102119, Makurdi, Nigeria", 9.5, false, [0.35, 0.35, 0.35]);
-  p.textCenter(cx, y - 87, "(Office of the Registrar)", 9.5, false, [0.35, 0.35, 0.35]);
+  p.textCenter(cx, y - 87, "(Postgraduate School)", 9.5, false, [0.35, 0.35, 0.35]);   // the School issues this letter, not the Registrar
   y -= 108;
   p.text(A4.w - L - 150, y, "DATE: " + art.today, 10, true);
   y -= 22;

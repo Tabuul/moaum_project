@@ -51,6 +51,17 @@ function readBack(bytes: Uint8Array) {
   return { draws, lines, qrCells };
 }
 
+test("the header reads the Postgraduate School under the address, not the Office of the Registrar (the School issues this letter)", () => {
+  const { lines } = readBack(draw(TEMPLATE, null).bytes);
+  const text = lines.map((l) => l.s);
+  const addr = lines.find((l) => l.s === "P.M.B 102119, Makurdi, Nigeria");
+  const office = lines.find((l) => l.s === "(Postgraduate School)");
+  assert.ok(addr && office, "the address and the office line are drawn");
+  assert.ok(office.y < addr.y && addr.y - office.y < 20, "the office line stands just under the address");
+  assert.equal(office.x > 64, true);
+  assert.ok(!text.some((s) => /Office of the Registrar/.test(s)), "the Registrar's office is no longer named on this letter");
+});
+
 test("the signature uploaded for the template's signatory stands on the name, in proportion, clear of the notes and the QR (V800)", () => {
   const { pages, bytes } = draw(TEMPLATE, sigOf(800, 265));
   assert.equal(pages.length, 1, "one page");
