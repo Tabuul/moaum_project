@@ -286,11 +286,12 @@ export const NOT_FINAL_OR_SPILLOVER_HINT = "The Academic Office may authorise a 
 
 /** why a course is not selectable now: one word for each reason registration.summer_selectable gives, and no other (a course of both
  *  semesters held in the First or Second Semester of the session is selectable: V735's once-a-session rule lets a Summer entry repeat it; nor is a course whose result of
- *  the session is awaited, since V787, an elective included since V797: that is the evidence's word, EVIDENCE_WORD, not a reason) */
+ *  the session is awaited, since V787, an elective included since V797: that is the evidence's word, EVIDENCE_WORD, not a reason; nor is a course
+ *  with a pass on record, since V799: it is selectable, chosen over the pass and decided by the Academic Office, and EVIDENCE_WORD says "Result on
+ *  record: passed" — no word is kept for the old reason PASSED, so a stale answer would print its raw code) */
 export const COURSE_REASON_WORD: Record<string, string> = {
   COURSE_UNKNOWN: "Not in the course catalogue",
   COURSE_ENDED: "The course has ended; ask your department",
-  PASSED: "Passed",
   ALREADY_REGISTERED: "Registered",
   ALREADY_SELECTED: "Selected — pay to register",
   SIWES_OWN_PAGE: "SIWES is registered on its own page",
@@ -315,9 +316,11 @@ export function courseSemesterWord(c: Pick<SummerCourse, "both_semesters" | "cou
 
 /** where the student owes the course: "Second semester, 2024/2025", what is known of it, or "Not stated" — the Academic Office's own
  *  naming of a course says so */
-export function failedInWord(c: Pick<SummerCourse, "original_session" | "original_semester" | "basis">): string {
+export function failedInWord(c: Pick<SummerCourse, "original_session" | "original_semester" | "basis"> & { evidence?: Evidence | null }): string {
   if (c.basis === "ELECTIVE") return "Not owed: an elective";
   if (c.basis === "AUTHORISED" && !c.original_session) return "Named by the Academic Office";
+  // V799: a course whose results show a pass is not owed, and the student is not asked where they owed it (a place stated before still reads below)
+  if (c.evidence === "RESULT_PASSED" && !c.original_session && !c.original_semester) return "Not owed: a pass is on record";
   if (!c.original_session && !c.original_semester) return "Not stated";
   if (!c.original_session) return `${semesterWord(c.original_semester)} semester`;
   if (!c.original_semester) return c.original_session;
@@ -500,9 +503,74 @@ export function selectedToast(chosen: string[], paidFromCredit: unknown, paidCou
   return owed !== null && owed > 0 ? `${what} — ${naira(owed)} is still to pay to register the rest` : `${what} — registered`;
 }
 
-/** a course of the pool by what is owed: true when the results or the Office say the student owes it, so "My outstanding" lists it */
+/** a course of the pool by what is owed: true when the results or the Office say the student owes it, so "My outstanding" lists it. V799: a course
+ *  whose pass is on record is never owed, whatever brought it into the pool (the Academic Office's naming included); it may still be selected */
 export function isOwed(c: Pick<SummerCourse, "evidence" | "basis">): boolean {
-  return c.evidence === "RESULT_FAILED" || c.basis === "CARRY_OVER" || c.basis === "AUTHORISED";
+  return c.evidence !== "RESULT_PASSED" && (c.evidence === "RESULT_FAILED" || c.basis === "CARRY_OVER" || c.basis === "AUTHORISED");
+}
+
+/* ───────────────────────── V799 · a course with a pass on record is selectable ───────────────────────── */
+
+/** the row of the picker for a course the student may select although the results show a pass: the page says so beside the status (never "Outstanding") */
+export const PASSED_SELECTABLE_WORD = "Your results show you passed it. You may still select it.";
+/** the same course once the student holds it (selected, or registered): the Academic Office decides whether it stands */
+export const PASSED_HELD_WORD = "Your results show a pass. The Academic Office decides whether this course stands.";
+
+/** whether the picker says PASSED_SELECTABLE_WORD of a course: its results show a pass and a checkbox is drawn for it (it can be ticked, and the page lets the
+ *  student select now: canSelect is false while registration is closed or the fees are not published, and the word would promise a tick the row does not offer) */
+export function passedSelectable(c: Pick<SummerCourse, "selectable" | "evidence">, canSelect = true): boolean {
+  return canSelect && c.selectable === true && c.evidence === "RESULT_PASSED";
+}
+
+/** whether the picker asks "Where did you owe it?" under a ticked course: never of a course whose results show a pass (it is not owed; the Academic Office decides it) */
+export function originAsked(c: Pick<SummerCourse, "evidence">): boolean {
+  return c.evidence !== "RESULT_PASSED";
+}
+
+export const NAMED_BY_OFFICE_WORD = "Named by the Academic Office";
+/** a course the Academic Office named that the student has passed is no longer owed, so it carries no Outstanding pill and "My outstanding" leaves it out; its row
+ *  still says the Office named it (null for every other course, and for one the student already holds: the status pill and the Owed in column say it then) */
+export function namedByOffice(c: Pick<SummerCourse, "status" | "evidence" | "basis" | "source">): string | null {
+  return c.status === "OUTSTANDING" && c.evidence === "RESULT_PASSED" && (c.source === "AUTHORISED" || c.basis === "AUTHORISED") ? NAMED_BY_OFFICE_WORD : null;
+}
+
+/** whether a course the student holds is said to wait on the Academic Office for its pass (PASSED_HELD_WORD): selected or registered over a pass on record
+ *  and not yet decided by an officer's Confirm — once the Office has confirmed it, the verification column says so and nothing more is said */
+export function passedHeld(c: Pick<SummerCourse, "status" | "evidence" | "verification" | "verified_via">): boolean {
+  return (c.status === "SELECTED" || c.status === "REGISTERED") && c.evidence === "RESULT_PASSED"
+    && !(c.verification === "CONFIRMED_OUTSTANDING" && c.verified_via === "OFFICER");
+}
+
+/** what the sticky bar says of the n courses ticked whose results show a pass: the Office decides each; a decision of "not outstanding" or "rejected" takes the course
+ *  off and it cannot be chosen again this Summer; only a course already paid holds its fee (and the programme fee, when it was the last course) as a Summer credit,
+ *  nothing refunded by itself, and an unpaid one is simply taken off (V779, V796); empty when none is ticked. Never the word carry-over */
+export function passedTickedLine(n: number): string {
+  if (!(n > 0)) return "";
+  return n === 1
+    ? "1 course you ticked shows a pass on your record. The Academic Office decides it. If it finds it not outstanding or rejects it, the course is taken off and you cannot choose it again this Summer. If you have paid for it, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off."
+    : `${n} courses you ticked show a pass on your record. The Academic Office decides each of them. If it finds one not outstanding or rejects it, that course is taken off and you cannot choose it again this Summer. For a course you have paid for, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off.`;
+}
+
+/** the Academic Office's label for a selection the student made although a pass was on record (registration.summer_selection.selected_over_pass): not a flag —
+ *  nothing is waiting to be noticed, the student chose it knowing — so it never counts under Needs review */
+export const CHOSEN_OVER_PASS_LABEL = "CHOSEN OVER A PASS";
+export const CHOSEN_OVER_PASS_TITLE = "The student chose this course although a pass is on record";
+/** the drawer's Flag cell for such a row, and the note under the cells */
+export const CHOSEN_OVER_PASS_FLAG = "None: chosen over a pass";
+export const CHOSEN_OVER_PASS_NOTE = "The pass is in the results below. Confirm keeps the course on the registration; Not outstanding or Reject takes it off, and the student cannot choose it again this Summer.";
+/** the drawer's note with the money, by the state of the course's own charge: only a PAID course holds a Summer credit (its fee, and the programme fee when it is the
+ *  student's last course); an unpaid one has its charge cancelled and nothing is held; a course with no live charge holds nothing */
+export function chosenOverPassNote(chargeState: string | null | undefined): string {
+  const money = chargeState === "PAID"
+    ? "It is paid: Not outstanding or Reject holds its fee (and the programme fee, if it is the student's last course) as a Summer credit, and nothing is refunded automatically."
+    : chargeState === "DUE" ? "It is unpaid: Not outstanding or Reject cancels its charge, and nothing is held."
+    : "It holds no charge: a decision holds nothing.";
+  return `${CHOSEN_OVER_PASS_NOTE} ${money}`;
+}
+/** whether the drawer offers Confirm on a selection: the database refuses it (SUMMER_PASSED_CONFIRM) over a pass published after the course was chosen, and allows it
+ *  only over the pass the student chose it over (selected_over_pass) — so it is not offered where the results show a pass and the course was not chosen over it */
+export function confirmOffered(sel: { evidence?: Evidence | null; selected_over_pass?: boolean | null }): boolean {
+  return !(sel.evidence === "RESULT_PASSED" && !sel.selected_over_pass);
 }
 
 /** the status pill of a course in the pool: Selected: unpaid, Registered, Taken off, Outstanding (only when it is owed); null for a
@@ -933,6 +1001,8 @@ export interface SummerSelectionRow {
   original_semester: number | null; original_source: "RESULTS" | "STUDENT" | null; basis: SummerBasis; state: Verification;
   verified_via: VerifiedVia | null; decision_reason: string | null; evidence: Evidence | null; evidence_at: string | null; needs_review: boolean;
   review_flag: ReviewFlag | null; clarification_open: boolean; clarification_note: string | null; student_note: string | null;
+  /** V799: the student chose the course while a pass of it was on record; the portal never takes it back for that pass (no flag), the Office decides it */
+  selected_over_pass?: boolean | null;
   /** V798: the student says they passed it and the Academic Office has not answered (a claimed carry-over is Confirmed, so the Pending tab does not list it) */
   claim_open?: boolean; passed_claim_at?: string | null; passed_claim_kept_at?: string | null; passed_claim_kept_reason?: string | null;
   /** the claim's own words, from the write-once history (the student's note column is overwritten by a reply) */
@@ -1106,6 +1176,8 @@ export function electiveSections(electives: SummerCourse[]): { available: Summer
 export interface TceView {
   current: number; recorded: boolean; requirement: number | null; reference: string | null; remaining: number | null; met: boolean | null;
   heldUnits: number; heldElectiveUnits: number; pickedUnits: number; pickedElectiveUnits: number; electiveContribution: number;
+  /** V799: the units of the courses held or ticked whose results show a pass: in the TCE already, left out of the projection */
+  passedUnits: number;
   projected: number; projectedRemaining: number | null; projectedMet: boolean | null;
   cap: number | null; unitsAfter: number; capLeft: number | null; overCap: boolean;
   /** the units of the courses the student is known to owe and has not yet selected: kept back, so an elective never takes the room they need */
@@ -1113,20 +1185,25 @@ export interface TceView {
   /** what the cap is judged against: the units held, the units kept back and the units this call chooses that are not owed courses */
   load: number;
 }
-export function tceView(t: SummerTce | null | undefined, picked: Pick<SummerCourse, "units" | "source" | "basis">[] = [],
-                        pool: Pick<SummerCourse, "units" | "source" | "selectable" | "status">[] = []): TceView | null {
+export function tceView(t: SummerTce | null | undefined, picked: Pick<SummerCourse, "units" | "source" | "basis" | "evidence">[] = [],
+                        pool: Pick<SummerCourse, "units" | "source" | "selectable" | "status" | "evidence">[] = []): TceView | null {
   if (!t) return null;
   const pickedUnits = picked.reduce((s, c) => s + num(c.units), 0);
+  // V799: a course the results show passed is in the TCE already, so ticking it adds nothing to the projection (the server leaves it out once it is held:
+  // passedHeldUnits); it is still credit load, so it stays in the units after and in the load
+  const passedPickedUnits = picked.filter((c) => c.evidence === "RESULT_PASSED").reduce((s, c) => s + num(c.units), 0);
   const pickedElective = picked.filter(isElective);
-  const pickedElectiveUnits = pickedElective.reduce((s, c) => s + num(c.units), 0);
+  // an elective ticked whose results show a pass is no addition either (the server's electiveUnits, which holds a passed elective once held, is as it sends it)
+  const pickedElectiveUnits = pickedElective.filter((c) => c.evidence !== "RESULT_PASSED").reduce((s, c) => s + num(c.units), 0);
   const req = t.requirement?.units ?? null;
   const cap = t.cap ?? null;
-  const projected = t.projected + pickedUnits;
+  const projected = t.projected + pickedUnits - passedPickedUnits;
   const unitsAfter = t.unitsHeld + pickedUnits;
   // the server judges the cap when the load a call leaves holds an elective: a call that chooses one, or a course of the student's own choosing from the structure
   // while one is held; it keeps back the units of the courses the student owes (a detected failure, a course the Academic Office named) and has not selected, and
   // it never refuses an owed course. The page says it early; the server has the last word.
-  const owed = (c: Pick<SummerCourse, "source">) => c.source === "CARRY_OVER" || c.source === "AUTHORISED";
+  // V799: a course the Academic Office named that the student has already passed is not owed, so no room is kept back for it (it counts as chosen load)
+  const owed = (c: Pick<SummerCourse, "source" | "evidence">) => (c.source === "CARRY_OVER" || c.source === "AUTHORISED") && c.evidence !== "RESULT_PASSED";
   const reserved = pool.filter((c) => owed(c) && c.selectable && c.status === "OUTSTANDING").reduce((s, c) => s + num(c.units), 0);
   const chosenNotOwed = picked.filter((c) => !owed(c)).reduce((s, c) => s + num(c.units), 0);
   const load = t.unitsHeld + reserved + chosenNotOwed;
@@ -1134,6 +1211,7 @@ export function tceView(t: SummerTce | null | undefined, picked: Pick<SummerCour
   return {
     current: t.current, recorded: req !== null, requirement: req, reference: t.requirement?.reference ?? null, remaining: t.remaining ?? null, met: t.met ?? null,
     heldUnits: t.unitsHeld, heldElectiveUnits: t.electiveUnits, pickedUnits, pickedElectiveUnits, electiveContribution: t.electiveUnits + pickedElectiveUnits,
+    passedUnits: (t.passedHeldUnits ?? 0) + passedPickedUnits,
     projected, projectedRemaining: req === null ? null : Math.max(req - projected, 0), projectedMet: req === null ? null : projected >= req,
     cap, unitsAfter, capLeft: cap === null ? null : Math.max(cap - load, 0), reserved, load,
     overCap: cap !== null && judged && load > cap,

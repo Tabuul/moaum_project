@@ -14,7 +14,7 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { notify, notifyProblem } from "@/components/proto/Toast";
 import { day } from "@/lib/format";
 import {
-  REVIEW_ACTION_WORD, categoryPill, chargeStateWord, evidenceTone, evidenceWord, failedInWord, keepOffered, naira, originSourceWord, registrationCategoryWord, reviewReasonWord, sessionPath,
+  CHOSEN_OVER_PASS_FLAG, CHOSEN_OVER_PASS_TITLE, REVIEW_ACTION_WORD, categoryPill, chargeStateWord, chosenOverPassNote, confirmOffered, evidenceTone, evidenceWord, failedInWord, keepOffered, naira, originSourceWord, registrationCategoryWord, reviewReasonWord, sessionPath,
   selectionVerificationWord, verificationTone, viaWord, semesterWord, type SummerSelectionDetail, type SummerSelectionRow,
 } from "@/lib/summer";
 import { call, read, type DeskResult } from "./deskApi";
@@ -57,6 +57,7 @@ export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChan
     ["KEEP", "Keep registered…", "primary"], ["CONFIRM", "Confirm", "primary"], ["NOT_OUTSTANDING", "Not outstanding…", "ghost"], ["REJECT", "Reject…", "urgent"], ["REOPEN", "Reopen", "ghost"],
   ] as [Decision, string, "primary" | "ghost" | "urgent"][]).filter(([x]) =>
     !(x === "CONFIRM" && sel.state === "CONFIRMED_OUTSTANDING" && !sel.needs_review) && !(x === "REOPEN" && sel.state === "PENDING_VERIFICATION")
+    && !(x === "CONFIRM" && !confirmOffered(sel))   // a pass published after the choice cannot be confirmed (SUMMER_PASSED_CONFIRM): decide it Not outstanding or Reject
     && !(x === "KEEP" && !keepOffered(sel)) && !((x === "CONFIRM" || x === "REOPEN") && sel.claim_open)   // V798: a waiting claim is kept with a reason or decided
     && !(x === "NOT_OUTSTANDING" && sel.state === "NOT_OUTSTANDING") && !(x === "REJECT" && sel.state === "REJECTED")) : [];
   return (
@@ -80,10 +81,11 @@ export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChan
               ["Owed in", <span key="o">{failedInWord(sel)}{sel.original_source ? <span className="blk sub2">{originSourceWord(sel.original_source)}</span> : null}</span>],
               ["Status", <span key="s"><Pil kind={verificationTone(sel.state)}>{selectionVerificationWord({ basis: sel.basis, verification: sel.state, verified_via: sel.verified_via })}</Pil>{sel.verified_via && sel.basis !== "ELECTIVE" ? <span className="blk sub2">{viaWord(sel.verified_via)}</span> : null}</span>],
               ["Result evidence", sel.evidence ? <Pil key="e" kind={evidenceTone(sel.evidence)}>{evidenceWord(sel.evidence)}</Pil> : "—"],
-              ["Flag", sel.needs_review ? <Pil key="f" kind="warn">{reviewReasonWord(sel.review_flag, sel.basis)}</Pil> : "None"],
+              ["Flag", sel.needs_review ? <Pil key="f" kind="warn">{reviewReasonWord(sel.review_flag, sel.basis)}</Pil> : sel.selected_over_pass ? CHOSEN_OVER_PASS_FLAG : "None"],
               ["Charge", d.charge ? <span key="ch" className="tnum">{chargeStateWord(d.charge.state)} · {naira(d.charge.amount)}{d.charge.receiptNo ? ` · receipt ${d.charge.receiptNo}` : ""}</span> : "No charge"],
             ]} />
           </div>
+          {sel.selected_over_pass && !decided ? <Note kind="info" title={CHOSEN_OVER_PASS_TITLE}>{chosenOverPassNote(d.charge?.state)}</Note> : null}
           {decided && sel.decision_reason ? <Note kind="info" title={`Reason the student reads${sel.decided_office ? ` (${sel.decided_office}${sel.decided_at ? `, ${day(sel.decided_at)}` : ""})` : ""}`}>{sel.decision_reason}</Note> : null}
           {sel.claim_open ? <Note kind="info" title="The student says they passed this course">{sel.passed_claim_note}{sel.passed_claim_at ? <span className="blk sub2">Sent {day(sel.passed_claim_at)}. The course stays registered and paid until you keep it (with a reason the student reads) or decide it.</span> : null}</Note> : null}
           {sel.passed_claim_kept_at ? <Note kind="info" title={`Kept on the registration (${day(sel.passed_claim_kept_at)})`}>{sel.passed_claim_kept_reason}</Note> : null}

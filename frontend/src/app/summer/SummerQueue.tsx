@@ -18,7 +18,7 @@ import { notify, notifyProblem } from "@/components/proto/Toast";
 import { useQueryNav } from "@/lib/query-nav";
 import type { Problem } from "@/lib/api";
 import {
-  BASIS_WORD, DECISION_WORD, FLAG_FILTER_WORD, STATE_FILTER_WORD, VERIFICATIONS, categoryPill, chunk, decisionPreview, defaultQueueState, deskHref, evidenceTone, evidenceWord, failedInWord, naira,
+  BASIS_WORD, CHOSEN_OVER_PASS_LABEL, CHOSEN_OVER_PASS_TITLE, DECISION_WORD, FLAG_FILTER_WORD, STATE_FILTER_WORD, VERIFICATIONS, categoryPill, chunk, decisionPreview, defaultQueueState, deskHref, evidenceTone, evidenceWord, failedInWord, naira,
   num, plural, reasonOk, registrationCategoryWord, reviewReasonWord, selectionVerificationWord, sessionPath, verificationTone, viaWord,
   type SummerDecideAnswer, type SummerReconcileAnswer, type SummerSelectionRow, type SummerSelectionsView,
 } from "@/lib/summer";
@@ -106,7 +106,7 @@ function DecideDialog({ session, pending, onClose, onDone }: { session: string; 
       ) : pending.decision === "KEEP" ? (
         <div className="sub2">The course stays registered and paid. The student cannot say it again; you may still decide it Not outstanding later.</div>
       ) : pending.decision === "CONFIRM" ? (
-        <div className="sub2">The selection is confirmed outstanding against the record. A course with a pass on record cannot be confirmed. A course the student says they passed is kept registered, not confirmed.</div>
+        <div className="sub2">The selection is confirmed outstanding against the record. A course the student chose with a pass on record may be confirmed: it stays on the registration. A pass published after the course was selected cannot be confirmed: decide Not outstanding or Reject. A course the student says they passed is kept registered, not confirmed.</div>
       ) : (
         <div className="sub2">The selection goes back to pending verification. A course already decided and paid cannot be reopened.</div>
       )}
@@ -350,6 +350,7 @@ export function SummerQueue({ session, view, filters, page, maySet }: { session:
                   {flagged ? <span className="blk"><Pil kind="warn" title={reviewReasonWord(r.review_flag, r.basis)}>NEEDS REVIEW</Pil><span className="blk sub2">{reviewReasonWord(r.review_flag, r.basis)}</span></span> : null}
                   {r.clarification_open ? <span className="blk"><Pil kind="info">CLARIFICATION ASKED</Pil></span> : null}
                   {r.claim_open ? <span className="blk"><Pil kind="warn">STUDENT SAYS PASSED</Pil></span> : null}
+                  {r.selected_over_pass ? <span className="blk"><Pil kind="grey" title={CHOSEN_OVER_PASS_TITLE}>{CHOSEN_OVER_PASS_LABEL}</Pil></span> : null}
                 </span>,
                 <Btn key={`d${id}`} kind="ghost" size="sm" onClick={() => setDetail(id)}>Details</Btn>,
               ];

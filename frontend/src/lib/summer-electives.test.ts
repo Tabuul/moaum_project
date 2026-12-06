@@ -161,7 +161,86 @@ test("the reasons an elective is not offered now are said in words", () => {
   // V797: a course registered before whose result is not published is no reason: nothing is said (an unknown code falls through as itself)
   assert.equal(COURSE_REASON_WORD.ELECTIVE_RESULT_AWAITED, undefined);
   assert.equal(courseReasonWord("ELECTIVE_PREREQUISITE"), "A prerequisite is not yet passed");
-  assert.equal(courseReasonWord("PASSED"), "Passed");
+  // V799: a pass on record refuses nothing, so the database gives no reason PASSED and no word is kept for it (a stale answer would print the raw code)
+  assert.equal(COURSE_REASON_WORD.PASSED, undefined);
+  assert.equal(courseReasonWord("PASSED"), "PASSED");
+});
+
+test("V799: a course whose pass is on record adds nothing to the projected TCE; it is still credit load", () => {
+  const passed = course("P 1", { units: 3, evidence: "RESULT_PASSED" });
+  const failed = course("F 1", { units: 3, evidence: "RESULT_FAILED" });
+  const onPassed = tceView(TCE, [passed]);
+  const onFailed = tceView(TCE, [failed]);
+  assert.ok(onPassed && onFailed);
+  assert.equal(onPassed.projected, 108);             // the server's own figure, unmoved
+  assert.equal(onPassed.projectedRemaining, 22);
+  assert.equal(onPassed.pickedUnits, 3);
+  assert.equal(onPassed.unitsAfter, 11);             // but its units are held
+  assert.equal(onFailed.projected, 111);             // a course not passed adds its units, as before
+  assert.equal(onFailed.projectedRemaining, 19);
+  assert.equal(onFailed.unitsAfter, 11);
+  // an elective already passed, ticked beside a course failed: only the failed one moves the projection
+  const both = tceView(TCE, [elective("E 1", { units: 2, evidence: "RESULT_PASSED" }), failed]);
+  assert.ok(both);
+  assert.equal(both.projected, 111);
+  assert.equal(both.unitsAfter, 13);
+  // a result awaited or none is not a pass: it moves the projection as ever
+  assert.equal(tceView(TCE, [course("N 1", { units: 3, evidence: "NO_RESULT" })])?.projected, 111);
+  assert.equal(tceView(TCE, [course("N 2", { units: 3, evidence: "RESULT_AWAITED" })])?.projected, 111);
+});
+
+test("V799: the Selected electives figure leaves out an elective ticked whose pass is on record, as the projection does", () => {
+  // TCE holds 5 elective units; a passed elective of 3 ticked adds nothing to either the figure or the projection
+  const passed = tceView(TCE, [elective("E 1", { units: 3, evidence: "RESULT_PASSED" })]);
+  assert.ok(passed);
+  assert.equal(passed.projected, 108);
+  assert.equal(passed.pickedElectiveUnits, 0);
+  assert.equal(passed.electiveContribution, 5);
+  assert.equal(passed.pickedUnits, 3);                // still a course chosen: its units are credit load
+  assert.equal(passed.unitsAfter, 11);
+  assert.equal(passed.passedUnits, 3);
+  // beside an elective not passed: only that one is added, to the figure and to the projection alike
+  const both = tceView(TCE, [elective("E 1", { units: 3, evidence: "RESULT_PASSED" }), elective("E 2", { units: 2, evidence: "NO_RESULT" })]);
+  assert.ok(both);
+  assert.equal(both.pickedElectiveUnits, 2);
+  assert.equal(both.electiveContribution, 7);
+  assert.equal(both.projected, 110);
+  assert.equal(both.passedUnits, 3);
+  // an elective whose result is awaited, or none, is added as ever; nothing passed means nothing left out
+  const plain = tceView(TCE, [elective("E 3", { units: 3, evidence: "RESULT_AWAITED" }), elective("E 4", { units: 2, evidence: "NO_RESULT" })]);
+  assert.ok(plain);
+  assert.equal(plain.pickedElectiveUnits, 5);
+  assert.equal(plain.electiveContribution, 10);
+  assert.equal(plain.passedUnits, 0);
+  // a passed course held (the server's own figure) is left out of the projection and said apart
+  const held = tceView({ ...TCE, passedHeldUnits: 3 }, [elective("E 5", { units: 2, evidence: "RESULT_PASSED" })]);
+  assert.ok(held);
+  assert.equal(held.passedUnits, 5);
+  assert.equal(tceView({ ...TCE }, [])?.passedUnits, 0);
+});
+
+test("V799: a course the Academic Office named that the student has passed keeps no room back under the cap", () => {
+  const owedAuth = course("C 2", { units: 2, source: "AUTHORISED", basis: "AUTHORISED", evidence: "NO_RESULT" });
+  const passedAuth = course("C 3", { units: 3, source: "AUTHORISED", basis: "AUTHORISED", evidence: "RESULT_PASSED" });
+  // 18 held + 2 kept for the one still owed + 3 elective = 23: it fits under 24 (the passed one holds nothing back)
+  const fits = tceView({ ...TCE, unitsHeld: 18 }, [elective("E 1", { units: 3 })], [owedAuth, passedAuth]);
+  assert.ok(fits);
+  assert.equal(fits.reserved, 2);
+  assert.equal(fits.load, 23);
+  assert.equal(fits.overCap, false);
+  assert.equal(capLine(fits), "At most 24 units once an elective is chosen; 18 held, 2 kept for the courses you owe, 3 chosen, 1 left.");
+  // ticked, the passed one is a course chosen, not owed: its units count in the load, never in the room kept back
+  const ticked = tceView({ ...TCE, unitsHeld: 18 }, [passedAuth], [owedAuth, passedAuth]);
+  assert.ok(ticked);
+  assert.equal(ticked.reserved, 2);
+  assert.equal(ticked.load, 23);
+  assert.equal(ticked.projected, 108);
+  // an authorised course still owed is kept back and, ticked, is not counted twice
+  const owedTicked = tceView({ ...TCE, unitsHeld: 18 }, [owedAuth], [owedAuth, passedAuth]);
+  assert.ok(owedTicked);
+  assert.equal(owedTicked.reserved, 2);
+  assert.equal(owedTicked.load, 20);
+  assert.equal(owedTicked.projected, 110);
 });
 
 test("the desk has an Electives view between Reports and Courses; the elective report may be grouped by course; its filters are the unit's", () => {

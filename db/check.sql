@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1089
+\set EXPECTED 1106
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -45695,7 +45695,7 @@ DO $$
 DECLARE
     SP text := '9907/9908'; S text := '9908/9909'; who uuid := gen_random_uuid(); prog text := 'C97912'; dept text;
     a uuid; b uuid; bs uuid; ref1 text; ref2 text; j jsonb; v_err text; msg text;
-    m_pool text; m_sel text; m_refuse text; m_money text; m_after text; m_entries text; m_fee text; m_norm text; m_siwes text; m_awaited text;
+    m_pool text; m_sel text; m_refuse text; m_money text; m_after text; m_entries text; m_fee text; m_norm text; m_siwes text; m_awaited text; m_passed text;
 BEGIN
   BEGIN
     PERFORM set_config('moaum.actor_id', who::text, true);
@@ -45720,8 +45720,14 @@ BEGIN
     PERFORM set_config('moaum.actor_id', a::text, true);
     m_refuse := '';
     BEGIN PERFORM registration.summer_select(a, S, ARRAY['ZZV 999']); EXCEPTION WHEN check_violation THEN m_refuse := m_refuse || split_part(SQLERRM, ':', 1) || ','; END;
-    BEGIN PERFORM registration.summer_select(a, S, ARRAY['ZZV 402']); EXCEPTION WHEN check_violation THEN m_refuse := m_refuse || split_part(SQLERRM, ':', 1) || ' ' || split_part(SQLERRM, '(', 2) || ','; END;
-    BEGIN PERFORM registration.summer_select(a, S, ARRAY['MOAU-ZZV 420']); EXCEPTION WHEN check_violation THEN m_refuse := m_refuse || split_part(SQLERRM, ':', 1) || ' ' || split_part(SQLERRM, '(', 2) || ','; END;
+    -- V799: a course with a pass on record, and one passed through its twin, are selectable (chosen over the pass: Pending, stamped); chosen inside a block that is undone, so the figures after it are those of the other courses
+    BEGIN
+      BEGIN PERFORM registration.summer_select(a, S, ARRAY['ZZV 402', 'MOAU-ZZV 420']);
+            m_passed := 'selected ' || coalesce((SELECT string_agg(x.course_code || ' ' || x.state || '/' || x.basis || '/' || x.selected_over_pass, ', ' ORDER BY x.course_code) FROM registration.summer_selection x
+                                                   WHERE x.student_id = a AND x.course_code IN ('ZZV 402', 'MOAU-ZZV 420')), '-');
+      EXCEPTION WHEN check_violation THEN m_passed := 'refused ' || split_part(SQLERRM, ':', 1) || ' ' || split_part(SQLERRM, '(', 2); END;
+      RAISE EXCEPTION 'V799: the selections over a pass are undone';
+    EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'V799: the selections over a pass are undone' THEN RAISE; END IF; END;
     -- a course awaiting its result is selectable (V787): selected inside a block that is undone, so that the figures after it are those of the other courses
     BEGIN
       BEGIN PERFORM registration.summer_select(a, S, ARRAY['ZZV 202']);
@@ -45795,19 +45801,20 @@ BEGIN
     GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
     IF v_err <> 'the V779 check undoes its writes' THEN RAISE; END IF;
   END;
-  PERFORM pg_temp.assert('V779, V793: with no history a student reads the programme''s structure of both semesters to the final level and, apart, the programme''s own electives (V793), never a deficiency course, an ended or a SIWES course, with a failed course outside the structure; a passed course and one passed through its twin are not selectable, and one awaiting its result is selectable like any other (V787)',
+  PERFORM pg_temp.assert('V779, V793: with no history a student reads the programme''s structure of both semesters to the final level and, apart, the programme''s own electives (V793), never a deficiency course, an ended or a SIWES course, with a failed course outside the structure; a passed course and one passed through its twin are shown with their pass and selectable like any other (V799), as is one awaiting its result (V787)',
       coalesce(m_pool || ' | siwes ' || m_siwes = 'ZZV 101 100 STRUCTURE NO_RESULT yes, ZZV 102 100 STRUCTURE NO_RESULT yes, ZZV 201 200 STRUCTURE NO_RESULT yes, ZZV 202 200 STRUCTURE RESULT_AWAITED yes, '
-                   || 'ZZV 301 300 STRUCTURE NO_RESULT yes, ZZV 302 300 ELECTIVE NO_RESULT yes, MOAU-ZZV 420 400 STRUCTURE RESULT_PASSED PASSED, MOAU-ZZV 421 400 STRUCTURE NO_RESULT yes, '
-                   || 'ZZV 401 400 CARRY_OVER RESULT_FAILED yes, ZZV 402 400 STRUCTURE RESULT_PASSED PASSED, ZZV 410 - CARRY_OVER RESULT_FAILED yes '
+                   || 'ZZV 301 300 STRUCTURE NO_RESULT yes, ZZV 302 300 ELECTIVE NO_RESULT yes, MOAU-ZZV 420 400 STRUCTURE RESULT_PASSED yes, MOAU-ZZV 421 400 STRUCTURE NO_RESULT yes, '
+                   || 'ZZV 401 400 CARRY_OVER RESULT_FAILED yes, ZZV 402 400 STRUCTURE RESULT_PASSED yes, ZZV 410 - CARRY_OVER RESULT_FAILED yes '
                    || '| siwes CARRY_OVER RESULT_FAILED SIWES_OWN_PAGE | SUMMER_COURSE_REFUSED siwes own page)', false),
       m_pool || ' | siwes ' || m_siwes);
   PERFORM pg_temp.assert('V779: a course no result confirms is a pending selection charged as STUDENT_SELECTED, a detected failure is confirmed by the results, and the origin the student gives is kept; two spellings of one code are one selection',
       coalesce(m_sel = 'ZZV 301 STUDENT_SELECTED PENDING_VERIFICATION - 9907/9908/2/STUDENT, ZZV 401 CARRY_OVER CONFIRMED_OUTSTANDING RESULTS 9907/9908/1/RESULTS, '
                    || 'ZZV 410 CARRY_OVER CONFIRMED_OUTSTANDING RESULTS 9907/9908/1/RESULTS' AND m_norm = '3 of 3', false), m_sel || ' | ' || m_norm);
-  PERFORM pg_temp.assert('V779: a code outside the pool, a passed course, one passed through its twin, 31 in a call, a wrong origin, the same course again and a fourth course under a ceiling of three are each refused with their own code; a course awaiting its result is not (V787): it is selected, pending the Academic Office, as a student''s own choice',
-      coalesce(m_refuse = 'SUMMER_COURSE_NOT_AVAILABLE,SUMMER_COURSE_REFUSED passed),SUMMER_COURSE_REFUSED passed),SUMMER_TOO_MANY,'
+  PERFORM pg_temp.assert('V779: a code outside the pool, 31 in a call, a wrong origin, the same course again and a fourth course under a ceiling of three are each refused with their own code; a course awaiting its result is not (V787), and neither is a passed course nor one passed through its twin (V799): each is selected, pending the Academic Office, as a student''s own choice (the passed ones stamped: chosen over the pass)',
+      coalesce(m_refuse = 'SUMMER_COURSE_NOT_AVAILABLE,SUMMER_TOO_MANY,'
                    || 'SUMMER_ORIGIN_INVALID,SUMMER_ORIGIN_INVALID,SUMMER_COURSE_REFUSED already selected),SUMMER_CEILING,'
-               AND m_awaited = 'selected PENDING_VERIFICATION/STUDENT_SELECTED', false), m_refuse || ' | ' || coalesce(m_awaited, '-'));
+               AND m_awaited = 'selected PENDING_VERIFICATION/STUDENT_SELECTED'
+               AND m_passed = 'selected MOAU-ZZV 420 PENDING_VERIFICATION/STUDENT_SELECTED/true, ZZV 402 PENDING_VERIFICATION/STUDENT_SELECTED/true', false), m_refuse || ' | ' || coalesce(m_awaited, '-') || ' | ' || coalesce(m_passed, '-'));
   PERFORM pg_temp.assert('V779: ₦50,000 + 3 × ₦5,000 is owed and the server''s own formula says so; a reference drawn twice leaves the self-selected course payable; paid, the pending course is registered as CURRENT, the confirmed as CARRYOVER at the programme''s units; a course added after payment costs its fee alone and the programme fee is never charged twice; the Bursary''s own figures are the next student''s',
       coalesce(m_money = '65000.00 formula 65000.00 programme DUE | drawn twice true payable true charges PROGRAMME:DUE,ZZV 301:DUE,ZZV 401:DUE,ZZV 410:DUE'
                    AND m_entries = 'ZZV 301 CURRENT 3 APPROVED, ZZV 401 CARRYOVER 3 APPROVED, ZZV 410 CARRYOVER 3 APPROVED level 400'
@@ -45895,7 +45902,7 @@ BEGIN
     PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', i::text, true);
     m_paid := m_paid || ' | before ' || (SELECT x.state || '/' || coalesce(x.verified_via, '-') FROM registration.summer_selection x WHERE x.student_id = i AND x.course_code = 'MOAU-ZZV 421');
     m_paid := m_paid || ' reconcile ' || (registration.summer_reconcile_student(i, S) ->> 'changed');
-    m_paid := m_paid || ' now ' || (SELECT x.state || '/' || x.verified_via || '/' || (SELECT string_agg(v.money_effect, ',') FROM registration.summer_selection_review v WHERE v.selection_id = x.id AND v.action = 'NOT_OUTSTANDING')
+    m_paid := m_paid || ' now ' || (SELECT x.state || '/' || coalesce(x.verified_via, '-') || '/' || coalesce((SELECT string_agg(v.money_effect, ',') FROM registration.summer_selection_review v WHERE v.selection_id = x.id AND v.action = 'NOT_OUTSTANDING'), '-')
                                       FROM registration.summer_selection x WHERE x.student_id = i AND x.course_code = 'MOAU-ZZV 421');
     m_paid := m_paid || ' again ' || (registration.summer_reconcile_student(i, S) ->> 'changed');
 
@@ -45953,10 +45960,10 @@ BEGIN
   PERFORM pg_temp.assert('V779: a draw of a reference leaves an authorised selection owed after its authorisation is revoked and a carry-over owed after its failure is no longer published: an undecided selection stands whatever its basis',
       coalesce(m_auth = 'AUTHORISED/CONFIRMED_OUTSTANDING/AUTHORISATION draw true payable true PROGRAMME:DUE,ZZV 410:DUE'
                    AND m_carry = 'CARRY_OVER/CONFIRMED_OUTSTANDING/RESULTS draw true PROGRAMME:DUE,ZZV 401:DUE', false), m_auth || ' | ' || m_carry);
-  PERFORM pg_temp.assert('V779: a pass published before payment takes a self-selected course back at the draw (NOT_OUTSTANDING by the results, one row of history, V741''s NULL return, nothing owed), and the same for the pass of its twin; a payment confirmed after the pass takes it back, holds its money as a credit and registers nothing, and the next reconcile closes its selection with no money to move',
+  PERFORM pg_temp.assert('V779: a pass published before payment takes a self-selected course back at the draw (NOT_OUTSTANDING by the results, one row of history, V741''s NULL return, nothing owed), and the same for the pass of its twin; a payment confirmed after the pass takes it back, holds its money as a credit and registers nothing, and the next reconcile leaves its selection alone (V799: nothing is owed and the student may choose it again)',
       coalesce(m_pass = 'NULL NOT_OUTSTANDING/RESULTS/A pass is on record: 9909/9910 first semester PROGRAMME:CANCELLED,ZZV 301:CANCELLED NOT_OUTSTANDING/RESULTS/CHARGE_CANCELLED again SUMMER_NOTHING_DUE'
                    AND m_twin = 'NULL NOT_OUTSTANDING/RESULTS | payable false'
-                   AND m_paid = 'PROGRAMME:PAID,MOAU-ZZV 421:CANCELLED,ZZV 301:PAID credit PAYMENT/5000.00/OPEN registered ZZV 301 | before PENDING_VERIFICATION/- reconcile 1 now NOT_OUTSTANDING/RESULTS/NONE again 0', false),
+                   AND m_paid = 'PROGRAMME:PAID,MOAU-ZZV 421:CANCELLED,ZZV 301:PAID credit PAYMENT/5000.00/OPEN registered ZZV 301 | before PENDING_VERIFICATION/- reconcile 0 now PENDING_VERIFICATION/-/- again 0', false),
         m_pass || ' | ' || m_twin || ' | ' || m_paid);
   PERFORM pg_temp.assert('V779: one predicate of passed serves the selection, the draw, the payment and the evidence, and equals the set reader''s on every fixture; a result of the selection''s own Summer class is neither evidence for nor against it and changes nothing',
       coalesce(m_agree IS NULL AND m_sat = 'false evidence skipped reconcile 0 PENDING_VERIFICATION the next Summer would read it passed true', false), coalesce(m_agree, 'agree') || ' | ' || m_sat);
@@ -46448,7 +46455,7 @@ BEGIN
     m_k2 := m_k2 || ' -> ' || (j ->> 'changed') || ' ' || (SELECT substr(x.state, 1, 4) || '/' || coalesce(x.verified_via, '-') || '/' || coalesce(x.review_flag, '-') FROM registration.summer_selection x WHERE x.student_id = k5)
          || ' entry ' || (SELECT e.entry_type FROM registration.course_registration cr JOIN registration.entry e ON e.registration_id = cr.id WHERE cr.student_id = k5 AND cr.semester = 3);
     j := registration.summer_reconcile_student(k4, S);
-    m_k3 := (SELECT x.state || '/' || x.verified_via || '/' || (SELECT string_agg(v.money_effect, ',') FROM registration.summer_selection_review v WHERE v.selection_id = x.id AND v.action = 'NOT_OUTSTANDING') FROM registration.summer_selection x WHERE x.student_id = k3)
+    m_k3 := (SELECT x.state || '/' || coalesce(x.verified_via, '-') || '/' || coalesce((SELECT string_agg(v.money_effect, ',') FROM registration.summer_selection_review v WHERE v.selection_id = x.id AND v.action = 'NOT_OUTSTANDING'), '-') FROM registration.summer_selection x WHERE x.student_id = k3)
          || ' charges ' || (SELECT count(*) FROM registration.summer_charge WHERE student_id = k3 AND state <> 'CANCELLED') || ' credits ' || (SELECT count(*) FROM registration.summer_credit WHERE student_id = k3)
          || ' told ' || (SELECT count(*) FROM platform.notice x WHERE x.about_id = k3 AND x.template_key = 'SUMMER_COURSE_REVIEWED' AND x.channel = 'PORTAL')
          || ' | K4 sat: changed ' || (j ->> 'changed') || ' ' || (SELECT x.state FROM registration.summer_selection x WHERE x.student_id = k4)
@@ -46503,13 +46510,13 @@ BEGIN
     IF v_err <> 'the V779 check undoes its writes' THEN RAISE; END IF;
   END;
   PERFORM pg_temp.assert('V779: results published after selection are reconciled: an unpaid course with a pass is taken back and the student told once, a paid one with a pass is flagged PASSED_ON_RECORD and kept, a failure confirms a pending selection by the results and its entry becomes a carry-over; the desk reads a student a tranche until nothing is left',
-      coalesce(m_desk = '3 rounds, confirmed 1 taken back 2 flagged 1 reverted 1 left 0'
+      coalesce(m_desk = '3 rounds, confirmed 1 taken back 1 flagged 1 reverted 1 left 0'
                    AND m_k1 = 'ZZV 102=NOT_/RESULTS/-, ZZV 301=PEND/-/PASSED_ON_RECORD, ZZV 401=CONF/RESULTS/- | charges PROGRAMME:PAID,ZZV 102:CANCELLED,ZZV 301:PAID,ZZV 401:PAID | entries ZZV 301:CURRENT:APPROVED,ZZV 401:CARRYOVER:APPROVED | told 1', false), m_desk || ' | ' || m_k1);
   PERFORM pg_temp.assert('V779: a second reconcile changes nothing and writes no row of history',
       coalesce(m_again = 'second run confirmed 0 taken back 0 flagged 0 reverted 0 cleared 0 history rows 0', false), m_again);
-  PERFORM pg_temp.assert('V779: a confirmation by results whose result was rolled back goes back to pending flagged EVIDENCE_CHANGED with its entry typed CURRENT again, through the student''s own form; an unselected course with a pass closes without money or a notice, and a result of the selection''s own Summer class is not read',
+  PERFORM pg_temp.assert('V779: a confirmation by results whose result was rolled back goes back to pending flagged EVIDENCE_CHANGED with its entry typed CURRENT again, through the student''s own form; an unselected course with a pass is left alone, with no money and no notice (V799: the student may choose it again), and a result of the selection''s own Summer class is not read',
       coalesce(m_k2 = 'PENDING_VERIFICATION/-/EVIDENCE_CHANGED entry CURRENT | K5 CONFIRMED_OUTSTANDING/RESULTS -> 1 PEND/-/EVIDENCE_CHANGED entry CURRENT'
-                   AND m_k3 = 'NOT_OUTSTANDING/RESULTS/NONE charges 0 credits 0 told 0 | K4 sat: changed 0 PENDING_VERIFICATION evidence not read', false), m_k2 || ' | ' || m_k3);
+                   AND m_k3 = 'PENDING_VERIFICATION/-/- charges 0 credits 0 told 0 | K4 sat: changed 0 PENDING_VERIFICATION evidence not read', false), m_k2 || ' | ' || m_k3);
   PERFORM pg_temp.assert('V779: the set readers equal the one-student readers on every kind of result: the courses still owed, and the courses passed (a fail then a pass, a pass then a fail, an absence, an unpublished sheet, a re-sit, an elective failure)',
       coalesce(m_owed_set IS NOT NULL AND m_owed_set = m_owed_ref AND m_pass_set = m_pass_ref, false), 'owed ' || coalesce(m_owed_set, '-') || ' / ' || coalesce(m_owed_ref, '-') || ' passed ' || coalesce(m_pass_set, '-') || ' / ' || coalesce(m_pass_ref, '-'));
   PERFORM pg_temp.assert('V779: a repeat identify, a repeat reconcile and a student''s own reconcile write no audit row; a change of a candidate other than its heartbeat is audited; the evidence cache is exempt from the audit spine and the selection is attached',
@@ -48498,7 +48505,7 @@ BEGIN
     m_other := (SELECT count(*) FROM registration.summer_selectable(a, S) x WHERE x.source <> 'ELECTIVE');
     -- the student selects
     PERFORM pg_temp.v793_as('student', a);
-    m_refuse := pg_temp.v793_try(a, S, ARRAY['ZZW 310']) || ',' || pg_temp.v793_try(a, S, ARRAY['ZZW 220']) || ','
+    m_refuse := pg_temp.v793_try(a, S, ARRAY['ZZW 310']) || ','
              || pg_temp.v793_try(a, S, ARRAY['ZZW 330']) || ',' || pg_temp.v793_try(a, S, ARRAY['ZZW 340']) || ',' || pg_temp.v793_try(a, S, ARRAY['ZZV 303']);
     j := registration.summer_select(a, S, ARRAY['ZZV 302', 'zzw  320']);
     m_sel := (SELECT string_agg(x.course_code || ' ' || x.basis || ' ' || x.state || ' ' || coalesce(x.verified_via, '-') || ' ' || x.units, ', ' ORDER BY x.course_code)
@@ -48544,12 +48551,12 @@ BEGIN
     GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
     IF v_err <> 'the V793 check undoes its writes' THEN RAISE; END IF;
   END;
-  PERFORM pg_temp.assert('V793: the pool of electives is the programme''s own Elective offers up to the student''s level — a passed one is shown with its reason and one held this session with its result awaited is offered like any (V797) — and never another programme''s, a GST, an ended or a Deficiency course; the structure''s compulsory courses are the seven they were',
-      coalesce(m_pool = 'ZZV 302 300 yes, ZZW 220 200 PASSED, ZZW 221 200 yes, ZZW 320 400 yes, ZZW 350 400 yes' AND m_other = 7, false), m_pool || ' | ' || coalesce(m_other::text, '-'));
+  PERFORM pg_temp.assert('V793: the pool of electives is the programme''s own Elective offers up to the student''s level — a passed one is shown and offered like any (V799) and one held this session with its result awaited is offered like any (V797) — and never another programme''s, a GST, an ended or a Deficiency course; the structure''s compulsory courses are the seven they were',
+      coalesce(m_pool = 'ZZV 302 300 yes, ZZW 220 200 yes, ZZW 221 200 yes, ZZW 320 400 yes, ZZW 350 400 yes' AND m_other = 7, false), m_pool || ' | ' || coalesce(m_other::text, '-'));
   PERFORM pg_temp.assert('V793: an elective is the selection''s own basis, confirmed by the pool at the course''s units with one row of history, never pending the Academic Office; the same course again is refused as already selected',
       coalesce(m_sel = 'ZZV 302 ELECTIVE CONFIRMED_OUTSTANDING ELECTIVE_POOL 2, ZZW 320 ELECTIVE CONFIRMED_OUTSTANDING ELECTIVE_POOL 3' AND m_review = 2, false), m_sel || ' | ' || coalesce(m_review::text, '-'));
-  PERFORM pg_temp.assert('V793: another programme''s elective, a passed one, a GST, an ended and a Deficiency course are each refused with their own code, and so is a second selection of one held',
-      coalesce(m_refuse = 'SUMMER_COURSE_NOT_AVAILABLE,SUMMER_COURSE_REFUSED (passed),SUMMER_COURSE_NOT_AVAILABLE,'
+  PERFORM pg_temp.assert('V793: another programme''s elective, a GST, an ended and a Deficiency course are each refused with their own code, and so is a second selection of one held (a passed one is selectable since V799)',
+      coalesce(m_refuse = 'SUMMER_COURSE_NOT_AVAILABLE,SUMMER_COURSE_NOT_AVAILABLE,'
                        || 'SUMMER_COURSE_NOT_AVAILABLE,SUMMER_COURSE_NOT_AVAILABLE,SUMMER_COURSE_REFUSED (already selected)', false), m_refuse);
   PERFORM pg_temp.assert('V793: ₦50,000 + 2 × ₦5,000 is owed for two electives (the Summer course fee like any course); paid, the entries are of the type ELECTIVE at the courses'' units, approved by the payment',
       coalesce(m_money = '60000.00 formula 60000.00' AND m_entries = 'ZZV 302 ELECTIVE 2 APPROVED, ZZW 320 ELECTIVE 3 APPROVED', false), m_money || ' | ' || coalesce(m_entries, '-'));
@@ -54153,6 +54160,390 @@ BEGIN
   PERFORM pg_temp.assert('V798: the table refuses a keep without a reason, one under ten characters and one for a selection that was never claimed (ck_sel_claim), a stray PASSED_CLAIMED flag on a selection with no claim is cleared whoever writes it, the history of a claim is write-once, and the migration''s pieces are in place',
       coalesce(v_err IS NULL AND c_reason = 'ck_sel_claim' AND c_nocl = 'ck_sel_claim' AND c_flag = 'ck_sel_claim' AND c_src = '-/false' AND r_hist = 'SUMMER_REVIEW_KEPT' AND r_ctr = 'true/true/true', false),
       format('err=%s | %s | %s | %s | %s | %s | %s', v_err, c_reason, c_nocl, c_flag, c_src, r_hist, r_ctr));
+END $$;
+
+-- ── V799: a course with a pass on record is selectable in the Summer, chosen over the pass and verified by the Academic Office ──
+-- The owner's word of 6 December 2026: "allow all the courses to be selected even when Result on record: passed". A selection made while a pass is on record is
+-- stamped (registration.summer_selection.selected_over_pass), Pending verification whatever brought the course in, and the portal never takes it back or flags it for
+-- THAT pass; a pass published after a choice is exactly as before. Three blocks, each with its own made-up calendar (9855/9856, 9856/9857 and 9858/9859), programme (C97995,
+-- C97996, C97997) and students (9876xx), each undoing its writes.
+CREATE OR REPLACE FUNCTION pg_temp.v799_try(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE p_sql;
+    RETURN 'ok';
+EXCEPTION WHEN OTHERS THEN
+    RETURN 'ERR ' || split_part(SQLERRM, ':', 1);
+END $$;
+-- a student's selection, its charge and the entry of its course, in one line
+CREATE OR REPLACE FUNCTION pg_temp.v799_w(p_student uuid, p_course text) RETURNS text LANGUAGE sql AS $$
+    SELECT coalesce((SELECT x.state || '/' || coalesce(x.verified_via, '-') || '/over=' || x.selected_over_pass || '/flag=' || coalesce(x.review_flag, '-')
+                            || '/ev=' || coalesce((SELECT ev.evidence FROM registration.summer_selection_evidence ev WHERE ev.selection_id = x.id), '-')
+                       FROM registration.summer_selection x WHERE x.student_id = p_student AND x.course_code = p_course), 'no-selection')
+        || ' | charge ' || coalesce((SELECT string_agg(c.state, ',' ORDER BY c.created_at) FROM registration.summer_charge c WHERE c.student_id = p_student AND c.kind = 'COURSE' AND c.course_code = p_course), '-')
+        || ' | entry ' || coalesce((SELECT string_agg(e.status || '/' || e.entry_type, ',') FROM registration.course_registration r JOIN registration.entry e ON e.registration_id = r.id
+                                      JOIN catalogue.offering o ON o.id = e.offering_id WHERE r.student_id = p_student AND r.semester = 3 AND o.course_code = p_course), '-')
+$$;
+-- a result sheet published (a result already read as awaited becomes a published pass)
+CREATE OR REPLACE FUNCTION pg_temp.v799_publish(p_course text, p_session text, p_semester integer) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    UPDATE assessment.score_sheet sh SET stage = 'PUBLISHED', published_at = now(), senate_minute = 'CHECK V799'
+      FROM catalogue.offering o WHERE o.id = sh.offering_id AND o.course_code = p_course AND o.session = p_session AND o.semester = p_semester AND sh.stage <> 'PUBLISHED';
+    PERFORM set_config('moaum.maintenance', '', true);
+END $$;
+
+DO $$
+DECLARE SP text := '9855/9856'; S text := '9856/9857'; who uuid := gen_random_uuid(); prog text := 'C97995'; dept text; v_err text := NULL;
+        a uuid; b uuid; c uuid; ref text; j jsonb; r text; sel_a uuid; sel_b uuid; tce jsonb;
+        s_pool text; s_sel_b text; s_rec_b text; s_ref_b text; s_pay_b text; s_a text; s_rec_a text; s_tce text; s_rec_a2 text;
+        g0 int; g1 int; g2 int; q_conf_a text; q_conf_b text; q_rec text; q_carry text; q_desk text; q_reopen text; g3 int;
+        n_dec text; n_row text; n_money boolean; n_again text; nn uuid; p_w text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V799', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    -- A, B and C each passed ZZV 301 in SP; A will pay it, B will choose it and pay by the reference, C will pay it and be taken off by the Office
+    a := pg_temp.v779_student('987601', prog, SP, 400);  PERFORM pg_temp.v779_result(a, 'ZZV 301', SP, 1, 30, 40);
+    b := pg_temp.v779_student('987602', prog, SP, 400);  PERFORM pg_temp.v779_result(b, 'ZZV 301', SP, 1, 30, 40);
+    c := pg_temp.v779_student('987603', prog, SP, 400);  PERFORM pg_temp.v779_result(c, 'ZZV 301', SP, 1, 30, 40);
+    -- what the page offers: the passed course is selectable, its pass still shown
+    SELECT x.selectable::text || '/' || coalesce(x.reason, '-') || '/' || x.evidence || '/' || x.source INTO s_pool FROM registration.summer_selectable(a, S) x WHERE x.course_code = 'ZZV 301';
+    -- B chooses it (unpaid): stamped, Pending, charged; a reconcile and the draw of the reference leave it standing; the bank's confirmation registers it
+    PERFORM pg_temp.v793_as('student', b);
+    PERFORM registration.summer_select(b, S, ARRAY['ZZV 301']);
+    PERFORM pg_temp.v793_as('academic', who);
+    s_sel_b := pg_temp.v799_w(b, 'ZZV 301');
+    j := registration.summer_reconcile_core(S, ARRAY[b]);
+    s_rec_b := pg_temp.v799_w(b, 'ZZV 301') || ' | taken back ' || (j ->> 'takenBack') || ' flagged ' || (j ->> 'flagged');
+    PERFORM pg_temp.v793_as('student', b);
+    PERFORM registration.summer_reference(b, S);
+    ref := (SELECT r2.reference FROM finance.payment_reference r2 WHERE r2.student_id = b AND r2.confirmed_at IS NULL AND r2.purpose LIKE 'Summer semester fees%' ORDER BY r2.generated_at DESC LIMIT 1);
+    s_ref_b := pg_temp.v799_w(b, 'ZZV 301') || ' | payable ' || coalesce(registration.summer_reference_payable(ref)::text, 'null');
+    PERFORM pg_temp.v793_as('bursar', who);
+    PERFORM finance.confirm_payment(ref, 'Bank transfer', 'check V799');
+    PERFORM pg_temp.v793_as('academic', who);
+    s_pay_b := pg_temp.v799_w(b, 'ZZV 301');
+    -- A chooses and pays; a reconcile reads the pass and leaves it; the Total Credit Earned does not count the course twice
+    ref := pg_temp.v796_pay(a, S, ARRAY['ZZV 301'], who);
+    PERFORM pg_temp.v793_as('academic', who);
+    s_a := pg_temp.v799_w(a, 'ZZV 301');
+    j := registration.summer_reconcile_core(S, ARRAY[a]);
+    s_rec_a := pg_temp.v799_w(a, 'ZZV 301') || ' | taken back ' || (j ->> 'takenBack') || ' flagged ' || (j ->> 'flagged');
+    tce := registration.summer_tce(a, S);
+    s_tce := 'current ' || (tce ->> 'current') || ' projected ' || (tce ->> 'projected') || ' passedHeld ' || (tce ->> 'passedHeldUnits');
+    -- the examination gate: A and B are paid and Pending; the Office confirms A over the pass, then B; the count goes 2, 1, 0 and a reconcile does not raise it again
+    g0 := registration.summer_unverified(S);
+    sel_a := (SELECT id FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 301');
+    sel_b := (SELECT id FROM registration.summer_selection WHERE student_id = b AND course_code = 'ZZV 301');
+    j := registration.summer_verify(ARRAY[sel_a], 'CONFIRM', NULL, NULL);
+    q_conf_a := (j ->> 'decided') || '/' || coalesce(j -> 'refused' -> 0 ->> 'code', '-') || ' ' || pg_temp.v799_w(a, 'ZZV 301');
+    g1 := registration.summer_unverified(S);
+    j := registration.summer_verify(ARRAY[sel_b], 'CONFIRM', NULL, NULL);
+    g2 := registration.summer_unverified(S);
+    j := registration.summer_reconcile_core(S, ARRAY[a, b]);
+    q_rec := (j ->> 'unchanged') || ' gate ' || registration.summer_unverified(S) || ' ' || pg_temp.v799_w(a, 'ZZV 301');
+    -- a confirmed re-sit is not owed: no carry-over entry, nothing on the carry-over desk
+    SELECT string_agg(k.course_code || '=' || k.carry_state, '; ') INTO q_carry
+      FROM registration.course_registration cr CROSS JOIN LATERAL registration.registration_carry_states(cr.id) k WHERE cr.student_id = a AND cr.session = S AND cr.semester = 3;
+    SELECT string_agg(x.course_code || ':' || x.action, '; ') INTO q_desk FROM registration.carryover_reconcile_entries(S, NULL, NULL, a) x;
+    -- the Office reopens it: back to Pending, counted again
+    j := registration.summer_verify(ARRAY[sel_a], 'REOPEN', NULL, NULL);
+    q_reopen := (j ->> 'decided') || ' ' || pg_temp.v799_w(a, 'ZZV 301') || ' gate ' || registration.summer_unverified(S);
+    -- C pays it and the Office decides Not outstanding: the entry is withdrawn, the fee held as a Summer credit, and it cannot be chosen again in this Summer
+    PERFORM pg_temp.v796_pay(c, S, ARRAY['ZZV 301'], who);
+    PERFORM pg_temp.v793_as('academic', who);
+    j := registration.summer_verify(ARRAY[(SELECT id FROM registration.summer_selection WHERE student_id = c AND course_code = 'ZZV 301')], 'NOT_OUTSTANDING', 'Taken off by the Academic Office after checking', NULL);
+    n_dec := (j ->> 'decided') || ' credited ' || (j ->> 'credited') || ' withdrawn ' || (j ->> 'withdrawn');
+    n_row := pg_temp.v799_w(c, 'ZZV 301');
+    n_money := pg_temp.v796_money(c);
+    SELECT x.selectable::text || '/' || coalesce(x.reason, '-') INTO n_again FROM registration.summer_selectable(c, S) x WHERE x.course_code = 'ZZV 301';
+    -- N is confirmed by the Office BEFORE paying; the bank's confirmation then registers it: CURRENT, not a carry-over entry
+    nn := pg_temp.v779_student('987614', prog, SP, 400);  PERFORM pg_temp.v779_result(nn, 'ZZV 301', SP, 1, 30, 40);
+    PERFORM pg_temp.v793_as('student', nn);
+    PERFORM registration.summer_select(nn, S, ARRAY['ZZV 301']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_verify(ARRAY[(SELECT id FROM registration.summer_selection WHERE student_id = nn AND course_code = 'ZZV 301')], 'CONFIRM', NULL, NULL);
+    PERFORM pg_temp.v793_as('student', nn);
+    PERFORM registration.summer_reference(nn, S);
+    ref := (SELECT r2.reference FROM finance.payment_reference r2 WHERE r2.student_id = nn AND r2.confirmed_at IS NULL AND r2.purpose LIKE 'Summer semester fees%' ORDER BY r2.generated_at DESC LIMIT 1);
+    PERFORM pg_temp.v793_as('bursar', who);
+    PERFORM finance.confirm_payment(ref, 'Bank transfer', 'check V799');
+    PERFORM pg_temp.v793_as('academic', who);
+    p_w := pg_temp.v799_w(nn, 'ZZV 301');
+    RAISE EXCEPTION 'the V799 (1) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err = 'the V799 (1) check undoes its writes' THEN v_err := NULL; END IF;
+  END;
+  PERFORM pg_temp.assert('V799: a course with a pass on record is selectable (its evidence is still the pass), and choosing it stamps the selection Pending verification and charges it as any course',
+      coalesce(v_err IS NULL AND s_pool = 'true/-/RESULT_PASSED/STRUCTURE' AND s_sel_b = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge DUE | entry -', false),
+      format('err=%s | %s | %s', v_err, s_pool, s_sel_b));
+  PERFORM pg_temp.assert('V799: the pass that was on record when the course was chosen takes nothing back and flags nothing — a reconcile, the draw of the payment reference and the bank''s confirmation leave the selection standing, charged, paid and registered CURRENT',
+      coalesce(v_err IS NULL AND s_rec_b = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge DUE | entry - | taken back 0 flagged 0'
+               AND s_ref_b = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge DUE | entry - | payable true'
+               AND s_pay_b = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT'
+               AND s_a = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT'
+               AND s_rec_a = s_a || ' | taken back 0 flagged 0', false),
+      format('err=%s | %s | %s | %s | %s | %s', v_err, s_rec_b, s_ref_b, s_pay_b, s_a, s_rec_a));
+  PERFORM pg_temp.assert('V799: the Total Credit Earned does not count the passed course a second time',
+      coalesce(v_err IS NULL AND s_tce = 'current 3 projected 3 passedHeld 3', false), format('err=%s | %s', v_err, s_tce));
+  PERFORM pg_temp.assert('V799: the examination gate counts a paid selection chosen over a pass while it is Pending (never because of the pass), the Academic Office may Confirm it, and a Confirm or a reconcile does not raise the count again',
+      coalesce(v_err IS NULL AND g0 = 2 AND g1 = 1 AND g2 = 0 AND q_conf_a = '1/- CONFIRMED_OUTSTANDING/OFFICER/over=true/flag=-/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT'
+               AND q_rec = '2 gate 0 CONFIRMED_OUTSTANDING/OFFICER/over=true/flag=-/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT', false),
+      format('err=%s | gate %s -> %s -> %s | %s | %s', v_err, g0, g1, g2, q_conf_a, q_rec));
+  PERFORM pg_temp.assert('V799: a confirmed course chosen over a pass is not owed — its entry is CURRENT, the carry-over readers list nothing for it, and the Office''s Reopen puts it back to Pending (counted again); one the Office confirmed before it was paid is registered CURRENT by the payment',
+      coalesce(v_err IS NULL AND q_carry IS NULL AND q_desk IS NULL AND q_reopen = '1 PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT gate 1'
+               AND p_w = 'CONFIRMED_OUTSTANDING/OFFICER/over=true/flag=-/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT', false),
+      format('err=%s | %s | %s | %s | %s', v_err, coalesce(q_carry, '-'), coalesce(q_desk, '-'), q_reopen, p_w));
+  PERFORM pg_temp.assert('V799: Not outstanding on a paid course chosen over a pass is the Office''s as for any course — the entry is withdrawn, the fee held as an open Summer credit, the money adds up, and the course cannot be chosen again in that Summer',
+      coalesce(v_err IS NULL AND n_dec = '1 credited 55000.00 withdrawn 1' AND n_row = 'NOT_OUTSTANDING/OFFICER/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED | entry WITHDRAWN/CURRENT' AND n_money AND n_again = 'false/DECIDED_NOT_OUTSTANDING', false),
+      format('err=%s | %s | %s | %s | %s', v_err, n_dec, n_row, n_money, n_again));
+END $$;
+
+DO $$
+DECLARE SP text := '9856/9857'; S text := '9857/9858'; who uuid := gen_random_uuid(); prog text := 'C97996'; dept text; v_err text := NULL;
+        d1 uuid; d2 uuid; j jsonb; sel_d2 uuid; w_d text; w_d_after text; r_d text; k_d text; z_d text;
+        e uuid; f uuid; sel_f uuid; e_w text; e_rec text; e_ok text; f_w text; f_rec text; ev uuid;
+        m uuid; m_w0 text; m_w1 text; m_w2 text; m_w3 text; m_rec text; h uuid; h_ref text; h_w text; k uuid; k_pool text; k_sel text; i uuid; i_sel text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V799', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    -- D1 (unpaid) and D2 (paid) chose ZZV 202 while its result was awaited; the pass is published AFTER the choice: a new pass, taken back (unpaid) or flagged (paid) as before, and never confirmed over
+    d1 := pg_temp.v779_student('987604', prog, SP, 400); PERFORM pg_temp.v779_result(d1, 'ZZV 202', S, 2, 30, 40, 'GRADED', false);
+    d2 := pg_temp.v779_student('987605', prog, SP, 400); PERFORM pg_temp.v779_result(d2, 'ZZV 202', S, 2, 30, 40, 'GRADED', false);
+    PERFORM pg_temp.v793_as('student', d1);
+    PERFORM registration.summer_select(d1, S, ARRAY['ZZV 202']);
+    PERFORM pg_temp.v796_pay(d2, S, ARRAY['ZZV 202'], who);
+    PERFORM pg_temp.v793_as('academic', who);
+    w_d := pg_temp.v799_w(d1, 'ZZV 202') || ' || ' || pg_temp.v799_w(d2, 'ZZV 202');
+    PERFORM pg_temp.v799_publish('ZZV 202', S, 2);
+    j := registration.summer_reconcile_core(S, ARRAY[d1, d2]);
+    w_d_after := pg_temp.v799_w(d1, 'ZZV 202') || ' || ' || pg_temp.v799_w(d2, 'ZZV 202') || ' | taken back ' || (j ->> 'takenBack') || ' flagged ' || (j ->> 'flagged');
+    sel_d2 := (SELECT id FROM registration.summer_selection WHERE student_id = d2 AND course_code = 'ZZV 202');
+    j := registration.summer_verify(ARRAY[sel_d2], 'CONFIRM', NULL, NULL);
+    z_d := (j ->> 'decided') || '/' || coalesce(j -> 'refused' -> 0 ->> 'code', '-');
+    SELECT x.selectable::text || '/' || coalesce(x.reason, '-') INTO r_d FROM registration.summer_selectable(d1, S) x WHERE x.course_code = 'ZZV 202';
+    -- E: the Office named the passed ZZV 301 by authorisation: chosen over the pass it waits for the Office (never confirmed at once), and a reconcile leaves it
+    e := pg_temp.v779_student('987606', prog, SP, 400);  PERFORM pg_temp.v779_result(e, 'ZZV 301', SP, 1, 30, 40);
+    PERFORM registration.summer_authorise(S, e, ARRAY['ZZV 301'], 'Named by the Academic Office to improve the grade', false);
+    PERFORM pg_temp.v793_as('student', e);
+    PERFORM registration.summer_select(e, S, ARRAY['ZZV 301']);
+    PERFORM pg_temp.v793_as('academic', who);
+    e_w := pg_temp.v799_w(e, 'ZZV 301') || ' basis ' || (SELECT x.basis FROM registration.summer_selection x WHERE x.student_id = e AND x.course_code = 'ZZV 301');
+    j := registration.summer_reconcile_core(S, ARRAY[e]);
+    e_rec := pg_temp.v799_w(e, 'ZZV 301') || ' | taken back ' || (j ->> 'takenBack') || ' flagged ' || (j ->> 'flagged');
+    -- F: paid over a pass; the Director of ICT takes the entry off and puts it back: the flag ENTRY_REMOVED still clears at a reconcile
+    f := pg_temp.v779_student('987607', prog, SP, 400);  PERFORM pg_temp.v779_result(f, 'ZZV 301', SP, 1, 30, 40);
+    PERFORM pg_temp.v796_pay(f, S, ARRAY['ZZV 301'], who);
+    PERFORM pg_temp.v793_as('academic', who);
+    sel_f := (SELECT id FROM registration.summer_selection WHERE student_id = f AND course_code = 'ZZV 301');
+    PERFORM registration.summer_selection_flag(sel_f, 'ENTRY_REMOVED', NULL, 'RESULT_PASSED', 'check', 'SYSTEM');
+    j := registration.summer_reconcile_core(S, ARRAY[f]);
+    f_rec := pg_temp.v799_w(f, 'ZZV 301') || ' | cleared ' || (j ->> 'cleared');
+    -- M: chosen while the result was awaited (not stamped), taken back by the student (Remove), the pass published, chosen again: now stamped, one live charge, and a reconcile leaves it
+    m := pg_temp.v779_student('987608', prog, SP, 400);  PERFORM pg_temp.v779_result(m, 'ZZV 102', S, 2, 30, 40, 'GRADED', false);
+    PERFORM pg_temp.v793_as('student', m);
+    PERFORM registration.summer_select(m, S, ARRAY['ZZV 102']);
+    m_w0 := pg_temp.v799_w(m, 'ZZV 102');
+    m_w1 := pg_temp.v799_try(format('SELECT registration.summer_unselect(%L, %L, ''ZZV 102'')', m, S)) || ' ' || pg_temp.v799_w(m, 'ZZV 102');
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v799_publish('ZZV 102', S, 2);
+    PERFORM pg_temp.v793_as('student', m);
+    m_w2 := pg_temp.v799_try(format('SELECT registration.summer_select(%L, %L, ARRAY[''ZZV 102''])', m, S));
+    m_w3 := pg_temp.v799_w(m, 'ZZV 102');
+    PERFORM pg_temp.v793_as('academic', who);
+    j := registration.summer_reconcile_core(S, ARRAY[m]);
+    m_rec := pg_temp.v799_w(m, 'ZZV 102') || ' | taken back ' || (j ->> 'takenBack');
+    -- H: chosen over a pass, unpaid; the catalogue then ends the course: the draw of the reference takes the charge back, the selection is not decided by the pass
+    h := pg_temp.v779_student('987609', prog, SP, 400);  PERFORM pg_temp.v779_result(h, 'ZZV 101', SP, 1, 30, 40);
+    PERFORM pg_temp.v793_as('student', h);
+    PERFORM registration.summer_select(h, S, ARRAY['ZZV 101']);
+    PERFORM pg_temp.v793_as('academic', who);
+    UPDATE catalogue.course SET state = 'ENDED', ended_on = current_date WHERE code = 'ZZV 101';
+    PERFORM pg_temp.v793_as('student', h);
+    h_ref := pg_temp.v799_try(format('SELECT registration.summer_reference(%L, %L)', h, S));
+    h_w := pg_temp.v799_w(h, 'ZZV 101');
+    RAISE EXCEPTION 'the V799 (2) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err = 'the V799 (2) check undoes its writes' THEN v_err := NULL; END IF;
+  END;
+  PERFORM pg_temp.assert('V799: a pass published AFTER a course was chosen is exactly as before — the unpaid selection is taken back, the paid one flagged PASSED_ON_RECORD and never confirmed over (SUMMER_PASSED_CONFIRM), and a course the portal took back for a pass stays decided',
+      coalesce(v_err IS NULL AND w_d = 'PENDING_VERIFICATION/-/over=false/flag=-/ev=RESULT_AWAITED | charge DUE | entry - || PENDING_VERIFICATION/-/over=false/flag=-/ev=RESULT_AWAITED | charge PAID | entry APPROVED/CURRENT'
+               AND w_d_after = 'NOT_OUTSTANDING/RESULTS/over=false/flag=-/ev=RESULT_PASSED | charge CANCELLED | entry - || PENDING_VERIFICATION/-/over=false/flag=PASSED_ON_RECORD/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT | taken back 1 flagged 1'
+               AND z_d = '0/SUMMER_PASSED_CONFIRM' AND r_d = 'false/DECIDED_NOT_OUTSTANDING', false),
+      format('err=%s | %s | %s | %s | %s', v_err, w_d, w_d_after, z_d, r_d));
+  PERFORM pg_temp.assert('V799: a passed course the Academic Office named by authorisation, chosen over the pass, keeps its basis but waits for the Office (not confirmed by the authorisation at once), and a reconcile leaves it',
+      coalesce(v_err IS NULL AND e_w = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge DUE | entry - basis AUTHORISED' AND e_rec = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge DUE | entry - | taken back 0 flagged 0', false),
+      format('err=%s | %s | %s', v_err, e_w, e_rec));
+  PERFORM pg_temp.assert('V799: the Director of ICT''s ENTRY_REMOVED flag on a course chosen over a pass still clears at the reconcile once the entry is back',
+      coalesce(v_err IS NULL AND f_rec = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT | cleared 1', false), format('err=%s | %s', v_err, f_rec));
+  PERFORM pg_temp.assert('V799: a course chosen while its result was awaited, taken back by the student with Remove and chosen again once the pass is published, is stamped the second time and a reconcile leaves it; a course the catalogue ends after it was chosen has its charge taken back at the draw and its selection is not decided by the pass',
+      coalesce(v_err IS NULL AND m_w0 = 'PENDING_VERIFICATION/-/over=false/flag=-/ev=RESULT_AWAITED | charge DUE | entry -' AND m_w1 LIKE 'ok %' AND m_w2 = 'ok'
+               AND m_w3 = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED,DUE | entry -' AND m_rec = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED,DUE | entry - | taken back 0'
+               AND h_w = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED | entry -', false),
+      format('err=%s | %s | %s | %s | %s | %s | %s | %s', v_err, m_w0, m_w1, m_w2, m_w3, m_rec, h_ref, h_w));
+END $$;
+
+DO $$
+DECLARE SP text := '9858/9859'; S text := '9859/9860'; who uuid := gen_random_uuid(); prog text := 'C97997'; dept text; v_err text := NULL;
+        k uuid; i uuid; i2 uuid; k_pool text; k_sel text; i_sel text; i_cap text; i2_cap text; cap_cnt int; ddl text; ddl2 text; sel_i uuid; x_w text; l_w text; l uuid;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V799', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    -- K: an elective of the pool passed earlier is selectable, and chosen over the pass it is Pending (never confirmed by the pool), basis ELECTIVE
+    k := pg_temp.v779_student('987610', prog, SP, 400);  PERFORM pg_temp.v779_result(k, 'ZZV 302', SP, 2, 30, 40);
+    PERFORM pg_temp.v793_as('student', k);
+    SELECT x.selectable::text || '/' || coalesce(x.reason, '-') || '/' || x.evidence || '/' || x.source INTO k_pool FROM registration.summer_selectable(k, S) x WHERE x.course_code = 'ZZV 302';
+    PERFORM registration.summer_select(k, S, ARRAY['ZZV 302']);
+    k_sel := (SELECT x.basis || '/' || x.state || '/' || coalesce(x.verified_via, '-') || '/' || x.selected_over_pass FROM registration.summer_selection x WHERE x.student_id = k AND x.course_code = 'ZZV 302');
+    -- I: the Office named the passed ZZV 301 (3 units) for I, who has not chosen it; electives are open under a cap of 4 units; the passed course holds no units back, so a 2-unit elective may be chosen
+    PERFORM pg_temp.v793_as('academic', who);
+    i := pg_temp.v779_student('987611', prog, SP, 400);  PERFORM pg_temp.v779_result(i, 'ZZV 301', SP, 1, 30, 40);
+    PERFORM registration.summer_authorise(S, i, ARRAY['ZZV 301'], 'Named by the Academic Office to improve the grade', false);
+    PERFORM registration.summer_set_electives(S, true, 4, 'check V799 cap');
+    PERFORM pg_temp.v793_as('student', i);
+    i_cap := pg_temp.v799_try(format('SELECT registration.summer_select(%L, %L, ARRAY[''ZZV 302''])', i, S));
+    -- I2 chooses the passed, named course and the elective in one call: now the passed course IS chosen (3 units) and with the elective (2) it is over the cap of 4
+    PERFORM pg_temp.v793_as('academic', who);
+    i2 := pg_temp.v779_student('987613', prog, SP, 400);  PERFORM pg_temp.v779_result(i2, 'ZZV 301', SP, 1, 30, 40);
+    PERFORM registration.summer_authorise(S, i2, ARRAY['ZZV 301'], 'Named by the Academic Office to improve the grade', false);
+    PERFORM pg_temp.v793_as('student', i2);
+    i2_cap := pg_temp.v799_try(format('SELECT registration.summer_select(%L, %L, ARRAY[''ZZV 301'', ''ZZV 302''])', i2, S));
+    -- the mark's own constraint: a selection chosen over a pass is never flagged PASSED_ON_RECORD, and the column is false by default
+    PERFORM pg_temp.v793_as('academic', who);
+    l := pg_temp.v779_student('987612', prog, SP, 400);
+    PERFORM pg_temp.v793_as('student', l);
+    PERFORM registration.summer_select(l, S, ARRAY['ZZV 101']);
+    PERFORM pg_temp.v793_as('academic', who);
+    BEGIN UPDATE registration.summer_selection SET selected_over_pass = true, needs_review = true, review_flag = 'PASSED_ON_RECORD' WHERE student_id = l AND course_code = 'ZZV 101'; ddl := 'allowed';
+    EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS ddl = CONSTRAINT_NAME; END;
+    l_w := (SELECT x.selected_over_pass::text FROM registration.summer_selection x WHERE x.student_id = l AND x.course_code = 'ZZV 101');
+    ddl2 := (SELECT (position('V799: a pass on record when it is chosen' in pg_get_functiondef('registration.summer_select(uuid,text,text[],jsonb)'::regprocedure)) > 0)
+                 || '/' || (position('selected_over_pass' in pg_get_functiondef('registration.summer_selection_passed(uuid,text,text,boolean,boolean)'::regprocedure)) > 0)
+                 || '/' || (position('x.selected_over_pass' in pg_get_functiondef('registration.summer_course_outstanding(uuid,text,text)'::regprocedure)) > 0)
+                 || '/' || (position('V799' in pg_get_functiondef('registration.summer_unverified(text)'::regprocedure)) > 0));
+    RAISE EXCEPTION 'the V799 (3) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err = 'the V799 (3) check undoes its writes' THEN v_err := NULL; END IF;
+  END;
+  PERFORM pg_temp.assert('V799: an elective of the pool that was passed earlier is selectable and, chosen over the pass, waits for the Office (basis ELECTIVE, Pending, not confirmed by the pool)',
+      coalesce(v_err IS NULL AND k_pool = 'true/-/RESULT_PASSED/ELECTIVE' AND k_sel = 'ELECTIVE/PENDING_VERIFICATION/-/true', false), format('err=%s | %s | %s', v_err, k_pool, k_sel));
+  PERFORM pg_temp.assert('V799: a passed course the Office named, not chosen, holds no units back under the credit-unit cap — a 2-unit elective is chosen under a cap of 4 units; chosen with it, the passed course counts as any chosen course and the call is over the cap',
+      coalesce(v_err IS NULL AND i_cap = 'ok' AND i2_cap = 'ERR SUMMER_UNIT_CEILING', false), format('err=%s | %s | %s', v_err, i_cap, i2_cap));
+  PERFORM pg_temp.assert('V799: the mark is false for a course chosen with no pass on record, a selection chosen over a pass is never flagged PASSED_ON_RECORD (ck_sel_over_pass), and the nine restatements are in place',
+      coalesce(v_err IS NULL AND l_w = 'false' AND ddl = 'ck_sel_over_pass' AND ddl2 = 'true/true/true/true', false), format('err=%s | %s | %s | %s', v_err, l_w, ddl, ddl2));
+END $$;
+
+-- The three settled edges of the re-choice (the independent review of V799): a course the student removed and chooses again over a pass goes back to the Academic Office even if it
+-- stood confirmed; a selection the student removed is not taken back by a pass published later; a stamped selection whose pass is withdrawn and whose results then show a failure
+-- is confirmed as the owed course it now is and loses its mark. Calendar 9866/9867 and 9868/9869 hold none of these, programme C97998 and students 9878xx.
+DO $$
+DECLARE SP text := '9866/9867'; S text := '9868/9869'; who uuid := gen_random_uuid(); prog text := 'C97998'; dept text; v_err text := NULL; j jsonb;
+        p uuid; p_w1 text; p_w2 text; p_w3 text; p_hist text; p_gate int; q uuid; q_w1 text; q_rec text; q_pool text; q_w2 text; q_w3 text;
+        r uuid; r_w1 text; r_w2 text; r_rec text; r_cnt text; ref text;
+        u uuid; u_w1 text; u_w2 text; u_w3 text; u_w4 text; u_pool text; u_re text; u_rec2 text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V799', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    -- P failed ZZV 401 in SP: chosen, it is confirmed by the results; the student removes it; a pass is published; chosen again over the pass it is Pending again, never confirmed unseen
+    p := pg_temp.v779_student('987801', prog, SP, 400);  PERFORM pg_temp.v779_result(p, 'ZZV 401', SP, 1, 10, 15);
+    PERFORM pg_temp.v793_as('student', p);
+    PERFORM registration.summer_select(p, S, ARRAY['ZZV 401']);
+    p_w1 := pg_temp.v799_w(p, 'ZZV 401');
+    PERFORM registration.summer_unselect(p, S, 'ZZV 401');
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v779_result(p, 'ZZV 401', S, 1, 30, 40);
+    PERFORM pg_temp.v793_as('student', p);
+    PERFORM registration.summer_select(p, S, ARRAY['ZZV 401']);
+    PERFORM pg_temp.v793_as('academic', who);
+    p_w2 := pg_temp.v799_w(p, 'ZZV 401');
+    p_hist := (SELECT string_agg(h.action || ':' || h.via, ' ; ' ORDER BY h.at) FROM registration.summer_selection_review h JOIN registration.summer_selection x ON x.id = h.selection_id WHERE x.student_id = p AND x.course_code = 'ZZV 401');
+    PERFORM pg_temp.v793_as('student', p);
+    PERFORM registration.summer_reference(p, S);
+    ref := (SELECT r2.reference FROM finance.payment_reference r2 WHERE r2.student_id = p AND r2.confirmed_at IS NULL AND r2.purpose LIKE 'Summer semester fees%' ORDER BY r2.generated_at DESC LIMIT 1);
+    PERFORM pg_temp.v793_as('bursar', who);
+    PERFORM finance.confirm_payment(ref, 'Bank transfer', 'check V799');
+    PERFORM pg_temp.v793_as('academic', who);
+    p_w3 := pg_temp.v799_w(p, 'ZZV 401');
+    p_gate := registration.summer_unverified(S);
+    -- Q chose ZZV 201 while its result was awaited, removed it (nothing owed), and the pass is published: a reconcile leaves the removed selection alone (not decided), the course is offered again and chosen again over the pass
+    q := pg_temp.v779_student('987802', prog, SP, 400);  PERFORM pg_temp.v779_result(q, 'ZZV 201', S, 1, 30, 40, 'GRADED', false);
+    PERFORM pg_temp.v793_as('student', q);
+    PERFORM registration.summer_select(q, S, ARRAY['ZZV 201']);
+    q_w1 := pg_temp.v799_w(q, 'ZZV 201');
+    PERFORM registration.summer_unselect(q, S, 'ZZV 201');
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v799_publish('ZZV 201', S, 1);
+    j := registration.summer_reconcile_core(S, ARRAY[q]);
+    q_rec := pg_temp.v799_w(q, 'ZZV 201') || ' | taken back ' || (j ->> 'takenBack') || ' flagged ' || (j ->> 'flagged');
+    SELECT x.selectable::text || '/' || coalesce(x.reason, '-') INTO q_pool FROM registration.summer_selectable(q, S) x WHERE x.course_code = 'ZZV 201';
+    PERFORM pg_temp.v793_as('student', q);
+    q_w2 := pg_temp.v799_try(format('SELECT registration.summer_select(%L, %L, ARRAY[''ZZV 201''])', q, S));
+    PERFORM pg_temp.v793_as('academic', who);
+    q_w3 := pg_temp.v799_w(q, 'ZZV 201');
+    -- R failed ZZV 401 in SP and passed it in S (a pass over the failure): chosen over the pass and paid it is Pending, entry CURRENT; the pass is then amended to a failure: the next reconcile confirms it by the results as owed, the mark goes, its entry is a carry-over entry
+    r := pg_temp.v779_student('987803', prog, SP, 400);  PERFORM pg_temp.v779_result(r, 'ZZV 401', SP, 1, 10, 15);  PERFORM pg_temp.v779_result(r, 'ZZV 401', S, 1, 30, 40);
+    PERFORM pg_temp.v796_pay(r, S, ARRAY['ZZV 401'], who);
+    PERFORM pg_temp.v793_as('academic', who);
+    r_w1 := pg_temp.v799_w(r, 'ZZV 401');
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    UPDATE assessment.score SET ca = 10, exam = 15 WHERE student_id = r AND sheet_id IN (SELECT sh.id FROM assessment.score_sheet sh JOIN catalogue.offering o ON o.id = sh.offering_id WHERE o.course_code = 'ZZV 401' AND o.session = S AND o.semester = 1);
+    PERFORM set_config('moaum.maintenance', '', true);
+    j := registration.summer_reconcile_core(S, ARRAY[r]);
+    r_w2 := pg_temp.v799_w(r, 'ZZV 401');
+    r_rec := (j ->> 'confirmed') || ' confirmed';
+    -- U chose ZZV 202 while its result was awaited (unpaid); the pass is published AFTER the choice: the portal takes the unpaid selection back; the Office REOPENS it: it is Pending without a charge, so the next
+    -- reconcile has nothing to take back and the student may choose the course again (then over the pass, stamped)
+    u := pg_temp.v779_student('987804', prog, SP, 400);  PERFORM pg_temp.v779_result(u, 'ZZV 202', S, 2, 30, 40, 'GRADED', false);
+    PERFORM pg_temp.v793_as('student', u);
+    PERFORM registration.summer_select(u, S, ARRAY['ZZV 202']);
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v799_publish('ZZV 202', S, 2);
+    j := registration.summer_reconcile_core(S, ARRAY[u]);
+    u_w1 := pg_temp.v799_w(u, 'ZZV 202') || ' | taken back ' || (j ->> 'takenBack');
+    j := registration.summer_verify(ARRAY[(SELECT id FROM registration.summer_selection WHERE student_id = u AND course_code = 'ZZV 202')], 'REOPEN', NULL, NULL);
+    u_re := (j ->> 'decided') || '/' || coalesce(j -> 'refused' -> 0 ->> 'code', '-');
+    u_w2 := pg_temp.v799_w(u, 'ZZV 202');
+    j := registration.summer_reconcile_core(S, ARRAY[u]);
+    u_rec2 := pg_temp.v799_w(u, 'ZZV 202') || ' | taken back ' || (j ->> 'takenBack');
+    SELECT x.selectable::text || '/' || coalesce(x.reason, '-') INTO u_pool FROM registration.summer_selectable(u, S) x WHERE x.course_code = 'ZZV 202';
+    PERFORM pg_temp.v793_as('student', u);
+    u_w3 := pg_temp.v799_try(format('SELECT registration.summer_select(%L, %L, ARRAY[''ZZV 202''])', u, S));
+    PERFORM pg_temp.v793_as('academic', who);
+    u_w4 := pg_temp.v799_w(u, 'ZZV 202');
+    RAISE EXCEPTION 'the V799 (4) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err = 'the V799 (4) check undoes its writes' THEN v_err := NULL; END IF;
+  END;
+  PERFORM pg_temp.assert('V799: a course chosen again over a pass after Remove goes back to the Academic Office even if it stood confirmed (Pending, stamped, with a REOPENED row by the portal), and counts at the gate once paid',
+      coalesce(v_err IS NULL AND p_w1 = 'CONFIRMED_OUTSTANDING/RESULTS/over=false/flag=-/ev=RESULT_FAILED | charge DUE | entry -'
+               AND p_w2 = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED,DUE | entry -'
+               AND p_hist = 'CONFIRMED:RESULTS ; REOPENED:SYSTEM' AND p_w3 = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED,PAID | entry APPROVED/CURRENT' AND p_gate = 1, false),
+      format('err=%s | %s | %s | %s | %s | gate %s', v_err, p_w1, p_w2, p_hist, p_w3, p_gate));
+  PERFORM pg_temp.assert('V799: a selection the student removed is not taken back by a pass published later — the reconcile leaves it Pending (nothing owed, nothing flagged), the course is offered again and chosen again over the pass',
+      coalesce(v_err IS NULL AND q_w1 = 'PENDING_VERIFICATION/-/over=false/flag=-/ev=RESULT_AWAITED | charge DUE | entry -'
+               AND q_rec = 'PENDING_VERIFICATION/-/over=false/flag=-/ev=RESULT_PASSED | charge CANCELLED | entry - | taken back 0 flagged 0'
+               AND q_pool = 'true/-' AND q_w2 = 'ok' AND q_w3 = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED,DUE | entry -', false),
+      format('err=%s | %s | %s | %s | %s | %s', v_err, q_w1, q_rec, q_pool, q_w2, q_w3));
+  PERFORM pg_temp.assert('V799: a course chosen over a pass whose pass is later withdrawn and whose results then show a failure is confirmed by the results as owed, loses its mark and its entry becomes the owed course''s',
+      coalesce(v_err IS NULL AND r_w1 = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge PAID | entry APPROVED/CURRENT'
+               AND r_w2 = 'CONFIRMED_OUTSTANDING/RESULTS/over=false/flag=-/ev=RESULT_FAILED | charge PAID | entry APPROVED/CARRYOVER' AND r_rec = '1 confirmed', false),
+      format('err=%s | %s | %s | %s', v_err, r_w1, r_w2, r_rec));
+  PERFORM pg_temp.assert('V799: the Office''s Reopen of an unpaid course the portal took back for a pass published after the choice gives it back — Pending with nothing to take back, left by the next reconcile, offered again and chosen again over the pass',
+      coalesce(v_err IS NULL AND u_w1 = 'NOT_OUTSTANDING/RESULTS/over=false/flag=-/ev=RESULT_PASSED | charge CANCELLED | entry - | taken back 1' AND u_re = '1/-'
+               AND u_w2 = 'PENDING_VERIFICATION/-/over=false/flag=-/ev=RESULT_PASSED | charge CANCELLED | entry -' AND u_rec2 = u_w2 || ' | taken back 0' AND u_pool = 'true/-' AND u_w3 = 'ok'
+               AND u_w4 = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED,DUE | entry -', false),
+      format('err=%s | %s | %s | %s | %s | %s | %s | %s', v_err, u_w1, u_re, u_w2, u_rec2, u_pool, u_w3, u_w4));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

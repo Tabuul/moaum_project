@@ -169,7 +169,7 @@ Each reader that kept its own copy of the rule was restated to agree with `regis
 | `finance.gst_eps_rows` (the GST/EPS carry-over fee) | a pass before the session clears, whatever its order, under any code of the identity; and a stale carry-over on a registration is not a registered course (§6) |
 | `registration.carryover_history` (every attempt) | `owed` is true only on the attempt that is owed (a failure or an absence of a course still owed); a passed attempt, or a sitting with no result, is never owed; a course passed under a code of its identity is not said to be cleared by a transfer; `result` says a sitting held for the Senate (`HELD`: withheld, incomplete, malpractice, V422) or exempted (`EXEMPTED`) as it is, never `FAILED`, so the values are `PASSED`, `HELD`, `EXEMPTED`, `FAILED` (a graded F or an absence), `REGISTERED`, `NO_RESULT` and `AWAITED` |
 | `registration.course_context` (the course check, the carry-over picker, Add Other Course) | *passed* is every code of a passed course's identity; the declared and unrecorded courses read the identity too |
-| `registration.passed_codes` (prerequisites, the specialisation) and `registration.summer_passed` (the Summer pool) | the course's identity |
+| `registration.passed_codes` (prerequisites, the specialisation) and `registration.summer_passed` (the Summer: what marks a course chosen over a pass, V799, and what takes back a pass published after the choice) | the course's identity |
 | `GET /api/v1/reports/carryovers` (the carry-over report) | reads `carryover_pairs` once for its scope instead of its own SQL; the same answer shape, with the time the figures were worked out (§9, API) |
 
 Nothing is stored by the rule: every one of these is read from the results when it is called, so a publication, an upload, an
@@ -218,7 +218,7 @@ registration that holds no carry-over), in this order:
 | `CLEARED_BY_TRANSFER` | not owed: cleared by a transfer for academic underperformance (V789; on a sitting, its cut at or before it; on any other registration, whenever its cut) | *Not required*, "Not required — cleared by your transfer (TCL/…)" |
 | `SPILLOVER` | a course of a spillover registration (V674), not owed and not passed | *Spillover*, "Spillover course" |
 | `DECLARED` | a course the student declared (V611), not owed and not passed | *Carry-over (declared)*, "A carry-over you declared (no result on the portal)" |
-| `SUMMER` | a course of the Summer the student takes (semester 3, V779), not owed, not passed, not spillover or declared | *Summer course*, with "Summer course — named by the Academic Office" or "Summer course — confirmed outstanding by the Academic Office" where its selection says so |
+| `SUMMER` | a course of the Summer the student takes (semester 3, V779), not owed, not passed, not spillover or declared (a Summer course chosen over a pass is typed `CURRENT`, never `CARRYOVER`, V799, so it is no carry-over entry and has no state here) | *Summer course*, with "Summer course — named by the Academic Office" or "Summer course — confirmed outstanding by the Academic Office" where its selection says so |
 | `NOT_OWED` | placed by the results, not owed now, with no pass and no clearance (for example now an elective, V689) | *Not owed now*, "Not owed now; the Academic Office reviews it" |
 
 A sitting is read as the record reads it. A **sitting** is a locked registration, or an approved one whose add and drop has closed
@@ -276,7 +276,10 @@ not owed and a published pass of a code of its identity stands):
   *Remove* for it and say "Decided on the Summer Semester desk". The student's own drop refuses a Summer carry-over the results placed
   ("{code} is a Summer course: it is decided on the Summer Semester desk; it is not dropped here"); another course of a Summer
   registration is dropped by the student as it was before V791 (§11). (Until the second review an office could drop a paid Summer
-  carry-over passed since, and the next Summer payment put it back.)
+  carry-over passed since, and the next Summer payment put it back.) A Summer course chosen over a pass (V799) is typed `CURRENT`
+  (`ELECTIVE` for an elective), also after the Academic Office confirms it: it is not owed, so it is no carry-over entry and this
+  reconciliation never lists it as one (a failed re-sit of it is a later F after a pass, which the review lists as `LATER_FAIL_AFTER_PASS`;
+  if its pass is withdrawn and the results then show a failure, the course is owed and its entry is typed as any owed course, V799).
 - **A carry-over not owed and never passed** (`NOT_OWED`, for example now an elective) is refused by both drop doors with its own words:
   "{code} is not owed now but has no pass on record: it is not dropped here; if it should not be on the registration the Director of
   ICT takes it off on Course Registration Correction". Nothing takes it off by itself, and it counts; the Director of ICT's Course
@@ -436,8 +439,16 @@ charges nothing while it sits on the registration:
 - **The SIWES fee** (V777): a stale carry-over is not a SIWES course held (`registration.siwes_reach`), and not on the Bursary's
   *Unpaid courses* (`registration.siwes_entries_unpaid`). The refund guards (`finance.siwes_stands_on`, the link of a payment to its
   entry) still read the stored entry.
-- **The Summer** (V779): a passed course is not a candidate (`summer_carry_students`), not in the pool (`summer_passed`), and its
-  evidence reads `RESULT_PASSED` (*Result on record: passed*).
+- **The Summer** (V779): a passed course is not a candidate (`summer_carry_students`), and its evidence reads
+  `RESULT_PASSED` (*Result on record: passed*) where the page reads the pass under the course's own code or its live twin; since V799
+  it is in the pool and selectable (`summer_passed` marks it, reading every code of the course's identity), chosen over the pass and
+  verified by the Academic Office, and its entry is `CURRENT`, never a carry-over. A failed re-sit of such a course does not make it a
+  carry-over (`registration.carryovers` never lists a passed course), but it is a later F on a course already passed, so it appears
+  on this reconciliation's review (*Owed courses to review*) as `LATER_FAIL_AFTER_PASS`, as any later F after a pass does, for the
+  Academic Office to look at: the V791 rule is unchanged, the review is read-only, and nothing is applied from it. The page's own
+  evidence word (`registration.summer_selectable`) reads the course's own code and its live twin only, so a course passed under a
+  merged code reads *No result on record* in the picker though the mark reads the whole identity; the stored evidence
+  (`summer_evidence`) follows at the next reconcile.
 
 A carry-over with a mark on its class, one passed at its own sitting and one passed after it stay charged as registered courses: the
 student sat them. The fee readers ask the stale test only of a carry-over the results placed, a handful of entries; on the live-shaped

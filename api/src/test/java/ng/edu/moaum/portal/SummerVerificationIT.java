@@ -38,7 +38,10 @@ import org.springframework.transaction.PlatformTransactionManager;
  * course taken back, a paid one flagged, nothing again on a second run; the examinations do not open over paid courses nobody has
  * verified until the Office records why, and again when more arrive; the notices walk their audience by a cursor; ICT Support's
  * read-only view reads the page and the card and changes nothing; a paid course the Director of ICT removes is flagged for the
- * Office and, once the Office decides it, its removal cannot be undone. Needs DATABASE_URL.
+ * Office and, once the Office decides it, its removal cannot be undone. V799: a course whose pass is on record is selected over the pass (Pending
+ * verification, whatever its history: a course removed and chosen again goes back to Pending), paid, registered and confirmed or rejected by the Office;
+ * a pass published after a choice still takes an unpaid selection back and flags a paid one, and a selection the student removed holds nothing, so a
+ * pass published later leaves it and the course may be chosen again. Needs DATABASE_URL.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "moaum.auth.hmac-secret=" + TestTokens.SECRET)
 @EnabledIfEnvironmentVariable(named = "DATABASE_URL", matches = ".+")
@@ -1078,6 +1081,232 @@ class SummerVerificationIT {
             ResponseEntity<Map> removed = it.call(tb, HttpMethod.POST, "/api/v1/me/summer/unselect", Map.of("session", s.session, "course", s.c1));
             assertThat(removed.getStatusCode().value()).as(String.valueOf(removed.getBody())).isEqualTo(200);
             assertThat((List<?>) mine(tb, s).get("claims")).isEmpty();
+        } finally {
+            s.close();
+        }
+    }
+
+    /* ── 14: V799, a course with a pass on record is selectable ── */
+
+    /** the old portal's result of one course, a pass (61), published for the session before: the student's matric, the course and the semester it was sat in */
+    void passedLastSession(Scene s, String matric, String course, int semester) {
+        it.db(() -> {
+            jdbc.sql("SELECT set_config('moaum.actor_office', 'ict', true)").query().listOfRows();
+            jdbc.sql("SELECT assessment.import_legacy_semester(:s, " + semester + ", CAST(:rows AS jsonb), true)").param("s", s.before)
+                    .param("rows", "[{\"matric\":\"" + matric + "\",\"course\":\"" + course + "\",\"total\":\"61\",\"level\":\"300\"}]").query().listOfRows();
+            return null;
+        });
+    }
+
+    boolean chosenOverPass(UUID selection) {
+        return jdbc.sql("SELECT selected_over_pass FROM registration.summer_selection WHERE id = :id").param("id", selection).query(Boolean.class).single();
+    }
+
+    /** the stored state of a student's selection of a course (registration.summer_selection) */
+    String selectionState(UUID student, Scene s, String course) {
+        return jdbc.sql("SELECT state FROM registration.summer_selection WHERE student_id = :st AND session = :s AND course_code = :c")
+                .param("st", student).param("s", s.session).param("c", course).query(String.class).single();
+    }
+
+    /** the student takes an unpaid course back with Remove */
+    void remove(String token, Scene s, String course) {
+        ResponseEntity<Map> removed = it.call(token, HttpMethod.POST, "/api/v1/me/summer/unselect", Map.of("session", s.session, "course", course));
+        assertThat(removed.getStatusCode().value()).as(String.valueOf(removed.getBody())).isEqualTo(200);
+    }
+
+    /** the page's own reconcile, as the student's page sends it after it renders: how many selections it changed */
+    int reconciled(String token, Scene s) {
+        ResponseEntity<Map> r = it.call(token, HttpMethod.POST, "/api/v1/me/summer/reconcile", Map.of("session", s.session));
+        assertThat(r.getStatusCode().value()).as(String.valueOf(r.getBody())).isEqualTo(200);
+        return ((Number) r.getBody().get("changed")).intValue();
+    }
+
+    /** the paid courses nobody has verified, as the Academic Office's period reads them (what the examination gate counts) */
+    int unverified(String academic, Scene s) {
+        return ((Number) it.get(academic, s.path + "/period").getBody().get("unverified")).intValue();
+    }
+
+    /** V799 end to end: a course with a pass on record is selected, paid, registered and confirmed (sections 1 to 7); a pass published after a choice is not a
+     *  choice over it (6); the Office rejects a paid one (8); a removed course chosen again over a pass is Pending again and the gate counts it (9); a removed
+     *  selection is left by a pass published later and may be chosen again (10); a paid course flagged for a pass published after payment is not chosen over it
+     *  and cannot be confirmed (11). The queue is read on both branches, plain and paid=PAID */
+    @Test
+    void aCourseWithAPassOnRecordIsSelectedPaidAndConfirmedAndAPassPublishedAfterTheChoiceStillTakesAnUnpaidOneBack() {
+        Scene s = new Scene(9600, 9990);
+        try {
+            UUID a = s.student("A", 0, 400);
+            UUID b = s.student("B", 1, 400);
+            String ta = student(a), tb = student(b);
+            String academic = ItSupport.token("academic");
+
+            // B chooses c4 while no result of it is on the portal; then the old portal's results are published: A's c3 (first semester) and B's c4 (second semester)
+            // are passes. A chooses c3 only now, with the pass on record; B's pass came after B's choice
+            assertThat(select(tb, s, s.c4).getStatusCode().value()).isEqualTo(200);
+            passedLastSession(s, s.matric(0), s.c3, 1);
+            passedLastSession(s, s.matric(1), s.c4, 2);
+
+            // ── 1: the page offers the course A passed: selectable, the pass said by its evidence, no reason ──
+            Map<String, Object> page = mine(ta, s);
+            assertThat(row(page, s.c3)).containsEntry("selectable", true).containsEntry("evidence", "RESULT_PASSED").containsEntry("source", "STRUCTURE").containsEntry("status", "OUTSTANDING");
+            assertThat(row(page, s.c3).get("reason")).isNull();
+
+            // ── 2: A selects it: Pending verification, chosen over the pass, and the page's own reconcile takes nothing back ──
+            ResponseEntity<Map> chosen = select(ta, s, s.c3);
+            assertThat(chosen.getStatusCode().value()).as(String.valueOf(chosen.getBody())).isEqualTo(200);
+            Map<String, Object> held = mine(ta, s);
+            assertThat(row(held, s.c3)).containsEntry("verification", "PENDING_VERIFICATION").containsEntry("status", "SELECTED").containsEntry("evidence", "RESULT_PASSED");
+            UUID selA = selection(held, s.c3);
+            assertThat(chosenOverPass(selA)).isTrue();
+            ResponseEntity<Map> quiet = it.call(ta, HttpMethod.POST, "/api/v1/me/summer/reconcile", Map.of("session", s.session));
+            assertThat(quiet.getStatusCode().value()).as(String.valueOf(quiet.getBody())).isEqualTo(200);
+            assertThat(((Number) quiet.getBody().get("changed")).intValue()).isZero();
+            assertThat(row(mine(ta, s), s.c3)).containsEntry("verification", "PENDING_VERIFICATION").containsEntry("status", "SELECTED");
+
+            // ── 3: A pays: a reference is drawn for the programme fee and the course (the draw takes nothing back), the course is registered ──
+            ResponseEntity<Map> ref = it.call(ta, HttpMethod.POST, "/api/v1/me/summer/reference", Map.of("session", s.session));
+            assertThat(ref.getStatusCode().value()).as(String.valueOf(ref.getBody())).isEqualTo(200);
+            assertThat(ref.getBody().get("reference")).isNotNull();
+            assertThat(ref.getBody()).doesNotContainKey("takenBack");
+            assertThat(money(ref.getBody().get("amount"))).isEqualByComparingTo("55000");
+            confirm(String.valueOf(ref.getBody().get("reference")));
+            assertThat(row(mine(ta, s), s.c3)).containsEntry("status", "REGISTERED").containsEntry("verification", "PENDING_VERIFICATION");
+            assertThat(entry(a, s, s.c3, "status")).isIn("APPROVED", "REGISTERED");
+            assertThat(entry(a, s, s.c3, "entry_type")).isEqualTo("CURRENT");
+            assertThat(jdbc.sql("SELECT state FROM registration.summer_charge WHERE student_id = :st AND session = :s AND course_code = :c AND kind = 'COURSE'")
+                    .param("st", a).param("s", s.session).param("c", s.c3).query(String.class).single()).isEqualTo("PAID");
+            assertThat(((Number) it.call(ta, HttpMethod.POST, "/api/v1/me/summer/reconcile", Map.of("session", s.session)).getBody().get("changed")).intValue()).isZero();
+
+            // ── 4: the Academic Office's queue says it was chosen over a pass; it is no flag, so it is not under Needs review ──
+            Map<String, Object> queue = it.get(academic, s.path + "/selections?state=ANY&size=200").getBody();
+            assertThat(queueRow(queue, selA)).containsEntry("selected_over_pass", true).containsEntry("needs_review", false).containsEntry("state", "PENDING_VERIFICATION").containsEntry("evidence", "RESULT_PASSED");
+            assertThat(queueRow(queue, selA).get("review_flag")).isNull();
+            Map<String, Object> drawer = (Map<String, Object>) it.get(academic, s.path + "/selections/" + selA).getBody().get("selection");
+            assertThat(drawer).containsEntry("selected_over_pass", true);
+            assertThat(drawer.get("review_flag")).isNull();
+            Map<String, Object> review = it.get(academic, s.path + "/selections?flag=REVIEW&state=ANY&size=200").getBody();
+            assertThat(((List<Map<String, Object>>) review.get("rows")).stream().map(r -> String.valueOf(r.get("selection_id"))).toList()).doesNotContain(selA.toString());
+            // the queue of the paid courses (a branch of its own, paid=PAID) carries the mark too
+            Map<String, Object> paidQueue = it.get(academic, s.path + "/selections?paid=PAID&state=ANY&size=200").getBody();
+            assertThat(queueRow(paidQueue, selA)).containsEntry("selected_over_pass", true).containsEntry("charge_state", "PAID").containsEntry("needs_review", false);
+            // the examination gate counts a paid course not yet verified, over a pass or not
+            assertThat(((Map<String, Object>) it.get(academic, s.path + "/period").getBody())).containsEntry("unverified", 1);
+
+            // ── 5: the Office confirms it (allowed, because it was chosen over the pass) and the gate lets go ──
+            ResponseEntity<Map> confirmed = decide(s, academic, List.of(selA), "CONFIRM", null);
+            assertThat(confirmed.getStatusCode().value()).as(String.valueOf(confirmed.getBody())).isEqualTo(200);
+            assertThat(confirmed.getBody()).containsEntry("decided", 1);
+            assertThat((List<?>) confirmed.getBody().get("refused")).isEmpty();
+            assertThat(((Map<String, Object>) it.get(academic, s.path + "/period").getBody())).containsEntry("unverified", 0);
+            assertThat(row(mine(ta, s), s.c3)).containsEntry("verification", "CONFIRMED_OUTSTANDING").containsEntry("status", "REGISTERED");
+            assertThat(entry(a, s, s.c3, "entry_type")).isEqualTo("CURRENT");   // nothing is owed, so no carry-over machinery reads the entry
+            assertThat(((Number) it.call(ta, HttpMethod.POST, "/api/v1/me/summer/reconcile", Map.of("session", s.session)).getBody().get("changed")).intValue()).isZero();
+            assertThat(chosenOverPass(selA)).isTrue();
+
+            // ── 6: a pass published AFTER a choice is not a choice over it: B's unpaid c4 is taken back as it always was ──
+            Map<String, Object> bPage = mine(tb, s);
+            assertThat(row(bPage, s.c4)).containsEntry("evidence", "RESULT_PASSED").containsEntry("verification", "PENDING_VERIFICATION");
+            UUID selB = selection(bPage, s.c4);
+            assertThat(chosenOverPass(selB)).isFalse();
+            ResponseEntity<Map> takenBack = it.call(tb, HttpMethod.POST, "/api/v1/me/summer/reconcile", Map.of("session", s.session));
+            assertThat(takenBack.getStatusCode().value()).as(String.valueOf(takenBack.getBody())).isEqualTo(200);
+            assertThat(((Number) takenBack.getBody().get("changed")).intValue()).isGreaterThanOrEqualTo(1);
+            assertThat(row(mine(tb, s), s.c4)).containsEntry("verification", "NOT_OUTSTANDING");
+            assertThat(jdbc.sql("SELECT state FROM registration.summer_charge WHERE student_id = :st AND session = :s AND course_code = :c AND kind = 'COURSE'")
+                    .param("st", b).param("s", s.session).param("c", s.c4).query(String.class).single()).isEqualTo("CANCELLED");
+            assertThat(queueRow(it.get(academic, s.path + "/selections?state=ANY&size=200").getBody(), selB)).containsEntry("selected_over_pass", false);
+
+            // ── 7: the export carries the column, right after Needs review, and says Yes only for A's course ──
+            String text = new String(it.getBytes(academic, s.path + "/selections/export?state=ANY").getBody(), StandardCharsets.UTF_8);
+            assertThat(text).contains("Result evidence,Needs review,Chosen over a pass,Student says passed,Clarification");
+            assertThat(text.lines().filter(l -> l.contains(s.matric(0)) && l.contains(s.c3)).toList()).singleElement()
+                    .satisfies(l -> assertThat(l).contains("Result on record: passed,No,Yes,"));
+            assertThat(text.lines().filter(l -> l.contains(s.matric(1)) && l.contains(s.c4)).toList()).singleElement()
+                    .satisfies(l -> assertThat(l).contains("Result on record: passed,").doesNotContain("Result on record: passed,No,Yes,"));
+
+            // ── 8: the Office REJECTS a paid course chosen over a pass: the entry is withdrawn, the fee (and the programme fee, it being the last course) is held as a
+            //       Summer credit, nothing is refunded by itself, and the course cannot be chosen again in the Summer ──
+            UUID rejectedStudent = s.student("E", 2, 400);
+            String tr = student(rejectedStudent);
+            passedLastSession(s, s.matric(2), s.c3, 1);
+            assertThat(select(tr, s, s.c3).getStatusCode().value()).isEqualTo(200);
+            pay(tr, s);
+            UUID selR = selection(mine(tr, s), s.c3);
+            assertThat(chosenOverPass(selR)).isTrue();
+            assertThat(queueRow(it.get(academic, s.path + "/selections?paid=PAID&state=ANY&size=200").getBody(), selR)).containsEntry("selected_over_pass", true).containsEntry("state", "PENDING_VERIFICATION");
+            ResponseEntity<Map> rejection = decide(s, academic, List.of(selR), "REJECT", "The student has passed this course and does not owe it");
+            assertThat(rejection.getStatusCode().value()).as(String.valueOf(rejection.getBody())).isEqualTo(200);
+            assertThat(rejection.getBody()).containsEntry("decided", 1).containsEntry("withdrawn", 1);
+            assertThat((List<?>) rejection.getBody().get("refused")).isEmpty();
+            assertThat(money(rejection.getBody().get("credited"))).isEqualByComparingTo("55000");
+            assertThat(entry(rejectedStudent, s, s.c3, "status")).isEqualTo("WITHDRAWN");
+            assertThat(jdbc.sql("SELECT coalesce(sum(amount), 0) FROM registration.summer_credit WHERE student_id = :st AND session = :s AND state = 'OPEN'")
+                    .param("st", rejectedStudent).param("s", s.session).query(BigDecimal.class).single()).isEqualByComparingTo("55000");
+            assertThat(row(mine(tr, s), s.c3)).containsEntry("verification", "REJECTED").containsEntry("status", "TAKEN_OFF").containsEntry("selectable", false);
+            ResponseEntity<Map> refusedAgain = select(tr, s, s.c3);
+            assertThat(refusedAgain.getStatusCode().value()).isEqualTo(422);
+            assertThat(refusedAgain.getBody()).containsEntry("code", "SUMMER_COURSE_REFUSED");
+
+            // ── 9: a course the student REMOVED and chooses again over a pass goes back to Pending verification, though the results had confirmed it as owed:
+            //       the Academic Office sees it, and once it is paid the examination gate counts it ──
+            UUID againStudent = s.student("F", 3, 400);
+            String tf = student(againStudent);
+            failedLastSession(s, s.matric(3));
+            assertThat(select(tf, s, s.c1).getStatusCode().value()).isEqualTo(200);
+            assertThat(row(mine(tf, s), s.c1)).containsEntry("basis", "CARRY_OVER").containsEntry("verification", "CONFIRMED_OUTSTANDING");
+            remove(tf, s, s.c1);
+            passedLastSession(s, s.matric(3), s.c1, 1);   // the pass is published after the removal, and no reconcile has run
+            ResponseEntity<Map> again = select(tf, s, s.c1);
+            assertThat(again.getStatusCode().value()).as(String.valueOf(again.getBody())).isEqualTo(200);
+            Map<String, Object> againPage = mine(tf, s);
+            assertThat(row(againPage, s.c1)).containsEntry("verification", "PENDING_VERIFICATION").containsEntry("status", "SELECTED").containsEntry("evidence", "RESULT_PASSED");
+            assertThat(row(againPage, s.c1).get("verified_via")).isNull();
+            UUID selF = selection(againPage, s.c1);
+            assertThat(chosenOverPass(selF)).isTrue();
+            assertThat((List<Map<String, Object>>) it.get(academic, s.path + "/selections/" + selF).getBody().get("history"))
+                    .anySatisfy(h -> {
+                        assertThat(h).containsEntry("action", "REOPENED");
+                        assertThat(String.valueOf(h.get("reason"))).contains("Chosen again over a pass");
+                    });
+            assertThat(reconciled(tf, s)).isZero();
+            int gateBefore = unverified(academic, s);
+            pay(tf, s);
+            assertThat(entry(againStudent, s, s.c1, "entry_type")).isEqualTo("CURRENT");
+            assertThat(unverified(academic, s)).isEqualTo(gateBefore + 1);
+            assertThat(queueRow(it.get(academic, s.path + "/selections?state=PENDING_VERIFICATION&size=200").getBody(), selF))
+                    .containsEntry("selected_over_pass", true).containsEntry("state", "PENDING_VERIFICATION").containsEntry("needs_review", false);
+
+            // ── 10: a selection the student REMOVED holds nothing: a pass published afterwards changes nothing for it (it is not decided Not outstanding) and the
+            //        course may be chosen again, over the pass ──
+            UUID removedStudent = s.student("G", 4, 400);
+            String tg = student(removedStudent);
+            assertThat(select(tg, s, s.c2).getStatusCode().value()).isEqualTo(200);
+            remove(tg, s, s.c2);
+            passedLastSession(s, s.matric(4), s.c2, 2);
+            assertThat(reconciled(tg, s)).isZero();
+            assertThat(selectionState(removedStudent, s, s.c2)).isEqualTo("PENDING_VERIFICATION");   // not decided Not outstanding by the pass
+            assertThat(row(mine(tg, s), s.c2)).containsEntry("selectable", true).containsEntry("evidence", "RESULT_PASSED");
+            ResponseEntity<Map> chosenOver = select(tg, s, s.c2);
+            assertThat(chosenOver.getStatusCode().value()).as(String.valueOf(chosenOver.getBody())).isEqualTo(200);
+            UUID selG = selection(mine(tg, s), s.c2);
+            assertThat(chosenOverPass(selG)).isTrue();
+            assertThat(row(mine(tg, s), s.c2)).containsEntry("verification", "PENDING_VERIFICATION").containsEntry("status", "SELECTED");
+            assertThat(reconciled(tg, s)).isZero();
+
+            // ── 11: for contrast, a course paid with no pass on record and a pass published afterwards is flagged, not chosen over it: the queue says so on the paid
+            //        branch too, and the database refuses the Office's Confirm (the drawer reads these two fields to leave the button out) ──
+            UUID flaggedStudent = s.student("H", 5, 400);
+            String th = student(flaggedStudent);
+            assertThat(select(th, s, s.c4).getStatusCode().value()).isEqualTo(200);
+            pay(th, s);
+            passedLastSession(s, s.matric(5), s.c4, 2);
+            assertThat(reconciled(th, s)).isGreaterThanOrEqualTo(1);
+            UUID selH = selection(mine(th, s), s.c4);
+            assertThat(chosenOverPass(selH)).isFalse();
+            assertThat(queueRow(it.get(academic, s.path + "/selections?paid=PAID&state=ANY&size=200").getBody(), selH))
+                    .containsEntry("selected_over_pass", false).containsEntry("needs_review", true).containsEntry("review_flag", "PASSED_ON_RECORD").containsEntry("evidence", "RESULT_PASSED");
+            assertThat((Map<String, Object>) it.get(academic, s.path + "/selections/" + selH).getBody().get("selection")).containsEntry("selected_over_pass", false).containsEntry("evidence", "RESULT_PASSED");
+            assertThat(((List<Map<String, Object>>) decide(s, academic, List.of(selH), "CONFIRM", null).getBody().get("refused")).stream().map(r -> r.get("code")).toList())
+                    .containsExactly("SUMMER_PASSED_CONFIRM");
         } finally {
             s.close();
         }

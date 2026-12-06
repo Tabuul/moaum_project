@@ -9,7 +9,7 @@ import { DTable } from "@/components/proto/DTable";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { useAct } from "../common";
 import {
-  courseSemesterWord, evidenceWord, failedInWord, naira, num, originSourceWord, plural, registrationCategoryWord, registrationStatusWord, verificationTone,
+  PASSED_HELD_WORD, courseSemesterWord, evidenceWord, failedInWord, naira, num, originSourceWord, passedHeld, plural, registrationCategoryWord, registrationStatusWord, verificationTone,
   selectionVerificationWord, viaWord, claimOf, claimOffered, claimRefreshOn, claimWords, type MySummer, type SummerClaim, type SummerCourse,
 } from "@/lib/summer";
 
@@ -112,6 +112,7 @@ export function Selections({ d, printHref }: { d: MySummer; printHref: string | 
               {c.verification === "NOT_OUTSTANDING" || c.verification === "REJECTED" ? <span>{c.decision_reason}</span> : null}
               {asked ? <span><b>The Academic Office asks:</b> {c.clarification_note}</span> : null}
               {!asked && !claim && c.student_note ? <span className="sub2">Your note: {c.student_note}</span> : null}
+              {!asked && !claim && passedHeld(c) ? <span className="sub2 blk">{PASSED_HELD_WORD}</span> : null}
               {asked ? <Reply session={session} c={c} claimed={claim !== null} /> : null}
               {claim ? <ClaimState k={claim} />
                 : claimOffered(c, d.claims) ? <Claim session={session} c={c} />

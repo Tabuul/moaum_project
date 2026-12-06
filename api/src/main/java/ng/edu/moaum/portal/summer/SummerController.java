@@ -272,7 +272,10 @@ class SummerController {
     }
 
     /** the courses chosen, with where the student says they owe each (optional): the database holds the pool and every rule (the
-     *  course must be one of the programme's, one owed or one authorised; not passed, not registered, not decided against) */
+     *  course must be one of the programme's, one owed or one authorised; not registered, not decided against; V799: a pass on record is
+     *  no refusal — the selection is made over the pass, is Pending verification whatever brought the course in and whatever its earlier history (a
+     *  course the student removed and chooses again over a pass goes back to Pending even if it stood confirmed) and is left alone by the portal for
+     *  that pass; the Academic Office decides it) */
     @PostMapping("/api/v1/me/summer/select")
     @PreAuthorize("hasAuthority('OFFICE_student')")
     @Transactional
@@ -367,9 +370,11 @@ class SummerController {
         return c;
     }
 
-    /** V779: the page brings the stored verification state up to date against the results now on the portal (a pass taken back,
-     *  a failure confirmed, a result rolled back), once after it renders and only when it has something to reconcile; the reading of
-     *  the page writes nothing, so this is its own request. ICT Support's view refuses every write before it gets here */
+    /** V779: the page brings the stored verification state up to date against the results now on the portal (a pass published after the
+     *  choice taken back or flagged, a failure confirmed, a result rolled back), once after it renders and only when it has something to
+     *  reconcile; V799: a course chosen over a pass already on record is left as it is, and so is a selection the student removed (nothing
+     *  due or paid: a pass published later changes nothing for it, and the course may be chosen again); the reading of the page writes
+     *  nothing, so this is its own request. ICT Support's view refuses every write before it gets here */
     @PostMapping("/api/v1/me/summer/reconcile")
     @PreAuthorize("hasAuthority('OFFICE_student')")
     Map<String, Object> reconcile(Authentication auth, @Valid @RequestBody ForSession body) {

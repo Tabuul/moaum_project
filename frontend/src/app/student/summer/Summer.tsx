@@ -69,7 +69,8 @@ function Registered({ d, name, number, printHref }: { d: MySummer; name: string;
 }
 
 /** the page asks the server, once after it renders, to read the student's selections against the published results (a selection a
- *  published pass has overtaken is taken back or flagged); it reads itself again only when something changed. A page read never
+ *  pass published after the choice has overtaken is taken back or flagged; a course chosen over a pass already on record is left, V799); it
+ *  reads itself again only when something changed. A page read never
  *  writes: this is its own request, and ICT Support's read-only view of the portal is refused it and goes on. */
 function useReconcile(session: string | null, reconcilable: boolean) {
   const router = useRouter();

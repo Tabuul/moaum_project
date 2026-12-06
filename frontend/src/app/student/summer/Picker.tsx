@@ -13,8 +13,9 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { notify } from "@/components/proto/Toast";
 import { useAct } from "../common";
 import {
-  SELECT_LIMIT, asTakenWord, courseReasonWord, courseSemesterWord, courseStatusWords, electiveSections, evidenceTone, evidenceWord, filterElectives, filterPool, groupByLevel, isElective, naira, plural, poolCounts,
-  poolLevels, selectedToast, selectionCost, selectionFormula, splitPool, tceView, type MySummer, type PoolFilter, type SummerCourse,
+  PASSED_SELECTABLE_WORD, SELECT_LIMIT, asTakenWord, courseReasonWord, courseSemesterWord, courseStatusWords, electiveSections, evidenceTone, evidenceWord, filterElectives, filterPool, groupByLevel,
+  isElective, namedByOffice, naira, originAsked, passedSelectable, passedTickedLine, plural, poolCounts, poolLevels, selectedToast, selectionCost, selectionFormula, splitPool, tceView,
+  type MySummer, type PoolFilter, type SummerCourse,
 } from "@/lib/summer";
 import { AvailableElectives, SelectedElectives, TcePanel } from "./Electives";
 
@@ -50,6 +51,8 @@ export function Picker({ d, sessions }: { d: MySummer; sessions: string[] }) {
   const cost = selectionCost(batch.length, d.account, d.fee);
   const view = tceView(d.tce, liveCourses, courses);
   const electivesPicked = liveCourses.filter(isElective).length;
+  // V799: a course ticked although the results show a pass is decided by the Academic Office; the student is told the money consequence before paying
+  const passedPicked = liveCourses.filter((c) => c.evidence === "RESULT_PASSED").length;
   // an origin is given whole (the session and the semester) or not at all
   const half = live.some((code) => { const o = origins[code]; return !!o && (!!o.session !== !!o.semester); });
 
@@ -89,7 +92,7 @@ export function Picker({ d, sessions }: { d: MySummer; sessions: string[] }) {
       <TcePanel d={d} picked={liveCourses} pool={courses} />
       <Panel title="Select your courses" right={`${plural(compulsory.length, "compulsory course")} · ${plural(electives.length, "elective")} · first and second semester together`}>
         <PBody>
-          <div className="sub2 mb-2">Search your programme&rsquo;s courses and tick the ones you believe you still owe. You may select courses even where your earlier results are not on the portal; the Academic Office verifies each against your record. Electives are listed apart, below the compulsory courses.</div>
+          <div className="sub2 mb-2">Search your programme&rsquo;s courses and tick the ones you believe you still owe. You may select courses even where your earlier results are not on the portal; the Academic Office verifies each against your record. A course your results show you passed can be ticked too; the Academic Office decides it. Electives are listed apart, below the compulsory courses.</div>
           <div className="filterbar" role="search">
             <div className="field" style={{ flex: "2 1 220px" }}>
               <label htmlFor="sp-q">Search</label>
@@ -138,7 +141,7 @@ export function Picker({ d, sessions }: { d: MySummer; sessions: string[] }) {
                   <b key={`c${c.course_code}`} className="tnum">{c.course_code}</b>,
                   <span key={`n${c.course_code}`}>{c.title ?? "—"}
                     {taken ? <span className="blk sub2">{taken}</span> : null}
-                    {ticked ? (
+                    {ticked && originAsked(c) ? (
                       <span className="blk" style={{ marginTop: "var(--s-1)" }}>
                         <span className="sub2 blk">Where did you owe it? (optional)</span>
                         <span className="row row--tight">
@@ -161,6 +164,8 @@ export function Picker({ d, sessions }: { d: MySummer; sessions: string[] }) {
                   <span key={`p${c.course_code}`}>
                     {status ? <Pil kind={status[1]}>{status[0].toUpperCase()}</Pil> : null}
                     {!c.selectable && c.reason && !(status && (c.reason === "ALREADY_REGISTERED" || c.reason === "ALREADY_SELECTED")) ? <span className="blk sub2">{courseReasonWord(c.reason)}</span> : null}
+                    {namedByOffice(c) ? <span className="blk sub2">{namedByOffice(c)}</span> : null}
+                    {passedSelectable(c, canSelect) ? <span className="blk sub2">{PASSED_SELECTABLE_WORD}</span> : null}
                     {(c.verification === "NOT_OUTSTANDING" || c.verification === "REJECTED") && c.decision_reason ? <span className="blk sub2">{c.decision_reason}</span> : null}
                   </span>,
                   <span key={`f${c.course_code}`} className="tnum">{naira(c.course_fee)}</span>,
@@ -179,6 +184,7 @@ export function Picker({ d, sessions }: { d: MySummer; sessions: string[] }) {
           <div>
             <b className="tnum">{batch.length} selected · {units} unit{units === 1 ? "" : "s"}{electivesPicked ? ` (${plural(electivesPicked, "elective")})` : ""} · {selectionFormula(batch.length, d.account, d.fee)}</b>
             {view ? <div className="sub2">Projected TCE after registration: <b className="tnum">{view.projected}</b>{view.projectedRemaining === null ? "" : ` · ${view.projectedRemaining} still to earn`} · credit units held or chosen: <b className="tnum">{view.unitsAfter}</b>{view.cap === null ? "" : ` of ${view.cap}`}{view.reserved > 0 ? ` (${view.reserved} kept for the courses you owe)` : ""}</div> : null}
+            {passedPicked > 0 ? <div className="sub2">{passedTickedLine(passedPicked)}</div> : null}
             {live.length > SELECT_LIMIT ? <div className="sub2">Select up to {SELECT_LIMIT} at a time; select the rest afterwards.</div> : null}
             {half ? <div className="sub2 ink-red">Say both the session and the semester where you owed a course, or neither.</div> : null}
             {view?.overCap ? <div className="sub2 ink-red">This is over the credit-unit maximum of {view.cap}: untick a course.</div> : null}

@@ -9,7 +9,9 @@ import {
   plural, poolCounts, poolLevels, queryString, reasonOk, registrationCategoryWord, registrationStatusWord, reportRow, reportTotal, reviewReasonWord, scopeLine,
   selectionCost, selectionFormula, chargeLines, semesterWord, sessionPath, showSummerCard, verificationTone, verificationWord, verificationWords, viaWord,
   AUTHORISATION_GONE_WORD, REVIEW_ACTION_WORD, claimOf, claimOffered, claimRefreshOn, claimWords, keepOffered, creditItemWord, creditReopenable, creditSourceWords, isProgrammeCredit, isSummerSitting, selectedToast, summerSittingEdit,
-  type MySummer, type SummerClaim, type SummerCourse, type SummerPeriod, type SummerSummary,
+  CHOSEN_OVER_PASS_FLAG, CHOSEN_OVER_PASS_LABEL, CHOSEN_OVER_PASS_NOTE, CHOSEN_OVER_PASS_TITLE, NAMED_BY_OFFICE_WORD, PASSED_HELD_WORD, PASSED_SELECTABLE_WORD,
+  chosenOverPassNote, confirmOffered, namedByOffice, originAsked, passedHeld, passedSelectable, passedTickedLine,
+  type MySummer, type SummerClaim, type SummerCourse, type SummerPeriod, type SummerSelectionRow, type SummerSummary,
 } from "./summer.ts";
 import { bffResponseHeaders } from "./bff-headers.ts";
 
@@ -71,7 +73,9 @@ test("a course says where it was failed, or that the Academic Office named it", 
   assert.equal(failedInWord({ original_session: null, original_semester: 1, basis: "STUDENT_SELECTED" }), "First semester");
   assert.equal(failedInWord({ original_session: "2023/2024", original_semester: null, basis: "STUDENT_SELECTED" }), "2023/2024");
   assert.equal(semesterWord(3), "Summer");
-  assert.equal(courseReasonWord("PASSED"), "Passed");
+  // V799: a course with a pass on record is selectable, so the database no longer gives the reason PASSED and no word is kept for it: a stale answer
+  // would print the raw code (the evidence's word, "Result on record: passed", is what the page says)
+  assert.equal(courseReasonWord("PASSED"), "PASSED");
   // V787: a course whose result of the session is awaited is selectable: the database gives no reason for it, so there is no word for one
   assert.equal(courseReasonWord("RESULT_AWAITED"), "RESULT_AWAITED");
   assert.equal(courseSemesterWord({ both_semesters: true, course_semester: 1 }), "Both");
@@ -84,8 +88,10 @@ test("the course's reasons carry the words V779 adds, and the old ones", () => {
   assert.equal(COURSE_REASON_WORD.DECIDED_REJECTED, "Rejected by the Academic Office");
   // exactly the reasons registration.summer_selectable gives (its why-chain), each with a word; none the database never gives (F10)
   // V793 adds the two an elective is held for: its twin code held, and a prerequisite not passed (V797 took its result awaited off: no reason, the evidence says it)
-  const emitted = ["COURSE_UNKNOWN", "COURSE_ENDED", "ALREADY_REGISTERED", "ALREADY_SELECTED", "DECIDED_NOT_OUTSTANDING", "DECIDED_REJECTED", "SIWES_OWN_PAGE", "PASSED",
+  // V799 takes PASSED off: a pass on record refuses nothing
+  const emitted = ["COURSE_UNKNOWN", "COURSE_ENDED", "ALREADY_REGISTERED", "ALREADY_SELECTED", "DECIDED_NOT_OUTSTANDING", "DECIDED_REJECTED", "SIWES_OWN_PAGE",
     "ELECTIVE_PREREQUISITE", "ELECTIVE_TWIN_HELD"];
+  assert.equal(COURSE_REASON_WORD.PASSED, undefined);
   for (const k of emitted) assert.ok(COURSE_REASON_WORD[k], k);
   assert.deepEqual(Object.keys(COURSE_REASON_WORD).sort(), [...emitted].sort());
   assert.equal(courseReasonWord(null), "");
@@ -157,7 +163,9 @@ test("a course the student selected is never called a carry-over", () => {
   assert.equal(registrationCategoryWord("STUDENT_SELECTED"), "Student-selected course");
   // no word a student reads for a student-selected course contains "carry-over", whatever its state
   const said = [registrationCategoryWord("STUDENT_SELECTED"), ...Object.values(VERIFICATION_WORD), ...Object.values(VIA_WORD), ...Object.values(EVIDENCE_WORD),
-    registrationStatusWord("SELECTED"), registrationStatusWord("REGISTERED"), registrationStatusWord("TAKEN_OFF"), INCOMPLETE_RESULTS_WORD, ...Object.values(COURSE_REASON_WORD)];
+    registrationStatusWord("SELECTED"), registrationStatusWord("REGISTERED"), registrationStatusWord("TAKEN_OFF"), INCOMPLETE_RESULTS_WORD, ...Object.values(COURSE_REASON_WORD),
+    // V799: what a student reads of a course chosen over a pass
+    PASSED_SELECTABLE_WORD, PASSED_HELD_WORD, passedTickedLine(1), passedTickedLine(3), NAMED_BY_OFFICE_WORD, failedInWord({ basis: "STUDENT_SELECTED", original_session: null, original_semester: null, evidence: "RESULT_PASSED" })];
   for (const s of said) assert.ok(!/carry-?over/i.test(s), s);
   for (const status of ["OUTSTANDING", "SELECTED", "REGISTERED", "TAKEN_OFF"] as const) {
     const w = courseStatusWords({ status, evidence: "NO_RESULT", basis: "STUDENT_SELECTED" });
@@ -657,4 +665,108 @@ test("V798: a claim is read in the student's own words by where it stands, and t
   assert.equal(reviewReasonWord("PASSED_ON_RECORD"), "A pass is on record: decide");
   assert.equal(REVIEW_ACTION_WORD.PASSED_CLAIMED, "Student says they passed it");
   assert.equal(REVIEW_ACTION_WORD.CLAIM_KEPT, "Kept on the registration");
+});
+
+test("V799: a course whose pass is on record is never owed, whatever brought it into the pool, and is still selectable", () => {
+  // the amber evidence stays; the page never says Outstanding of it and "My outstanding" leaves it out
+  for (const basis of ["STUDENT_SELECTED", "AUTHORISED", "CARRY_OVER", "ELECTIVE"] as const) {
+    assert.equal(isOwed({ evidence: "RESULT_PASSED", basis }), false, basis);
+    assert.equal(courseStatusWords({ status: "OUTSTANDING", evidence: "RESULT_PASSED", basis }), null, basis);
+  }
+  // what is owed is as it was: a failure, a carry-over, a course the Academic Office named (its pass aside); a result awaited or none is not a debt
+  assert.equal(isOwed({ evidence: "RESULT_FAILED", basis: "STUDENT_SELECTED" }), true);
+  assert.equal(isOwed({ evidence: "NO_RESULT", basis: "CARRY_OVER" }), true);
+  assert.equal(isOwed({ evidence: "NO_RESULT", basis: "AUTHORISED" }), true);
+  assert.equal(isOwed({ evidence: null, basis: "AUTHORISED" }), true);
+  assert.equal(isOwed({ evidence: "RESULT_AWAITED", basis: "STUDENT_SELECTED" }), false);
+  // held, the status pill says what it is, as for any course
+  assert.deepEqual(courseStatusWords({ status: "SELECTED", evidence: "RESULT_PASSED", basis: "AUTHORISED" }), ["Selected: unpaid", "warn"]);
+  assert.deepEqual(courseStatusWords({ status: "REGISTERED", evidence: "RESULT_PASSED", basis: "STUDENT_SELECTED" }), ["Registered", "ok"]);
+  // the picker's "My outstanding" filter and its count leave a passed course out, one the Academic Office named included; each is still selectable
+  const pool = [
+    course("A 1", { source: "AUTHORISED", basis: "AUTHORISED", evidence: "RESULT_PASSED" }), course("A 2", { evidence: "RESULT_FAILED" }),
+    course("A 3", { evidence: "RESULT_PASSED" }), course("A 4", { source: "AUTHORISED", basis: "AUTHORISED", evidence: "NO_RESULT" }),
+  ];
+  assert.deepEqual(filterPool(pool, { scope: "outstanding" }).map((c) => c.course_code), ["A 2", "A 4"]);
+  assert.equal(poolCounts(pool).outstanding, 2);
+  assert.equal(poolCounts(pool).selectable, 4);
+});
+
+test("V799: what is said of a course chosen over a pass — to the student, and to the Academic Office", () => {
+  assert.equal(PASSED_SELECTABLE_WORD, "Your results show you passed it. You may still select it.");
+  assert.equal(PASSED_HELD_WORD, "Your results show a pass. The Academic Office decides whether this course stands.");
+  // the picker says it of a course that can be ticked and whose results show a pass, and of no other
+  assert.equal(passedSelectable(course("P 1", { evidence: "RESULT_PASSED" })), true);
+  assert.equal(passedSelectable(course("P 1", { evidence: "RESULT_PASSED", selectable: false, reason: "ALREADY_SELECTED", status: "SELECTED" })), false);
+  assert.equal(passedSelectable(course("P 2", { evidence: "RESULT_FAILED" })), false);
+  assert.equal(passedSelectable(course("P 3", { evidence: "NO_RESULT" })), false);
+  // and only where a checkbox is drawn: with registration closed or the fees not published the page cannot select, and the row does not promise it
+  assert.equal(passedSelectable(course("P 1", { evidence: "RESULT_PASSED" }), true), true);
+  assert.equal(passedSelectable(course("P 1", { evidence: "RESULT_PASSED" }), false), false);
+  // a course held over a pass waits for the Office, until an officer has confirmed it (then the verification column says so and nothing more)
+  const held = (o: Partial<SummerCourse> = {}) => course("P 4", { status: "REGISTERED", selectable: false, reason: "ALREADY_REGISTERED", evidence: "RESULT_PASSED", verification: "PENDING_VERIFICATION", ...o });
+  assert.equal(passedHeld(held()), true);
+  assert.equal(passedHeld(held({ status: "SELECTED", reason: "ALREADY_SELECTED" })), true);
+  assert.equal(passedHeld(held({ verification: "CONFIRMED_OUTSTANDING", verified_via: "RESULTS" })), true);
+  assert.equal(passedHeld(held({ verification: "CONFIRMED_OUTSTANDING", verified_via: "OFFICER" })), false);
+  assert.equal(passedHeld(held({ status: "OUTSTANDING" })), false);
+  assert.equal(passedHeld(held({ status: "TAKEN_OFF" })), false);
+  assert.equal(passedHeld(held({ evidence: "RESULT_FAILED" })), false);
+  // the sticky bar: the money consequence, before paying, in the singular and the plural; nothing when no such course is ticked
+  // the money is told as it is: only a course already paid holds its fee (and the programme fee, if it was the last course) as a Summer credit; an unpaid one is simply taken off;
+  // either way the decision is final in the Summer
+  assert.equal(passedTickedLine(1), "1 course you ticked shows a pass on your record. The Academic Office decides it. If it finds it not outstanding or rejects it, the course is taken off and you cannot choose it again this Summer. If you have paid for it, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off.");
+  assert.match(passedTickedLine(3), /^3 courses you ticked show a pass on your record\. The Academic Office decides each of them\./);
+  assert.match(passedTickedLine(3), /not outstanding or rejects it, that course is taken off and you cannot choose it again this Summer\. For a course you have paid for, its fee \(and the programme fee, if it was your last course\) is held for you as a Summer credit; nothing is refunded automatically\. An unpaid course is simply taken off\.$/);
+  assert.equal(passedTickedLine(0), "");
+  // never a carry-over: a student chose it
+  for (const s of [PASSED_SELECTABLE_WORD, PASSED_HELD_WORD, passedTickedLine(1), passedTickedLine(2)]) assert.ok(!/carry-?over/i.test(s), s);
+  // the Office: a label, not a flag — a selection chosen over a pass is never counted under Needs review, so it has no review reason
+  assert.equal(CHOSEN_OVER_PASS_LABEL, "CHOSEN OVER A PASS");
+  assert.equal(CHOSEN_OVER_PASS_TITLE, "The student chose this course although a pass is on record");
+  assert.equal(CHOSEN_OVER_PASS_FLAG, "None: chosen over a pass");
+  assert.equal(CHOSEN_OVER_PASS_NOTE, "The pass is in the results below. Confirm keeps the course on the registration; Not outstanding or Reject takes it off, and the student cannot choose it again this Summer.");
+  // the drawer's money sentence is conditioned on the course's own charge: a Summer credit is held only for a PAID course
+  assert.match(chosenOverPassNote("PAID"), /^The pass is in the results below\..* It is paid: Not outstanding or Reject holds its fee \(and the programme fee, if it is the student's last course\) as a Summer credit, and nothing is refunded automatically\.$/);
+  assert.match(chosenOverPassNote("DUE"), /It is unpaid: Not outstanding or Reject cancels its charge, and nothing is held\.$/);
+  assert.match(chosenOverPassNote("CANCELLED"), /It holds no charge: a decision holds nothing\.$/);
+  assert.match(chosenOverPassNote(null), /It holds no charge: a decision holds nothing\.$/);
+  assert.ok(!/Summer credit/.test(chosenOverPassNote("DUE")) && !/Summer credit/.test(chosenOverPassNote(undefined)));
+  for (const st of ["PAID", "DUE", "CANCELLED", null]) assert.ok(!/carry-?over/i.test(chosenOverPassNote(st)));
+  // the Office's drawer offers Confirm over a pass only where the course was chosen over it; a pass published after the choice is decided Not outstanding or Reject
+  const row: Pick<SummerSelectionRow, "selected_over_pass" | "needs_review" | "review_flag" | "evidence" | "state"> =
+    { selected_over_pass: true, needs_review: false, review_flag: null, evidence: "RESULT_PASSED", state: "PENDING_VERIFICATION" };
+  assert.equal(reviewReasonWord(row.review_flag), "");
+  const sel = (o: Partial<typeof row>): typeof row => ({ ...row, ...o });
+  assert.equal(confirmOffered(row), true);                                                                              // chosen over the pass: Confirm is allowed
+  assert.equal(confirmOffered(sel({ selected_over_pass: false, needs_review: true, review_flag: "PASSED_ON_RECORD" })), false);   // paid, then the pass was published: flagged
+  assert.equal(confirmOffered(sel({ selected_over_pass: false, state: "NOT_OUTSTANDING" })), false);                   // taken back for it
+  assert.equal(confirmOffered(sel({ selected_over_pass: null })), false);
+  assert.equal(confirmOffered(sel({ selected_over_pass: false, evidence: "RESULT_FAILED" })), true);                   // no pass on record: as ever
+  assert.equal(confirmOffered(sel({ selected_over_pass: false, evidence: "NO_RESULT" })), true);
+  assert.equal(confirmOffered({ selected_over_pass: false }), true);                                                    // evidence not read yet
+  assert.equal(confirmOffered(sel({ evidence: "RESULT_FAILED" })), true);                                               // a stamped row whose pass was withdrawn
+});
+
+test("V799: the picker asks where a course was owed only of a course not passed, and the Office's naming of a passed course stays said", () => {
+  assert.equal(originAsked(course("O 1", { evidence: "RESULT_PASSED" })), false);
+  for (const evidence of ["RESULT_FAILED", "NO_RESULT", "RESULT_AWAITED", "CLEARED_BY_TRANSFER"] as const) assert.equal(originAsked(course("O 2", { evidence })), true, evidence);
+  assert.equal(originAsked(course("O 3", { evidence: null })), true);
+  // a course the Academic Office named that the student has passed: no Outstanding pill, not under "My outstanding", but the row still says who named it
+  const named = course("N 1", { source: "AUTHORISED", basis: "AUTHORISED", evidence: "RESULT_PASSED" });
+  assert.equal(courseStatusWords(named), null);
+  assert.equal(isOwed(named), false);
+  assert.equal(namedByOffice(named), "Named by the Academic Office");
+  assert.equal(namedByOffice(named), NAMED_BY_OFFICE_WORD);
+  assert.equal(namedByOffice({ ...named, source: "STRUCTURE" }), "Named by the Academic Office");            // the basis alone says it
+  assert.equal(namedByOffice(course("N 2", { source: "AUTHORISED", basis: "AUTHORISED", evidence: "NO_RESULT" })), null);   // still owed: the Outstanding pill says it
+  assert.equal(namedByOffice(course("N 3", { evidence: "RESULT_PASSED" })), null);                                // a course nobody named
+  assert.equal(namedByOffice({ ...named, status: "SELECTED" }), null);                                           // held: the status pill and the Owed in column say it
+  // the Owed in column of a passed course is not "Not stated": nothing was owed; a place stated before is kept, and the Office's naming reads as it did
+  assert.equal(failedInWord({ basis: "STUDENT_SELECTED", original_session: null, original_semester: null, evidence: "RESULT_PASSED" }), "Not owed: a pass is on record");
+  assert.equal(failedInWord({ basis: "STUDENT_SELECTED", original_session: null, original_semester: null, evidence: "NO_RESULT" }), "Not stated");
+  assert.equal(failedInWord({ basis: "STUDENT_SELECTED", original_session: null, original_semester: null }), "Not stated");
+  assert.equal(failedInWord({ basis: "STUDENT_SELECTED", original_session: "2024/2025", original_semester: 1, evidence: "RESULT_PASSED" }), "First semester, 2024/2025");
+  assert.equal(failedInWord({ basis: "AUTHORISED", original_session: null, original_semester: null, evidence: "RESULT_PASSED" }), "Named by the Academic Office");
+  assert.equal(failedInWord({ basis: "ELECTIVE", original_session: null, original_semester: null, evidence: "RESULT_PASSED" }), "Not owed: an elective");
 });
