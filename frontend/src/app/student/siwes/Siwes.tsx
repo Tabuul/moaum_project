@@ -8,7 +8,10 @@
  *  V777 (every SIWES course carries the fee): a student whose SIWES course is among their ordinary courses (mode COURSE) sees their
  *  courses — each with its own level and semester — the fee, paid once a session, and a link to Course Registration of the semester
  *  where the course is registered; a student who holds an unpaid SIWES course from before the rule is told so and asked the fee now.
- *  The SIWES semester's page (the Second Semester of a programme SIWES binds) is as it was. */
+ *  The SIWES semester's page (the Second Semester of a programme SIWES binds) is as it was.
+ *  V802: SIWES binds at the level the student's programme takes it (300, 400 or 500 Level, the answer's siwesLevel), never 300 said of a
+ *  programme that takes it at another; a course is theirs also where a portal deferment set it aside, or the Academic Office included
+ *  them for it (a student a session behind), and the course list says so. */
 import { useState } from "react";
 import Link from "next/link";
 import { Btn, KvGrid, LinkBtn, Note, Panel, PBody, Pil, Tiles } from "@/components/proto/ui";
@@ -18,7 +21,7 @@ import { notify } from "@/components/proto/Toast";
 import { shownCode } from "@/lib/course-code";
 import {
   clearsThemselves, courseRegistrationPage, courseWhere, courseWords, coursesToRegister, dateWord, dropOthersWords, heldAs, heldCourses, heldStanding, historyLine, isCourseMode, naira, num, otherCoursesOf,
-  ownCourseLine, ownCourseList, ownCourses, periodWords, reasonWords, registerLinks, schoolFeesOwed, schoolFeesWords, siwesCourseOf, siwesElsewhere, siwesNext, siwesTiles,
+  ownCourseLine, ownCourseList, ownCourseWhy, ownCourses, periodWords, reasonWords, registerLinks, schoolFeesOwed, schoolFeesWords, siwesCourseOf, siwesElsewhere, siwesLevelOf, siwesNext, siwesTiles,
   sourceWord, submitLinks, unitName, FEES_PAGE, type HeldStanding, type MySiwes,
 } from "@/lib/siwes";
 
@@ -49,12 +52,14 @@ function OtherSessions({ d }: { d: MySiwes }) {
 function Details({ d }: { d: MySiwes }) {
   const p = d.period;
   const [word, tone] = periodWords(p, d.registrationOpen);
+  // V802: the level the student's programme takes SIWES at (300, 400 or 500), never 300 made up
+  const level = siwesLevelOf(d);
   return (
     <Panel title="SIWES details" right={<Pil kind={tone}>{word.toUpperCase()}</Pil>}>
       <PBody>
         <KvGrid pairs={[
           ["Session", d.session ?? "—"],
-          ["Level", "300 Level"],
+          ["Level", level != null ? `${level} Level` : "The SIWES level of your programme"],
           ["Semester", "Second Semester"],
           ["Programme", d.programme?.name ?? "—"],
           ["Department", unitName(d.department) || "—"],
@@ -241,10 +246,12 @@ function CourseRegistration({ d }: { d: MySiwes }) {
       <PBody>
         {own.map((c) => {
           const st = c.held ? standing[heldStanding(c)] : null;
+          // why a course not yet on the registration is theirs — V802: set aside by their deferment, or included by the Academic Office
+          const why = ownCourseWhy(c);
           return (
             <div key={c.code} className="row" style={{ padding: "6px 0", borderBottom: "1px solid var(--line-2)", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <span className="tnum b600" style={{ minWidth: 92 }}>{shownCode(c.code)}</span>
-              <span className="grow">{c.title ?? ""}<span className="blk sub2">{courseWhere(c, " · ")}</span>{st?.words ? <span className="blk sub2">{st.words}</span> : null}</span>
+              <span className="grow">{c.title ?? ""}<span className="blk sub2">{courseWhere(c, " · ")}</span>{st?.words ? <span className="blk sub2">{st.words}</span> : null}{why ? <span className="blk sub2">{why}</span> : null}</span>
               {st ? <Pil kind={st.kind}>{st.pill}</Pil> : <Pil kind="grey">NOT REGISTERED</Pil>}
             </div>
           );
@@ -292,8 +299,8 @@ export function Siwes({ d, paid = null, name, number }: { d: MySiwes; paid?: str
       {/* K10: a step taken on another page (the Second Semester school fees, on Fees & payments) links there; V777: Course Registration */}
       <Note kind={n.tone} title={n.title} action={n.link ? <LinkBtn kind="urgent" href={n.link.href}>{n.link.label}</LinkBtn> : undefined}>
         {/* why not, reason by reason, when there is more than one */}
-        {n.step === "NOT_ELIGIBLE" && reasonWords(d.reasons).length > 1 ? (
-          <ul style={{ margin: 0, paddingLeft: "1.2em" }}>{reasonWords(d.reasons).map((w) => <li key={w}>{w}</li>)}</ul>
+        {n.step === "NOT_ELIGIBLE" && reasonWords(d.reasons, d.siwesLevel).length > 1 ? (
+          <ul style={{ margin: 0, paddingLeft: "1.2em" }}>{reasonWords(d.reasons, d.siwesLevel).map((w) => <li key={w}>{w}</li>)}</ul>
         ) : n.words}
         {n.step === "NOT_ELIGIBLE" ? <div className="mt-1 sub2">If you believe this is wrong, ask your department or the Academic Office.</div> : null}
       </Note>

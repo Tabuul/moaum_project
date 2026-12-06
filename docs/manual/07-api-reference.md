@@ -1934,6 +1934,38 @@ SIWES: the offerings in scope, the students on each with their supervisor, the p
 | PUT | `/api/v1/siwes/offerings/{offering}/students/{student}/supervisor` | assign (or move) a supervisor to a student on a SIWES offering | academic, admin, dregistrar, hod, registrar, siwes, super | `siwes/SiwesController.java:138` |
 | GET | `/api/v1/siwes/offerings/{offering}/supervisors` | the department's lecturers, who may be assigned as supervisors | academic, admin, dregistrar, hod, registrar, siwes, super | `siwes/SiwesController.java:120` |
 
+**The SIWES registration desk** (`/siwes/registration`; `siwes/SiwesRegistrationController`). The seven endpoints above are
+`SiwesController`'s, the supervision of a SIWES course. The desk's endpoints, by which the Academic Office configures SIWES
+registration and includes students, are not in the generated catalogue, which was made before V752; they are listed here with
+the version that brought each (V752, V776, V777, V802). The rule is `docs/siwes-registration.md`. Setters: academic, dregistrar,
+registrar, super (the database checks the office again, `SIWES_OFFICE`). Readers: the setters and bursar, dean, dvc,
+facultyofficer, hod, ict, siwes, studentaccounts, vc; a department office (hod, siwes) reads its department's programmes and
+students only, a faculty office (dean, facultyofficer) its faculty's. Refusals raised in SQL arrive as `{code, detail, remedy}`
+with 422.
+
+| Method | Endpoint | Purpose | Who may call | Source |
+|---|---|---|---|---|
+| GET | `/api/v1/siwes/admin/config?session=` | V752: the session's period, its programmes with each one's SIWES course per curriculum, the fee and the sessions; V776: how each course is known, the course found or the choices, the SIWES courses of the catalogue, the cohorts no course reaches; V802: each curriculum's `level` (the level the programme takes SIWES at) and `load` (whether that Second Semester is an attachment semester, the other required courses there), the period's `levels`, a candidate programme's `levels` and `attachment` | readers | `siwes/SiwesRegistrationController.java:229` |
+| PUT | `/api/v1/siwes/admin/period` | V752: the session's period (DRAFT, OPEN, CLOSED) and its dates | setters | `siwes/SiwesRegistrationController.java:315` |
+| POST | `/api/v1/siwes/admin/programmes` | V752: a programme taking part in the session's SIWES; V776: added before its course is known | setters | `siwes/SiwesRegistrationController.java:331` |
+| DELETE | `/api/v1/siwes/admin/programmes` | V752: a programme taken out of the session's SIWES, never once a student of it has paid or registered | setters | `siwes/SiwesRegistrationController.java:340` |
+| PUT | `/api/v1/siwes/admin/courses` `{programmeCode, curriculum, courseCode}` | V752: a programme's SIWES course for a curriculum or every curriculum; V802: the row takes the level the programme takes the course at; a Second Semester course of 300 Level or above (`SIWES_COURSE_LEVEL` below it, `SIWES_COURSE_SEMESTER` in the First Semester), never moved to another level under students who have paid or registered (`SIWES_COURSE_LEVEL_IN_USE`) | setters | `siwes/SiwesRegistrationController.java:352` |
+| PUT | `/api/v1/siwes/admin/siwes-courses` `{courseCode, siwes}` | V776: a catalogue course added to the SIWES courses or taken off them | setters | `siwes/SiwesRegistrationController.java:365` |
+| GET | `/api/v1/siwes/admin/students?session=&faculty=&department=&programme=&status=&q=&page=0&size=50` | V752: the bound cohort, a page at a time; V802: the configured programmes' students at the level each takes SIWES at | readers | `siwes/SiwesRegistrationController.java:375` |
+| GET | `/api/v1/siwes/admin/students/{studentId}?session=` | V752: one student's SIWES of the session, and every session's payment and registration | readers | `siwes/SiwesRegistrationController.java:429` |
+| GET | `/api/v1/siwes/admin/stats?session=&faculty=&department=&programme=` | V752: eligible, paid, registered, in all and by faculty, department and programme | readers | `siwes/SiwesRegistrationController.java:445` |
+| GET | `/api/v1/siwes/admin/unpaid-entries?session=&faculty=&department=&programme=&q=&page=0&size=50` | V777: the SIWES courses held on a registration of the session with no SIWES payment (the Unpaid courses tab) | readers | `siwes/SiwesRegistrationController.java:463` |
+| GET | `/api/v1/siwes/admin/allowances?session=` | V802: the Students included tab — `{session, allowances[], candidates[], currentSession, access{set, read}}` (`currentSession`: the University's, the one session the desk includes in); `allowances` the session's inclusions, open first, newest first (`registration.siwes_allowances`), `candidates` the students the record suggests (`registration.siwes_allowance_candidates`); a unit office gets its own unit's rows of both | readers | `siwes/SiwesRegistrationController.java:543` |
+| GET | `/api/v1/siwes/admin/allowances/student?studentId=` or `?number=` | V802: one student as the desk includes them (`registration.siwes_allow_options`): `{studentId, matricNo, name, programmeCode, programme, departmentCode, facultyCode, level, curriculum, status, session, subject, bound, courses[{code, title, units, level, semester, curriculum, inReach, why, passed, included, refusal}]}` (`refusal`: NOT_BELOW, PASSED, INCLUDED or IN_REACH, what the database would refuse the course for, else null); the number is a matriculation or admission number, never a record ended as a duplicate; 404 for none, `SIWES_ALLOW_STUDENT` for no number or a number two records hold | setters | `siwes/SiwesRegistrationController.java:561` |
+| POST | `/api/v1/siwes/admin/allowances` `{studentId \| number, courseCode, reason, session}` | V802: the student included for their current session's SIWES fee (`session`, the desk's, when given, must be it), for a SIWES course of their programme below their level now (`registration.siwes_allow`); answers the inclusion `{id, studentId, matricNo, name, programmeCode, programme, departmentCode, facultyCode, level, curriculum, session, course{code, title, state, marked, level, semester}, reason, setAt, setOffice, setBy, endedAt, endedOffice, endedBy, endReason, paid, held}`; the same again answers the inclusion that stands. `courseCode` at most 20 characters, `reason` 3 to 600. `SIWES_ALLOW_REASON`, `SIWES_ALLOW_STUDENT`, `SIWES_ALLOW_COURSE`, `SIWES_ALLOW_NOT_NEEDED`, `SIWES_ALLOW_LEVEL`, `SIWES_ALLOW_SESSION`, `SIWES_ALLOW_PASSED`, `SIWES_SESSION` | setters | `siwes/SiwesRegistrationController.java:571` |
+| POST | `/api/v1/siwes/admin/allowances/{id}/end` `{reason}` | V802: an inclusion ended with a reason, never deleted (`registration.siwes_allowance_end`); answers the inclusion. `SIWES_ALLOW_REASON`, `SIWES_ALLOW_UNKNOWN`, `SIWES_ALLOW_ENDED` | setters | `siwes/SiwesRegistrationController.java:581` |
+
+Changed by V802 elsewhere: `GET /api/v1/me/siwes` gains `siwesLevel` (the level at which the student's programme takes SIWES,
+for their curriculum), and each of its `courses` may give `why` DEFERRED (a course a portal deferment set aside) or ALLOWED (a
+course the Academic Office included the student for) beside HELD, CARRYOVER and STRUCTURE; its reasons give `NOT_SIWES_LEVEL`
+in place of `NOT_300_LEVEL`. The `SIWES_NOT_IN_REACH` refusal of every registration door now says that a student whose SIWES
+course lies below their level is included by the Academic Office.
+
 ### Staff (`staff`, 6 endpoints)
 
 The signed-in employee's own record: `staff/me` (the person and offices), the academic profile read and written whole, the photograph (base64, JPEG/PNG up to 2 MB), and the College tier a code belongs to. Any signed-in token, never another person's record.

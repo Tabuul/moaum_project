@@ -21,6 +21,12 @@ import {
   unpaidTotal, unpaidWhere, type SiwesOwnCourse, type SiwesUnpaidEntry,
   // V777, the review of the application layer: a held course by the registration that holds it, the shut payment window, the desk's draft period, the Unpaid tab
   heldAs, heldStanding, heldToSiwesRow, periodHolds, removeProgrammeWords, siwesPayShutWords, submitLinks, unpaidTabShown, type SiwesPeriod,
+  // V802: SIWES at the level the programme takes it; a student a session behind, included by the Academic Office
+  ADD_PROGRAMME_HINT, INCLUDED_WORDS, OWN_COURSE_WHY, REASON_SHORT, REASON_WORD, SUGGESTED_WORDS, allowEndWords, allowOptionState, allowOptionsNote, allowPick, allowReasonProblem,
+  allowanceCourseWhere, allowanceCourseWords, allowanceEnded, allowanceEndedWords, allowancePills, allowanceSetWords, allowanceSummary, candidateFlags, candidateReason, candidateRecordWords,
+  includeSessionNote,
+  candidateWords, eligibleTileWords, levelsWords, lineLoad, ownCourseWhy, programmeLevelWords, programmeLevels, reasonWord, siwesLevelOf, siwesSlotWords,
+  type SiwesAllowOptions, type SiwesAllowance, type SiwesAllowanceCandidate,
 } from "./siwes.ts";
 
 const OPEN: MySiwes = {
@@ -855,11 +861,13 @@ test("v4-2: the SIWES page's tiles never present a session that is not the stude
   const n = siwesNext(past, today);
   assert.equal(n.step, "ELSEWHERE");
   const t = siwesTiles(past, n.step);
+  // V802: the level is the one the student's programme takes SIWES at; an answer that does not carry it names the Second Semester alone
   assert.deepEqual(t, [
-    ["Your SIWES", "2024/2025", "300 Level · Second Semester"],
+    ["Your SIWES", "2024/2025", "Second Semester"],
     ["You", "Not this session", "SIWES is not part of your 2025/2026 registration"],
     ["SIWES fee", "Nothing owed", "for 2025/2026"],
   ]);
+  assert.deepEqual(siwesTiles({ ...past, siwesLevel: 300 }, n.step)[0], ["Your SIWES", "2024/2025", "300 Level · Second Semester"]);
   // never this session's fee as unpaid, nor its training dates
   assert.equal(t.some(([, v, sub]) => /Not paid|₦4,000|January 2027/.test(`${v} ${sub}`)), false);
   // not eligible, SIWES not theirs this session, nothing elsewhere: nothing owed, the reason beside them
@@ -892,8 +900,11 @@ test("K25: the desk shows each mapped course's catalogue state and warns of one 
   assert.equal(courseStateWord(null), null);
   assert.equal(courseStateWarning({ code: "BCH 300", state: "LIVE" }), null);
   assert.equal(courseStateWarning({ code: "BCH 300" }), null);
-  assert.equal(courseStateWarning({ code: "BCH 399", state: "BOARD" }),
+  assert.equal(courseStateWarning({ code: "BCH 399", state: "BOARD", level: 300 }),
     "BCH 399 is not yet live in the catalogue (still before the Board). Check that it is the course the programme's 300 Level students take for SIWES, or set a live course.");
+  // V802: the level the programme takes the course at, as the answer carries it — none made up where it does not
+  assert.match(courseStateWarning({ code: "RAD 416", state: "BOARD", level: 400 }) ?? "", /the course the programme's 400 Level students take for SIWES/);
+  assert.match(courseStateWarning({ code: "BCH 399", state: "BOARD" }) ?? "", /Check that it is the course the programme's students take for SIWES, or set a live course\.$/);
   assert.match(courseStateWarning({ code: "BIO 300", state: "SENATE" }) ?? "", /^BIO 300 is not yet live in the catalogue \(still before Senate\)\./);
   assert.equal(courseStateWarning({ code: "ZZW 308", state: "ENDED" }), "ZZW 308 has ended in the catalogue: no student registers it (SIWES_COURSE_MISSING). Set another course.");
   // the configuration: each programme's course, or each curriculum's where the programme's curricula carry their own
@@ -975,11 +986,13 @@ test("V776: an older answer without the new keys reads as before — no source, 
 
 // V777: what the cohorts no SIWES course reaches wait for — to be held to the SIWES course alone; the fee is every SIWES course's all the same
 const UNREACHED_WAITS = "not held to the SIWES course alone until a SIWES course reaches them; a SIWES course their programme carries still asks them the SIWES fee when they register it, on Course Registration";
-// V777: what a programme just added with no course set says of its 300 Level students
-const ADDED_WAITS = "Its 300 Level students are not held to the SIWES course alone until one is set; they pay the SIWES fee when they register a SIWES course, on Course Registration.";
+// V777: what a programme just added with no course set says of its students; V802: at the level it takes SIWES — an answer that does
+// not carry the level (these fixtures) names none
+const ADDED_WAITS = "Its students at the level it takes SIWES are not held to the SIWES course alone until one is set; they pay the SIWES fee when they register a SIWES course, on Course Registration.";
 
 test("V776: the cohorts no SIWES course reaches are named with their numbers: not held to the SIWES course alone until one does", () => {
-  // registration.siwes_config's unreached[], as an answer without the newer keys carries it: of each, no course is found
+  // registration.siwes_config's unreached[], as an answer without the newer keys carries it: of each, no course is found; V802: and no
+  // level is named for a row that carries none (never 300 made up)
   const none = "No SIWES course found — set it, or add the course to the SIWES courses below";
   const u = unreachedLines({ unreached: [
     { programmeCode: "C97762", programme: "B.Sc. Check None", curriculum: "CCMAS", students: 2 },
@@ -987,14 +1000,14 @@ test("V776: the cohorts no SIWES course reaches are named with their numbers: no
     { programmeCode: "C97765", programme: null, curriculum: "BMAS", students: 1200 },
     { programmeCode: "C97766", programme: "Nobody waiting", curriculum: null, students: 0 },
   ] }, true);
-  assert.equal(u.title, "No SIWES course reaches 1,203 students at 300 Level yet");
+  assert.equal(u.title, "No SIWES course reaches 1,203 students at their programme's SIWES level yet");
   assert.deepEqual([u.students, u.paid], [1203, 0]);
   assert.deepEqual(u.lines, [
-    { key: "C97762|CCMAS", name: "B.Sc. Check None (CCMAS)", words: "2 students at 300 Level", course: none },
-    { key: "C97764|", name: "B.Sc. Check Two", words: "1 student at 300 Level", course: none },
-    { key: "C97765|BMAS", name: "C97765 (BMAS)", words: "1,200 students at 300 Level", course: none },
+    { key: "C97762|CCMAS", name: "B.Sc. Check None (CCMAS)", words: "2 students at the programme's SIWES level", course: none },
+    { key: "C97764|", name: "B.Sc. Check Two", words: "1 student at the programme's SIWES level", course: none },
+    { key: "C97765|BMAS", name: "C97765 (BMAS)", words: "1,200 students at the programme's SIWES level", course: none },
   ]);
-  assert.equal(unreachedLines({ unreached: [{ programmeCode: "C97764", programme: "B.Sc. Check Two", students: 1 }] }).title, "No SIWES course reaches 1 student at 300 Level yet");
+  assert.equal(unreachedLines({ unreached: [{ programmeCode: "C97764", programme: "B.Sc. Check Two", students: 1 }] }).title, "No SIWES course reaches 1 student at their programme's SIWES level yet");
   assert.equal(u.words, `They are ${UNREACHED_WAITS}.`);
   assert.equal(unreachedWords(), u.words);
   // V777: never "not asked to pay": a SIWES course their programme carries asks them the fee, on Course Registration
@@ -1055,26 +1068,30 @@ test("V776: a SIWES course no programme comes by on its own says why, from its o
   const c = (o: Partial<SiwesCatalogueCourse>): SiwesCatalogueCourse => ({ code: "ZZK 499", title: "Industrial Training", level: 300, semester: "SECOND", state: "LIVE", recognised: false, ...o });
   // V777: no programme comes by it on its own, and it carries the SIWES fee all the same — said, so that the one is never read as the other
   const charged = " Students who register it pay the SIWES fee all the same.";
-  // a Second Semester course in force at another level: still a programme's course where it is set for it (registration.siwes_set_course)
-  assert.equal(notRecognisedWords(c({ level: 400 })),
-    `No programme comes by it on its own: it is a 400 Level course, not 300 Level. It is a programme's SIWES course only where it is set for the programme.${charged}`);
+  // V802: a Second Semester course below 300 Level — still a programme's course where its structure carries it at 300 Level or above and
+  // it is set for it (registration.siwes_course_level reads the structure's level)
+  assert.equal(notRecognisedWords(c({ level: 200 })),
+    `No programme comes by it on its own: it is a 200 Level course, below 300 Level. It is a programme's SIWES course only where the programme's structure carries it at 300 Level or above and it is set for the programme.${charged}`);
+  // V802: a course of 400 Level is no reason (the server recognises a Second Semester course of 300 Level or above): nothing is made up
+  assert.doesNotMatch(notRecognisedWords(c({ level: 400 })) ?? "", /400 Level|not 300 Level/);
   // First Semester: never a programme's SIWES course (the SIWES course is a Second Semester course), so no such tail
   assert.equal(notRecognisedWords(c({ semester: "FIRST" })), `No programme comes by it on its own: it is taught in the First Semester, not the Second.${charged}`);
-  assert.equal(notRecognisedWords(c({ level: 400, semester: "FIRST" })),
-    `No programme comes by it on its own: it is a 400 Level course, not 300 Level; it is taught in the First Semester, not the Second.${charged}`);
+  assert.equal(notRecognisedWords(c({ level: 400, semester: "FIRST" })), `No programme comes by it on its own: it is taught in the First Semester, not the Second.${charged}`);
+  assert.equal(notRecognisedWords(c({ level: 200, semester: "FIRST" })),
+    `No programme comes by it on its own: it is a 200 Level course, below 300 Level; it is taught in the First Semester, not the Second.${charged}`);
   assert.equal(notRecognisedWords(c({ semester: "3" })), `No programme comes by it on its own: it is taught in the Third Semester, not the Second.${charged}`);
   // an ended course carries no fee: nothing is said of it
   assert.equal(notRecognisedWords(c({ state: "ENDED" })), "No programme comes by it on its own: it has ended in the catalogue.");
-  assert.equal(notRecognisedWords(c({ state: "ENDED", level: 200 })), "No programme comes by it on its own: it has ended in the catalogue; it is a 200 Level course, not 300 Level.");
+  assert.equal(notRecognisedWords(c({ state: "ENDED", level: 200 })), "No programme comes by it on its own: it has ended in the catalogue; it is a 200 Level course, below 300 Level.");
   // the server's word alone decides: a course it recognises, or an answer that does not say, carries no reason — whatever its fields
-  assert.equal(notRecognisedWords(c({ recognised: true, level: 400 })), null);
-  assert.equal(notRecognisedWords(c({ recognised: undefined, level: 400 })), null);
+  assert.equal(notRecognisedWords(c({ recognised: true, level: 200 })), null);
+  assert.equal(notRecognisedWords(c({ recognised: undefined, level: 200 })), null);
   assert.equal(notRecognisedWords(c({ recognised: null, semester: "FIRST" })), null);
   // not recognised with nothing in its fields to say why: said plainly, no reason made up
-  assert.equal(notRecognisedWords(c({})), `No programme comes by it on its own: it is not a 300 Level, Second Semester course in force.${charged}`);
-  assert.equal(notRecognisedWords(c({ semester: "BOTH", level: undefined })), `No programme comes by it on its own: it is not a 300 Level, Second Semester course in force.${charged}`);
+  assert.equal(notRecognisedWords(c({})), `No programme comes by it on its own: it is not a Second Semester course of 300 Level or above in force.${charged}`);
+  assert.equal(notRecognisedWords(c({ semester: "BOTH", level: undefined })), `No programme comes by it on its own: it is not a Second Semester course of 300 Level or above in force.${charged}`);
   // no code of the database's is shown
-  for (const o of [{ level: 400 }, { semester: "FIRST" }, { state: "ENDED" }, {}]) assert.doesNotMatch(notRecognisedWords(c(o)) ?? "", /FIRST|SECOND|ENDED|recognised/);
+  for (const o of [{ level: 200 }, { semester: "FIRST" }, { state: "ENDED" }, {}]) assert.doesNotMatch(notRecognisedWords(c(o)) ?? "", /FIRST|SECOND|ENDED|recognised/);
 });
 
 test("V776: a course added to the SIWES courses, or taken off them: what the desk says and asks", () => {
@@ -1083,12 +1100,15 @@ test("V776: a course added to the SIWES courses, or taken off them: what the des
   // PUT /siwes-courses answers the list: the course as the catalogue holds it
   const list: SiwesCatalogueCourse[] = [
     { code: "ZZK 301", title: "Check field course", level: 300, semester: "SECOND", state: "LIVE", byTitle: false, recognised: true, programmes: [], setFor: [] },
-    { code: "ZZK 499", title: "Field attachment", level: 400, semester: "SECOND", state: "LIVE", byTitle: false, recognised: false, programmes: [], setFor: [] },
+    // V802: a course of 400 Level is recognised; one below 300 Level is not
+    { code: "ZZK 499", title: "Field attachment", level: 200, semester: "SECOND", state: "LIVE", byTitle: false, recognised: false, programmes: [], setFor: [] },
   ];
   // V777: marking a course starts charging it, and the notice says so
   assert.deepEqual(siwesCourseAddedWords(list, "zzk  301"), { tone: "ok", words: "ZZK 301 is now a SIWES course, and carries the SIWES registration fee" });
   assert.deepEqual(siwesCourseAddedWords(list, "ZZK 499"), { tone: "warn",
-    words: "ZZK 499 is now a SIWES course. No programme comes by it on its own: it is a 400 Level course, not 300 Level. It is a programme's SIWES course only where it is set for the programme. Students who register it pay the SIWES fee all the same." });
+    words: "ZZK 499 is now a SIWES course. No programme comes by it on its own: it is a 200 Level course, below 300 Level. "
+      + "It is a programme's SIWES course only where the programme's structure carries it at 300 Level or above and it is set for the programme. Students who register it pay the SIWES fee all the same." });
+  assert.deepEqual(siwesCourseAddedWords([{ ...list[1], level: 400, recognised: true }], "ZZK 499"), { tone: "ok", words: "ZZK 499 is now a SIWES course, and carries the SIWES registration fee" });
   // an answer without the list, or one that holds the course under another code: added, nothing more claimed
   for (const l of [null, undefined, [], [list[1]]]) assert.deepEqual(siwesCourseAddedWords(l, "ZZK 301"), { tone: "ok", words: "ZZK 301 is now a SIWES course, and carries the SIWES registration fee" });
   // "Not a SIWES course" says what it does before it is done, and what the database refuses
@@ -1198,13 +1218,15 @@ test("V776: a course written down stands — the desk says it, never that it is 
   assert.ok(PROGRAMMES_HINT.includes(RECOGNISED_STANDS));
   // V777: first, that the fee is every SIWES course's whether or not its programme is listed; then what listing a programme does
   assert.match(PROGRAMMES_HINT, /^Every SIWES course carries the SIWES registration fee, whether or not its programme is listed here: a student who registers one pays it first, once a session, and registers the course on Course Registration\. /);
-  assert.match(PROGRAMMES_HINT, /A programme listed here is also held to SIWES alone in its 300 Level Second Semester, registered on the SIWES page once the period is open; a programme not listed keeps its Second Semester as before\. A programme's SIWES course is the one set here\. /);
-  assert.doesNotMatch(PROGRAMMES_HINT, /not asked|not covered/);
+  // V802: at the level the programme takes SIWES (300, 400 or 500 Level), never 300 Level alone
+  assert.match(PROGRAMMES_HINT, /A programme listed here is also held to SIWES alone in its Second Semester at the level it takes SIWES \(300, 400 or 500 Level, the level of its SIWES course\), registered on the SIWES page once the period is open; a programme not listed keeps its Second Semester as before\. A programme's SIWES course is the one set here\. /);
+  assert.doesNotMatch(PROGRAMMES_HINT, /not asked|not covered|300 Level Second Semester|300 Level students|own 300 Level structure/);
   // written down when the programme is added, only where its Second Semester is the SIWES semester, or when a course is added to the SIWES courses; otherwise the officer takes what is found
-  assert.match(PROGRAMMES_HINT, /is written down as its course when the programme is added — only where its Second Semester is the SIWES semester, the SIWES course alone — /);
+  assert.match(PROGRAMMES_HINT, /A course its own structure carries at 300 Level or above is written down as its course when the programme is added — only where its Second Semester at that level is the SIWES semester, the SIWES course alone — /);
   assert.match(PROGRAMMES_HINT, /or when a course is added to the SIWES courses that gives a waiting programme its own structure's course; otherwise the row says what the catalogue offers and the Academic Office takes the course\. /);
+  assert.match(PROGRAMMES_HINT, /the students it binds are the programme's students at that level in the session, once a SIWES course reaches them\.$/);
   assert.doesNotMatch(PROGRAMMES_HINT, /the period saved|recognis/);
-  assert.match(SIWES_COURSE_ADD_HINT, /a programme still waiting for a SIWES course whose own 300 Level structure carries it, and whose Second Semester is the SIWES semester, is given it as its course; /);
+  assert.match(SIWES_COURSE_ADD_HINT, /a programme still waiting for a SIWES course whose own structure carries it at 300 Level or above, and whose Second Semester at that level is the SIWES semester, is given it as its course; /);
   assert.match(SIWES_COURSE_ADD_HINT, /every other programme is left as it is, its row saying what is found\. A course already set or written down for a programme is not moved\.$/);
   assert.doesNotMatch(SIWES_COURSE_ADD_HINT, /recognis/);
   // how each is known stays as it was
@@ -1213,11 +1235,12 @@ test("V776: a course written down stands — the desk says it, never that it is 
 
 test("V776: of a cohort no SIWES course reaches, those who have paid or registered stay held to SIWES — never said to be left out of the fee", () => {
   // registration.siwes_config's unreached[] once the course a programme was recognised by had ended with one of its two students paid
+  // (V802: each row with the level its programme takes SIWES at)
   const rows: SiwesUnreached[] = [
-    { paid: 0, found: ZZQ397, choices: [ZZQ397], students: 1, programme: "B.Sc. Made-up Found", curriculum: "CCMAS", programmeCode: "C98763" },
-    { paid: 0, students: 1, programme: "B.Sc. Made-up None", curriculum: "CCMAS", programmeCode: "C98762" },
-    { paid: 0, choices: [ZZQ395, ZZQ396], students: 1, programme: "B.Sc. Made-up Several", curriculum: "CCMAS", programmeCode: "C98764" },
-    { paid: 1, students: 2, programme: "B.Sc. Made-up Structure", curriculum: "CCMAS", programmeCode: "C98761" },
+    { paid: 0, found: ZZQ397, choices: [ZZQ397], students: 1, programme: "B.Sc. Made-up Found", curriculum: "CCMAS", programmeCode: "C98763", level: 300 },
+    { paid: 0, students: 1, programme: "B.Sc. Made-up None", curriculum: "CCMAS", programmeCode: "C98762", level: 300 },
+    { paid: 0, choices: [ZZQ395, ZZQ396], students: 1, programme: "B.Sc. Made-up Several", curriculum: "CCMAS", programmeCode: "C98764", level: 300 },
+    { paid: 1, students: 2, programme: "B.Sc. Made-up Structure", curriculum: "CCMAS", programmeCode: "C98761", level: 300 },
   ];
   const u = unreachedLines({ unreached: rows }, true);
   assert.deepEqual([u.title, u.students, u.paid], ["No SIWES course reaches 5 students at 300 Level yet", 5, 1]);
@@ -1276,7 +1299,7 @@ const row = (c: { code: string; title: string; units: number; state: string }, o
   id: `id-${c.code}`, code: c.code, level: 300, state: c.state, title: c.title, units: c.units, marked: true, setFor: [], byTitle: true, semester: "SECOND",
   programmes: [], recognised: true, attachmentFor: [], ...o });
 // recognised for the programme whose structure carries it, whose attachment semester rests on it
-const L_STRUCTURE = row(ZZQ399, { department: "Made-up Department 1", departmentCode: "ZE8761", setFor: [{ code: "C98761", source: "STRUCTURE" }],
+const L_STRUCTURE = row(ZZQ399, { department: "Made-up Department 1", departmentCode: "ZE8761", setFor: [{ code: "C98761", source: "STRUCTURE", level: 300 }],
   programmes: [{ code: "C98761", name: "B.Sc. Made-up Structure", level: 300 }], attachmentFor: [{ code: "C98761", name: "B.Sc. Made-up Structure", level: 300, semester: 2 }] });
 // its department's one course, in no structure
 const L_DEPARTMENT = row(q("ZZQ 398", "Students Industrial Work Experience Scheme (made up)"), { department: "Made-up Department 5", departmentCode: "ZE8765",
@@ -1323,9 +1346,15 @@ test("V776: taking a course off the SIWES courses names the programmes left wait
   assert.match(off, /\n\nTaking it off also ends the attachment semester — the semester that holds the SIWES course alone — of B\.Sc\. Made-up Structure \(300 Level, Second Semester\)\.\n\n/);
   assert.match(off, /or while students are registered in an attachment semester it makes\.$/);
   // recognised for several; no attachment semester: not spoken of
-  const dept = siwesCourseOffWords({ ...L_DEPARTMENT, setFor: [{ code: "C98765", source: "DEPARTMENT" }, { code: "C98761", curriculum: "BMAS", source: "STRUCTURE" }] }, names);
+  const dept = siwesCourseOffWords({ ...L_DEPARTMENT, setFor: [{ code: "C98765", source: "DEPARTMENT", level: 300 }, { code: "C98761", curriculum: "BMAS", source: "STRUCTURE", level: 300 }] }, names);
   assert.match(dept, /The programmes it was written down for \(B\.Sc\. Made-up Department; B\.Sc\. Made-up Structure \(BMAS\)\) wait for a SIWES course again: their 300 Level students are not held to the SIWES course alone/);
   assert.doesNotMatch(dept, /attachment semester —/);
+  // V802: the level each programme takes the course at — several named together; where any is not carried, none is made up
+  const levels = siwesCourseOffWords({ ...L_DEPARTMENT, setFor: [{ code: "C98765", source: "DEPARTMENT", level: 400 }, { code: "C98761", curriculum: "BMAS", source: "STRUCTURE", level: 300 }] }, names);
+  assert.match(levels, /: their 300 and 400 Level students are not held to the SIWES course alone/);
+  const unknown = siwesCourseOffWords({ ...L_DEPARTMENT, setFor: [{ code: "C98765", source: "DEPARTMENT" }, { code: "C98761", curriculum: "BMAS", source: "STRUCTURE", level: 300 }] }, names);
+  assert.match(unknown, /: their students at the level each takes SIWES are not held to the SIWES course alone/);
+  assert.match(siwesCourseOffWords({ ...L_STRUCTURE, setFor: [{ code: "C98761", source: "STRUCTURE" }] }, names), /: its students at the level it takes SIWES are not held/);
   // written down for nobody: nobody is left waiting, and its attachment semester is named still
   const waiting = siwesCourseOffWords(L_WAITING, names);
   assert.doesNotMatch(waiting, /written down for/);
@@ -1352,11 +1381,12 @@ test("V776: a course added to the SIWES courses has the waiting programmes recog
   assert.deepEqual(newlyRecognised([], [{ ...L_SET }, { ...L_WAITING, setFor: [{ code: "C98763", curriculum: "BMAS", source: "DEPARTMENT" }] }]), [{ code: "C98763", curriculum: "BMAS", course: "ZZQ 397" }]);
   const many = [{ ...L_WAITING, setFor: Array.from({ length: 6 }, (_, i) => ({ code: `P${i}`, source: "STRUCTURE" })) }];
   assert.match(siwesCourseAddedWords(many, "ZZQ 397", [], {}).words, /Now written down as the course of: P0 — ZZQ 397; P1 — ZZQ 397; P2 — ZZQ 397; P3 — ZZQ 397; and 2 more\.$/);
-  // a course no programme comes by on its own is a warning still, with whoever was recognised by the act after it
-  const fourth = row(q("ZZQ 499", "Field attachment"), { level: 400, byTitle: false, recognised: false });
-  assert.deepEqual(siwesCourseAddedWords([fourth, after[2]], "ZZQ 499", [L_WAITING], names), { tone: "warn",
-    words: "ZZQ 499 is now a SIWES course. No programme comes by it on its own: it is a 400 Level course, not 300 Level. "
-      + "It is a programme's SIWES course only where it is set for the programme. Students who register it pay the SIWES fee all the same. "
+  // a course no programme comes by on its own is a warning still, with whoever was recognised by the act after it (V802: a course below
+  // 300 Level; one of 400 Level is recognised)
+  const second = row(q("ZZQ 299", "Field attachment"), { level: 200, byTitle: false, recognised: false });
+  assert.deepEqual(siwesCourseAddedWords([second, after[2]], "ZZQ 299", [L_WAITING], names), { tone: "warn",
+    words: "ZZQ 299 is now a SIWES course. No programme comes by it on its own: it is a 200 Level course, below 300 Level. "
+      + "It is a programme's SIWES course only where the programme's structure carries it at 300 Level or above and it is set for the programme. Students who register it pay the SIWES fee all the same. "
       + "Now written down as the course of: B.Sc. Made-up Found — ZZQ 397." });
 });
 
@@ -1407,19 +1437,31 @@ test("V776 round 3: where a course is found the row says what the programme's Se
 
 test("V776 round 3: \"Use it\" on a programme whose Second Semester is not the SIWES semester asks first, in the officer's words, with the published fee", () => {
   const published = { amount: "4000.00", state: "PUBLISHED" };
-  assert.equal(confirmUseItWords(X_FOUND, ZZQ397, published),
+  // V802: the answer carries the level the programme takes SIWES at (siwes_semester_load's level)
+  const found300 = { ...X_FOUND, level: 300 };
+  assert.equal(confirmUseItWords(found300, ZZQ397, published),
     "Its 300 Level Second Semester also carries 2 required courses (5 units). SIWES registration holds its 300 Level students to the SIWES course alone in that semester and asks them ₦4,000 first. "
     + "Use ZZQ 397 SIWES (made up found) as the programme's SIWES course?");
   // the fee the Bursary published, when there is one; otherwise the SIWES fee of ₦4,000
-  assert.match(confirmUseItWords(X_FOUND, ZZQ397, { amount: 5000, state: "PUBLISHED" }) ?? "", /asks them ₦5,000 first\./);
+  assert.match(confirmUseItWords(found300, ZZQ397, { amount: 5000, state: "PUBLISHED" }) ?? "", /asks them ₦5,000 first\./);
   for (const fee of [{ amount: 9000, state: "DRAFT" }, { amount: null, state: "PUBLISHED" }, { amount: 0, state: "PUBLISHED" }, null, undefined]) {
-    assert.match(confirmUseItWords(X_FOUND, ZZQ397, fee) ?? "", /asks them ₦4,000 first\./, JSON.stringify(fee));
+    assert.match(confirmUseItWords(found300, ZZQ397, fee) ?? "", /asks them ₦4,000 first\./, JSON.stringify(fee));
   }
   assert.equal(SIWES_FEE_STANDARD, 4000);
-  assert.match(confirmUseItWords(X_CURRICULA, ZZQ391, published) ?? "", /^Its 300 Level Second Semester also carries 1 required course \(4 units\)\. /);
+  assert.match(confirmUseItWords({ ...X_CURRICULA, level: 300 }, ZZQ391, published) ?? "", /^Its 300 Level Second Semester also carries 1 required course \(4 units\)\. /);
   // not the SIWES semester but no other required course: what the press binds is still told, without a count
-  assert.equal(confirmUseItWords({ attachment: false, otherRequired: NO_OTHER }, { code: "ZZQ 397", title: null }, published),
+  assert.equal(confirmUseItWords({ level: 300, attachment: false, otherRequired: NO_OTHER }, { code: "ZZQ 397", title: null }, published),
     "SIWES registration holds its 300 Level students to the SIWES course alone in that semester and asks them ₦4,000 first. Use ZZQ 397 as the programme's SIWES course?");
+  // V802: the level is the one the course is taken at, else the answer's; with neither, no level is made up
+  assert.match(confirmUseItWords({ ...X_FOUND, level: 400 }, { ...ZZQ397, level: 400 }, published) ?? "", /^Its 400 Level Second Semester also carries 2 required courses \(5 units\)\. SIWES registration holds its 400 Level students /);
+  assert.equal(confirmUseItWords(X_FOUND, ZZQ397, published),
+    "Its Second Semester also carries 2 required courses (5 units). SIWES registration holds its students at the level it takes SIWES to the SIWES course alone in that semester and asks them ₦4,000 first. "
+    + "Use ZZQ 397 SIWES (made up found) as the programme's SIWES course?");
+  // a course taken at another level than the one the answer describes: asked all the same, without what that semester carries — even
+  // where the semester the answer describes is the SIWES semester
+  assert.equal(confirmUseItWords({ level: 300, attachment: true, otherRequired: NO_OTHER }, { code: "PAA 499", title: null, level: 400 }, published),
+    "SIWES registration holds its 400 Level students to the SIWES course alone in that semester and asks them ₦4,000 first. Use PAA 499 as the programme's SIWES course?");
+  assert.equal(confirmUseItWords({ level: 300, attachment: true, otherRequired: NO_OTHER }, { code: "PAA 399", title: null, level: 300 }, published), null);
   // the SIWES semester: no confirmation; an answer that does not say: none, as before
   for (const p of [X_SEVERAL, X_MOVED, null, undefined, {}, { attachment: null }, { otherRequired: { courses: 2, units: 5 } }]) assert.equal(confirmUseItWords(p, ZZQ397, published), null, JSON.stringify(p));
 });
@@ -1439,19 +1481,25 @@ test("V776 round 3: a programme whose SIWES course is carried where SIWES regist
   // V777: never "not covered yet" or "cannot be set": the course is charged, on Course Registration — a dead end no more
   for (const h of [first, fourth]) assert.doesNotMatch(courseHintWords(h), /not covered|cannot|only for now|not asked/);
   assert.equal(ON_COURSE_REGISTRATION, "Registered on Course Registration");
-  // where it stands: a course of another level is that level's; a First Semester one says its level in brackets; an answer short of either says what it can
-  assert.equal(elsewhereWhere({ level: 400, semester: "FIRST" }), "a 400 Level course");
+  // where it stands (V802: elsewhere is the First Semester, or below 300 Level): a course below 300 Level is that level's; a First
+  // Semester one says its level in brackets, whatever the level; an answer short of either says what it can; an older answer's Second
+  // Semester course of another level (listed before V802) says that level
+  assert.equal(elsewhereWhere({ level: 400, semester: "FIRST" }), "a First Semester course (400 Level)");
   assert.equal(elsewhereWhere({ level: 400, semester: "BOTH" }), "a 400 Level course");
   assert.equal(elsewhereWhere({ level: 200, semester: null }), "a 200 Level course");
+  assert.equal(elsewhereWhere({ level: 200, semester: "FIRST" }), "a 200 Level course");
   assert.equal(elsewhereWhere({ level: 300, semester: "FIRST" }), "a First Semester course (300 Level)");
   assert.equal(elsewhereWhere({ level: null, semester: "FIRST" }), "a First Semester course");
-  assert.equal(elsewhereWhere({ level: 300, semester: null }), "a course outside the Second Semester of 300 Level");
-  assert.equal(elsewhereWhere({ level: undefined, semester: "BOTH" }), "a course outside the Second Semester of 300 Level");
+  assert.equal(elsewhereWhere({ level: 300, semester: null }), "a course outside the Second Semester (300 Level)");
+  assert.equal(elsewhereWhere({ level: undefined, semester: "BOTH" }), "a course of the First Semester, or below 300 Level");
+  assert.doesNotMatch(elsewhereWhere({ level: undefined, semester: null }), /Second Semester of 300 Level/);
   // several: each with where it stands, the first few named and the rest counted; its title left out where the answer has none
   assert.deepEqual(elsewhereWords([E_FIRST, E_FOURTH]), { action: NOT_ASKED.replace("when they register it", "when they register one of them"),
     words: "Its SIWES courses are ZZQ 387 Industrial Training I (made up first semester) (300 Level, First Semester); ZZQ 386 Industrial Training IV (made up fourth year) (400 Level)" });
   assert.equal(elsewhereWords([E_FIRST, E_FOURTH, { code: "ZZQ 385", level: 400, semester: "FIRST" }, { code: "ZZQ 384", level: 200, semester: "SECOND" }])?.words.endsWith("; ZZQ 385 (400 Level, First Semester); and 1 more"), true);
-  assert.equal(elsewhereWords([{ code: "ZZQ 385", level: 400 }])?.words, "Its SIWES course ZZQ 385 is a 400 Level course");
+  assert.equal(elsewhereWords([{ code: "ZZQ 385", level: 400 }])?.words, "Its SIWES course ZZQ 385 is a course outside the Second Semester (400 Level)");
+  // V802: SIWES I below 300 Level is elsewhere, whatever its semester
+  assert.equal(elsewhereWords([{ code: "ZZQ 284", title: "SIWES I (made up)", level: 200, semester: "SECOND" }])?.words, "Its SIWES course ZZQ 284 SIWES I (made up) is a 200 Level course");
   for (const none of [[], null, undefined, [{ code: "" }]]) assert.equal(elsewhereWords(none as SiwesElsewhere[] | null | undefined), null);
   // found and choices come first: one offered beside what is carried elsewhere is the offer; the generic words stay for neither
   const both = { found: ZZQ397, choices: [ZZQ397], elsewhere: [E_FIRST] };
@@ -1468,13 +1516,14 @@ test("V776 round 3: a programme whose SIWES course is carried where SIWES regist
 });
 
 test("V776 round 3: the cohorts no SIWES course reaches — each says what is carried elsewhere, or what the programme's Second Semester is where a course is offered", () => {
+  // V802: each row with the level its programme takes SIWES at
   const rows: SiwesUnreached[] = [
-    { paid: 0, students: 1, elsewhere: [E_FIRST], programme: "B.Sc. Made-up First semester", curriculum: "CCMAS", programmeCode: "C98765" },
-    { paid: 0, found: ZZQ397, choices: [ZZQ397], students: 2, programme: "B.Sc. Made-up Found", curriculum: "CCMAS", programmeCode: "C98763" },
-    { paid: 0, students: 1, elsewhere: [E_FOURTH], programme: "B.Sc. Made-up Fourth year", curriculum: "CCMAS", programmeCode: "C98766" },
-    { paid: 0, students: 1, programme: "B.Sc. Made-up None", curriculum: "CCMAS", programmeCode: "C98762" },
-    { paid: 0, choices: [ZZQ395, ZZQ396], students: 1, programme: "B.Sc. Made-up Several", curriculum: "CCMAS", programmeCode: "C98764" },
-    { paid: 1, students: 2, programme: "B.Sc. Made-up Structure", curriculum: "CCMAS", programmeCode: "C98761" },
+    { paid: 0, students: 1, elsewhere: [E_FIRST], programme: "B.Sc. Made-up First semester", curriculum: "CCMAS", programmeCode: "C98765", level: 300 },
+    { paid: 0, found: ZZQ397, choices: [ZZQ397], students: 2, programme: "B.Sc. Made-up Found", curriculum: "CCMAS", programmeCode: "C98763", level: 300 },
+    { paid: 0, students: 1, elsewhere: [E_FOURTH], programme: "B.Sc. Made-up Fourth year", curriculum: "CCMAS", programmeCode: "C98766", level: 300 },
+    { paid: 0, students: 1, programme: "B.Sc. Made-up None", curriculum: "CCMAS", programmeCode: "C98762", level: 300 },
+    { paid: 0, choices: [ZZQ395, ZZQ396], students: 1, programme: "B.Sc. Made-up Several", curriculum: "CCMAS", programmeCode: "C98764", level: 300 },
+    { paid: 1, students: 2, programme: "B.Sc. Made-up Structure", curriculum: "CCMAS", programmeCode: "C98761", level: 300 },
   ];
   const programmes = [X_FIRST, X_FOUND, X_FOURTH, X_NONE, X_SEVERAL, X_ENDED];
   const u = unreachedLines({ unreached: rows, programmes }, true);
@@ -1534,14 +1583,17 @@ test("V776 round 3: a programme added with a course found, or several offered, i
       + "Several SIWES courses found: ZZQ 395 Industrial Attachment B (made up) (6 units); ZZQ 396 Industrial Attachment A (made up) (6 units) — set the one the programme's students register. "
       + "Its Second Semester is the SIWES semester: students register the SIWES course alone. "
       + ADDED_WAITS });
-  assert.match(programmeAddedWords(config, "C98769", "2025/2026").words, /Its Second Semester also carries 1 required course \(4 units\), which students bound to SIWES could no longer register\. Its 300 Level students /);
+  assert.match(programmeAddedWords(config, "C98769", "2025/2026").words, /Its Second Semester also carries 1 required course \(4 units\), which students bound to SIWES could no longer register\. Its students at the level it takes SIWES /);
 });
 
-test("V776 round 3, V777: the Set course form keeps the rule — a 300 Level, Second Semester course — and says the others are charged all the same", () => {
-  assert.equal(SIWES_COURSE_LEVEL_HINT, "Set course names the programme's course for the semester SIWES holds alone: a 300 Level course, taught in the Second Semester. "
-    + "A SIWES course at another level or in the First Semester is not set here; its students pay the SIWES fee when they register it, on Course Registration.");
-  // never the claim that every SIWES course is a 300 Level one
-  assert.doesNotMatch(SIWES_COURSE_LEVEL_HINT, /^A programme's SIWES course is a 300 Level course/);
+test("V776 round 3, V777, V802: the Set course form keeps the rule — a Second Semester course of 300 Level or above — and says the others are charged all the same", () => {
+  assert.equal(SIWES_COURSE_LEVEL_HINT, "Set course names the programme's course for the semester SIWES holds alone: a Second Semester course the programme takes at 300 Level or above "
+    + "(300, 400 or 500 Level, as its structure carries it). SIWES then binds the programme's students at that level. "
+    + "A SIWES course of the First Semester, or below 300 Level, is not set here; its students pay the SIWES fee when they register it, on Course Registration. "
+    + "While students have paid or registered on the course set, it is not replaced by a course of another level.");
+  // never the claim that every SIWES course is a 300 Level one, nor that a course of another level is refused
+  assert.doesNotMatch(SIWES_COURSE_LEVEL_HINT, /^A programme's SIWES course is a 300 Level course|a 300 Level course, taught|at another level or in the First Semester/);
+  assert.doesNotMatch(SIWES_COURSE_LEVEL_HINT, /SIWES_COURSE_LEVEL/);
 });
 
 test("V776 round 3: an older answer without the new keys renders as before — no semester, nothing carried elsewhere, no confirmation", () => {
@@ -1746,12 +1798,17 @@ test("V777: the COURSE shape's tiles and card — the courses with where each is
   assert.equal(siwesApplies(bound), true);
 });
 
+// V777: the one reason a student with nothing to pay for is told; V802: with whom to ask where their SIWES course lies below their level
+const NONE_WORDS = "Your programme carries no SIWES course at your level, and you hold or owe none: no SIWES fee is asked of you. "
+  + "If your SIWES course lies below your level (after a deferment or a step down), ask the Academic Office to include you.";
+
 test("V777: a student whose programme carries no SIWES course at their level is told that one reason — never the configuration's", () => {
   // registration.siwes_eligibility for a student of a programme with none: V752's reasons, plus NO_SIWES_COURSE
   const none: MySiwes = { ...OPEN, eligible: false, applies: false, mode: null, bound: false, registerOn: null, canPay: false, courses: [], level: 300, semester: 2, course: null,
     reasons: ["NOT_CONFIGURED", "NO_COURSE", "NO_SIWES_COURSE"] };
   assert.deepEqual(reasonsToSay(none.reasons), ["NO_SIWES_COURSE"]);
-  assert.deepEqual(reasonWords(none.reasons), ["Your programme carries no SIWES course at your level, and you hold or owe none: no SIWES fee is asked of you."]);
+  // V802: and whom to ask where the student's SIWES course lies below their level (a deferment, a step down)
+  assert.deepEqual(reasonWords(none.reasons), [NONE_WORDS]);
   assert.equal(notEligibleWords(none.reasons), "Not eligible: No SIWES course at the level");
   // beside the other reasons that stand (not in study, say), the configuration's still fall away
   assert.deepEqual(reasonsToSay(["NOT_IN_STUDY", "NOT_300_LEVEL", "NO_PERIOD", "NO_SIWES_COURSE"]), ["NOT_IN_STUDY", "NO_SIWES_COURSE"]);
@@ -1762,7 +1819,7 @@ test("V777: a student whose programme carries no SIWES course at their level is 
   for (const period of [OPEN.period, null]) {
     const n = siwesNext({ ...none, period }, "2026-11-22");
     assert.deepEqual([n.step, n.tone, n.title, n.pay, n.register], ["NOT_ELIGIBLE", "info", "No SIWES fee is asked of you", false, false]);
-    assert.equal(n.words, "Your programme carries no SIWES course at your level, and you hold or owe none: no SIWES fee is asked of you.");
+    assert.equal(n.words, NONE_WORDS);
   }
   assert.equal(siwesApplies({ eligible: false, reasons: ["NO_SIWES_COURSE"], registration: null }), false);
   assert.equal(siwesCardShown(none), false);
@@ -1923,22 +1980,35 @@ test("V777: a student SIWES binds, whose First or Third Semester holds a SIWES c
 
 test("V777: the desk's first panel holds nobody to SIWES alone while the period is a draft; the question before a programme is taken out says the same", () => {
   assert.deepEqual([periodHolds({ state: "OPEN" }), periodHolds({ state: "CLOSED" }), periodHolds({ state: "DRAFT" }), periodHolds(null), periodHolds(undefined)], [true, true, false, false, false]);
-  // an opened period holds the programmes below: stated as a fact
-  for (const state of ["OPEN", "CLOSED"]) assert.deepEqual(heldToSiwesRow({ state }), ["Held to SIWES alone", "300 Level · Second Semester of the programmes below"]);
+  // an opened period holds the programmes below: stated as a fact (V802: at the level the period says they take SIWES)
+  for (const state of ["OPEN", "CLOSED"]) assert.deepEqual(heldToSiwesRow({ state, levels: [300] }), ["Held to SIWES alone", "300 Level · Second Semester of the programmes below"]);
+  // V802: several levels, each programme at its own; none known (an older answer), no level made up
+  assert.deepEqual(heldToSiwesRow({ state: "OPEN", levels: [400, 300, 400] }),
+    ["Held to SIWES alone", "Second Semester of the programmes below, each at the level it takes SIWES (300 and 400 Level)"]);
+  for (const levels of [[], null, undefined]) {
+    assert.deepEqual(heldToSiwesRow({ state: "OPEN", levels }), ["Held to SIWES alone", "Second Semester of the programmes below, each at the level it takes SIWES"]);
+  }
   // a draft or no period: nobody yet, and what their students do meanwhile
-  for (const p of [{ state: "DRAFT" }, null, undefined]) {
+  for (const p of [{ state: "DRAFT", levels: [400] }, null, undefined]) {
     const [label, value] = heldToSiwesRow(p);
     assert.equal(label, "Held to SIWES alone");
-    assert.match(value, /^Nobody yet: once the period is opened, the 300 Level · Second Semester of the programmes below\. /);
+    assert.match(value, /^Nobody yet: once the period is opened, the (400 Level · Second Semester of the programmes below|Second Semester of the programmes below, each at the level it takes SIWES)\. /);
     assert.match(value, /their students pay the SIWES fee and register the course on Course Registration, like every other student\.$/);
+    assert.doesNotMatch(value, /300 Level/);
   }
   const fee = "they register the Second Semester as before, and still pay the SIWES fee when they register a SIWES course.";
-  assert.equal(removeProgrammeWords("B.Sc. Made-up", "C97761", "2025/2026", { state: "OPEN" }),
+  assert.equal(removeProgrammeWords("B.Sc. Made-up", "C97761", "2025/2026", { state: "OPEN" }, [300]),
     `Take B.Sc. Made-up (C97761) out of SIWES for 2025/2026? Its 300 Level students are then no longer held to the SIWES course alone: ${fee}`);
   for (const p of [{ state: "DRAFT" }, null]) {
-    const w = removeProgrammeWords("B.Sc. Made-up", "C97761", "2025/2026", p);
+    const w = removeProgrammeWords("B.Sc. Made-up", "C97761", "2025/2026", p, [300]);
     assert.equal(w, `Take B.Sc. Made-up (C97761) out of SIWES for 2025/2026? Its 300 Level students will not be held to the SIWES course alone when the period is opened: ${fee}`);
     assert.doesNotMatch(w, /no longer held/);
+  }
+  // V802: the programme's own levels; none known, none made up
+  assert.match(removeProgrammeWords("B.Sc. Radiography", "C00123", "2025/2026", { state: "OPEN" }, [400]), /\? Its 400 Level students are then no longer held/);
+  assert.match(removeProgrammeWords("B.Sc. Made-up", "C97761", "2025/2026", { state: "OPEN" }, [400, 300]), /\? Its 300 and 400 Level students are then no longer held/);
+  for (const levels of [[], null, undefined]) {
+    assert.match(removeProgrammeWords("B.Sc. Made-up", "C97761", "2025/2026", { state: "OPEN" }, levels), /\? Its students at the level it takes SIWES are then no longer held/);
   }
 });
 
@@ -2007,4 +2077,252 @@ test("V777: the Bursary's fee panel says every SIWES course carries the fee, nam
   }
   // never the old scope
   assert.doesNotMatch(siwesFeeScopeWords(4000), /300 Level students of the programmes|Second Semester/);
+});
+
+// ── V802: SIWES at the level the programme takes it (300, 400 or 500 Level); a student a session behind, included by the Academic Office ──
+
+test("V802: a student not at the level the programme takes SIWES is told that level; NOT_300_LEVEL of an older answer reads as before", () => {
+  assert.equal(reasonWord("NOT_SIWES_LEVEL", 400), "SIWES registration is for your programme's 400 Level students, in the Second Semester.");
+  assert.equal(REASON_WORD.NOT_SIWES_LEVEL, "SIWES registration is for students at the level your programme takes it, in the Second Semester.");
+  for (const l of [null, undefined]) assert.equal(reasonWord("NOT_SIWES_LEVEL", l), REASON_WORD.NOT_SIWES_LEVEL);
+  // the level touches that reason alone
+  assert.equal(reasonWord("NOT_300_LEVEL", 400), "SIWES registration is for 300 Level students, in the Second Semester.");
+  assert.equal(reasonWord("NOT_CONFIGURED", 400), REASON_WORD.NOT_CONFIGURED);
+  assert.deepEqual(reasonWords(["NOT_SIWES_LEVEL", "NOT_CONFIGURED"], 500), ["SIWES registration is for your programme's 500 Level students, in the Second Semester.", REASON_WORD.NOT_CONFIGURED]);
+  assert.equal(REASON_SHORT.NOT_SIWES_LEVEL, "Not at the SIWES level");
+  assert.equal(notEligibleWords(["NOT_SIWES_LEVEL", "ALREADY_PASSED"]), "Not eligible: Not at the SIWES level, SIWES already passed");
+  // beside NO_SIWES_COURSE it falls away as the configuration's reasons do; it leaves the student outside SIWES as NOT_300_LEVEL did
+  assert.deepEqual(reasonsToSay(["NOT_SIWES_LEVEL", "NOT_300_LEVEL", "NO_SIWES_COURSE"]), ["NO_SIWES_COURSE"]);
+  assert.equal(siwesApplies({ eligible: false, reasons: ["NOT_SIWES_LEVEL"], registration: null }), false);
+  // the page: the reason in the student's words, at their programme's level, and the tile at that level
+  const at400: MySiwes = { ...OPEN, eligible: false, applies: false, reasons: ["NOT_SIWES_LEVEL"], level: 300, siwesLevel: 400 };
+  const n = siwesNext(at400, "2026-12-06");
+  assert.deepEqual([n.step, n.words], ["NOT_ELIGIBLE", "SIWES registration is for your programme's 400 Level students, in the Second Semester."]);
+  assert.deepEqual(siwesTiles(at400, n.step)[0], ["SIWES session", "2025/2026", "400 Level · Second Semester"]);
+  assert.deepEqual(siwesTiles(at400, n.step)[1], ["You", "Not eligible", "SIWES registration is for your programme's 400 Level students, in the Second Semester."]);
+});
+
+test("V802: the level the student's programme takes SIWES at — the server's, else a bound student's own, else none made up", () => {
+  assert.equal(siwesLevelOf({ ...OPEN, siwesLevel: 400, level: 400 }), 400);
+  // an older answer: a student SIWES binds is at its level, by the rule
+  assert.equal(siwesLevelOf(OPEN), 300);
+  // not bound and the answer does not say: none, whatever the student's own level
+  assert.equal(siwesLevelOf({ ...OPEN, eligible: false, applies: false, reasons: ["NOT_300_LEVEL"], level: 400 }), null);
+  assert.equal(siwesLevelOf({ ...OPEN, eligible: false, applies: false, reasons: ["NOT_SIWES_LEVEL"], level: 300, siwesLevel: 500 }), 500);
+  assert.equal(siwesLevelOf({ ...OPEN, mode: "COURSE", level: null }), null);
+  assert.equal(siwesLevelOf(null), null);
+  assert.equal(siwesSlotWords(400), "400 Level, Second Semester");
+  assert.equal(siwesSlotWords(500, " · "), "500 Level · Second Semester");
+  for (const l of [null, undefined]) assert.equal(siwesSlotWords(l), "Second Semester");
+  assert.equal(levelsWords([400]), "400 Level");
+  assert.equal(levelsWords([400, 300, 400]), "300 and 400 Level");
+  assert.equal(levelsWords([500, 300, 400]), "300, 400 and 500 Level");
+  assert.equal(levelsWords([300, null, undefined]), "300 Level");
+  for (const none of [[], null, undefined, [null]]) assert.equal(levelsWords(none), "");
+  // a bound student of a programme that takes SIWES at 400 Level: the page's tile at that level
+  const bound400: MySiwes = { ...OPEN, level: 400, siwesLevel: 400 };
+  assert.deepEqual(siwesTiles(bound400, siwesNext(bound400, "2026-12-06").step)[0], ["SIWES session", "2025/2026", "400 Level · Second Semester"]);
+});
+
+test("V802: why a SIWES course is the student's — set aside by their deferment, included by the Academic Office — said beside a course not yet registered", () => {
+  assert.equal(ownCourseWhy({ why: "DEFERRED" }), "Set aside by your deferment");
+  assert.equal(ownCourseWhy({ why: "ALLOWED" }), "Included by the Academic Office");
+  assert.equal(ownCourseWhy({ why: "CARRYOVER" }), "Owed: a carry-over");
+  assert.equal(ownCourseWhy({ why: "STRUCTURE" }), "In your programme's structure at your level");
+  // a held course says where it stands instead; an answer that does not say, or a why not known here: nothing, never the code
+  for (const c of [{ why: "HELD" }, { why: "ALLOWED", held: true }, { why: null }, {}, { why: "SOMETHING_NEW" }]) assert.equal(ownCourseWhy(c), "", JSON.stringify(c));
+  assert.deepEqual(Object.keys(OWN_COURSE_WHY).sort(), ["ALLOWED", "CARRYOVER", "DEFERRED", "HELD", "STRUCTURE"]);
+  for (const w of Object.values(OWN_COURSE_WHY)) assert.doesNotMatch(w, /[A-Z]{4,}/);
+});
+
+test("V802: a programme's row shows the level it takes SIWES at — each curriculum's where they differ — and what binding holds there", () => {
+  const ich: SiwesConfigProgramme = { code: "C98791", name: "B.Sc. Made-up Industrial Chemistry", level: 300, attachment: true, otherRequired: { courses: 0, units: 0 },
+    curricula: [
+      { curriculum: "BMAS", level: 400, load: { level: 400, attachment: false, otherRequired: { courses: 3, units: 9 } } },
+      { curriculum: "CCMAS", level: 300, load: { level: 300, attachment: true, otherRequired: { courses: 0, units: 0 } } },
+    ] };
+  assert.deepEqual(programmeLevels(ich), [300, 400]);
+  assert.equal(programmeLevelWords(ich), "300 Level (CCMAS); 400 Level (BMAS)");
+  const rad: SiwesConfigProgramme = { code: "C98790", name: "B.Sc. Made-up Radiography", level: 400, curricula: [{ curriculum: "CCMAS", level: 400 }, { curriculum: "BMAS", level: 400 }] };
+  assert.deepEqual([programmeLevels(rad), programmeLevelWords(rad)], [[400], "400 Level"]);
+  // no curriculum named: the programme's own; nothing in the answer: nothing
+  assert.equal(programmeLevelWords({ level: 500, curricula: [{ curriculum: null, level: 500 }] }), "500 Level");
+  assert.equal(programmeLevelWords({ curricula: [{ curriculum: null, level: 400 }] }), "400 Level");
+  for (const p of [{}, { curricula: [] }, null, undefined]) assert.equal(programmeLevelWords(p), "", JSON.stringify(p));
+  // what binding holds on a line: the curriculum's own, else the programme's
+  assert.deepEqual(lineLoad(ich, "BMAS"), { level: 400, attachment: false, otherRequired: { courses: 3, units: 9 } });
+  assert.equal(lineLoad(ich, null), ich);
+  assert.equal(lineLoad(rad, "CCMAS"), rad);
+  assert.equal(lineLoad(null, "CCMAS"), null);
+  assert.equal(secondSemesterWords(lineLoad(ich, "BMAS")), "Its 400 Level Second Semester also carries 3 required courses (9 units), which students bound to SIWES could no longer register");
+  assert.equal(secondSemesterWords(lineLoad(ich, "CCMAS")), "Its 300 Level Second Semester is the SIWES semester: students register the SIWES course alone");
+  // a course found at another level than the one the answer describes: nothing said of a semester the answer does not describe
+  assert.equal(secondSemesterWords(lineLoad(ich, "CCMAS"), 400), "");
+  assert.equal(secondSemesterWords(lineLoad(ich, "CCMAS"), 300), "Its 300 Level Second Semester is the SIWES semester: students register the SIWES course alone");
+  // the courses the catalogue offers, each with the level the programme takes it at (two heads at two levels: the office chooses)
+  assert.equal(offeredCourseWords({ code: "ZZP 499", title: "Clinical Clerkship (made up)", units: 6, level: 400 }), "ZZP 499 Clinical Clerkship (made up) (6 units, 400 Level)");
+  assert.equal(offeredCourseWords({ code: "ZZP 399", title: null, units: null, level: 300 }), "ZZP 399 (300 Level)");
+  assert.equal(courseHint({ choices: [{ code: "ZZP 399", title: null, units: 6, level: 300 }, { code: "ZZP 499", title: null, units: 6, level: 400 }] }, true).words,
+    "Several SIWES courses found: ZZP 399 (6 units, 300 Level); ZZP 499 (6 units, 400 Level)");
+});
+
+test("V802: the cohorts no SIWES course reaches are counted at the level each programme takes SIWES; a programme added says its own", () => {
+  const rows: SiwesUnreached[] = [
+    { programmeCode: "C98790", programme: "B.Sc. Made-up Radiography", curriculum: "CCMAS", students: 30, level: 400 },
+    { programmeCode: "C98791", programme: "B.Sc. Made-up Industrial Chemistry", curriculum: "BMAS", students: 2, paid: 1, level: 400 },
+  ];
+  const u = unreachedLines({ unreached: rows });
+  assert.equal(u.title, "No SIWES course reaches 32 students at 400 Level yet");
+  assert.deepEqual(u.lines.map((l) => l.words), ["30 students at 400 Level", "2 students at 400 Level; 1 of them has paid or registered — held to SIWES, and cannot register until the course is set"]);
+  // several levels: each named; a row without its level: none named in the title, and that row says so
+  assert.equal(unreachedLines({ unreached: [...rows, { programmeCode: "C98792", programme: "B.Sc. Made-up Chemistry", students: 5, level: 300 }] }).title,
+    "No SIWES course reaches 37 students at 300 and 400 Level yet");
+  const mixed = unreachedLines({ unreached: [rows[0], { programmeCode: "C98792", programme: "B.Sc. Made-up Chemistry", students: 5 }] });
+  assert.equal(mixed.title, "No SIWES course reaches 35 students at their programme's SIWES level yet");
+  assert.deepEqual(mixed.lines.map((l) => l.words), ["30 students at 400 Level", "5 students at the programme's SIWES level"]);
+  // the curriculum's own Second Semester, where the programme's row carries it
+  const ich440 = { code: "ZZC 440", title: null, units: 6, level: 400 };
+  const ich: SiwesConfigProgramme = { code: "C98791", name: "B.Sc. Made-up Industrial Chemistry", level: 300, attachment: true,
+    curricula: [{ curriculum: "BMAS", level: 400, mapped: false, found: ich440, load: { level: 400, attachment: false, otherRequired: { courses: 3, units: 9 } } }] };
+  const found = unreachedLines({ unreached: [{ ...rows[1], found: ich440 }], programmes: [ich] }, true);
+  assert.equal(found.lines[0].semester, "Its 400 Level Second Semester also carries 3 required courses (9 units), which students bound to SIWES could no longer register");
+  // a programme added with no course set: its students at the level it takes SIWES, and that curriculum's semester
+  assert.deepEqual(programmeAddedWords({ programmes: [ich] }, "C98791", "2026/2027"), { tone: "warn",
+    words: "B.Sc. Made-up Industrial Chemistry takes SIWES in 2026/2027, but its SIWES course (BMAS) is not set yet. Found in the catalogue: ZZC 440 (6 units, 400 Level) — use it on the programme's row, or set another. "
+      + "Its 400 Level Second Semester also carries 3 required courses (9 units), which students bound to SIWES could no longer register. "
+      + "Its 400 Level students are not held to the SIWES course alone until one is set; they pay the SIWES fee when they register a SIWES course, on Course Registration." });
+});
+
+test("V802: the desk's Add a programme list names each programme's SIWES level, and the Statistics tile the levels of the session", () => {
+  assert.equal(candidateWords({ code: "C98790", name: "B.Sc. Made-up Radiography", levels: [400], attachment: false }), "B.Sc. Made-up Radiography (C98790) — SIWES at 400 Level, beside other courses");
+  assert.equal(candidateWords({ code: "C98792", name: "B.Sc. Made-up Chemistry", levels: [300], attachment: true }), "B.Sc. Made-up Chemistry (C98792) — SIWES at 300 Level, the SIWES course alone");
+  assert.equal(candidateWords({ code: "C98791", name: "B.Sc. Made-up Industrial Chemistry", levels: [400, 300] }), "B.Sc. Made-up Industrial Chemistry (C98791) — SIWES at 300 and 400 Level");
+  // a structure that carries none, or an older answer: the name and code alone
+  for (const levels of [[], null, undefined]) assert.equal(candidateWords({ code: "C98799", name: "B.A. Made-up History", levels, attachment: false }), "B.A. Made-up History (C98799)");
+  assert.match(ADD_PROGRAMME_HINT, /, each with the level its structure carries a Second Semester SIWES course at\. /);
+  assert.match(ADD_PROGRAMME_HINT, /A programme whose SIWES semester also carries other required courses is better left out: its students pay the SIWES fee and register the course on Course Registration, with their other courses\.$/);
+  assert.equal(eligibleTileWords([400]), "400 Level, a programme taking SIWES");
+  assert.equal(eligibleTileWords([300, 400]), "A programme taking SIWES, at the level it takes SIWES (300 and 400 Level)");
+  for (const none of [[], null, undefined]) {
+    assert.equal(eligibleTileWords(none), "A programme taking SIWES, at the level it takes SIWES");
+    // never 300 made up
+    assert.doesNotMatch(`${eligibleTileWords(none)} ${heldToSiwesRow({ state: "OPEN", levels: none })[1]}`, /300/);
+  }
+});
+
+// registration.siwes_allowance_json and siwes_allowance_candidates, as the API sends them (made-up students and courses)
+const ALLOWED: SiwesAllowance = {
+  id: "a1", studentId: "s1", matricNo: "MOAU/ZRD/21/0001", name: "ZZDEFER, Ada", programmeCode: "C98790", programme: "B.Sc. Made-up Radiography",
+  departmentCode: "ZR1", facultyCode: "ZF1", level: 500, curriculum: "CCMAS", session: "2025/2026",
+  course: { code: "ZZR 416", title: "Clinical Posting (made up)", state: "LIVE", marked: true, level: 400, semester: 2 },
+  reason: "Deferment on the old portal (fee paid 2023/2024)", setAt: "2026-12-06T10:00:00Z", setOffice: "academic", setBy: "OKAFOR, Chidi",
+  endedAt: null, endedOffice: null, endedBy: null, endReason: null, paid: false, held: false,
+};
+const ENDED: SiwesAllowance = { ...ALLOWED, id: "a2", endedAt: "2026-12-08T09:00:00Z", endedOffice: "registrar", endedBy: "BELLO, Musa", endReason: "Included in error", paid: true };
+const SUGGESTED: SiwesAllowanceCandidate = { studentId: "s2", matricNo: "MOAU/ZRD/21/0002", name: "ZZSTEP, Bayo", programmeCode: "C98790", programme: "B.Sc. Made-up Radiography",
+  level: 500, curriculum: "CCMAS", course: { code: "ZZR 416", title: "Clinical Posting (made up)", level: 400 }, defermentFeeSessions: "2023/2024", deferments: null, paid: false };
+
+test("V802: the Students included tab — each inclusion's course, who and when, the fee and course pills, and an ended one greyed with why", () => {
+  assert.equal(allowanceCourseWords(ALLOWED.course), "ZZR 416 Clinical Posting (made up)");
+  assert.equal(allowanceCourseWords({ code: "MAC 399 BMAS", title: null }), "MAC 399");
+  assert.equal(allowanceCourseWhere(ALLOWED.course), "400 Level, Second Semester");
+  assert.equal(allowanceCourseWhere({ level: 400, semester: null }), "400 Level");
+  assert.equal(allowanceCourseWhere({ level: null, semester: "1" }), "First Semester");
+  assert.equal(allowanceSetWords(ALLOWED), "6 December 2026 · OKAFOR, Chidi (academic)");
+  assert.equal(allowanceSetWords({ setAt: null, setBy: null, setOffice: "academic" }), "academic");
+  assert.deepEqual([allowanceEnded(ALLOWED), allowanceEndedWords(ALLOWED)], [false, null]);
+  assert.deepEqual([allowanceEnded(ENDED), allowanceEndedWords(ENDED)], [true, "Ended 8 December 2026 by BELLO, Musa (registrar): Included in error"]);
+  assert.equal(allowanceEndedWords({ endedAt: "2026-12-08T09:00:00Z" }), "Ended 8 December 2026");
+  // in force: the fee and the course, each; ended: said ended, with only what still stands (a payment made meanwhile), greyed
+  assert.deepEqual(allowancePills(ALLOWED), [["Fee not paid", "warn"], ["Not on a registration", "grey"]]);
+  assert.deepEqual(allowancePills({ ...ALLOWED, paid: true, held: true }), [["Fee paid", "ok"], ["On a registration", "ok"]]);
+  assert.deepEqual(allowancePills(ENDED), [["Ended", "grey"], ["Fee paid", "grey"]]);
+  assert.deepEqual(allowancePills({ ...ENDED, paid: false, held: true }), [["Ended", "grey"], ["On a registration", "grey"]]);
+  assert.equal(allowanceSummary([ALLOWED, ENDED]), "1 included · 1 ended");
+  assert.equal(allowanceSummary([ALLOWED]), "1 included");
+  for (const none of [[], null, undefined]) assert.equal(allowanceSummary(none), "0 included");
+  // ending: what it does, asked first — unpaid, the course goes out of reach; paid, the payment stands and the course is still registered with it
+  assert.equal(allowEndWords({ ...ALLOWED, paid: false }), "ZZDEFER, Ada can then no longer pay the SIWES fee for ZZR 416 in 2025/2026, nor add it on Course Registration, unless it comes into their reach another way. "
+    + "A course already on their registration is not taken off.");
+  assert.equal(allowEndWords({ ...ALLOWED, paid: true }), "ZZDEFER, Ada has paid the SIWES fee for 2025/2026. The payment stands, and with it they can still register ZZR 416 on Course Registration: "
+    + "ending the inclusion takes away nothing they have paid for. A course already on their registration is not taken off.");
+  assert.doesNotMatch(allowEndWords({ ...ALLOWED, paid: true }), /no longer/);
+  assert.match(INCLUDED_WORDS, /^A student a session behind — a deferment on the old portal or the portal, or a step down — whose SIWES course lies below their level now /);
+  assert.match(INCLUDED_WORDS, /Ending an inclusion takes the course out of their reach; a payment made meanwhile stands\.$/);
+  assert.match(SUGGESTED_WORDS, /Nothing is done until a student is included\.$/);
+  // the record is the portal's: a student with no SIWES course on its records may have taken SIWES on the old portal
+  assert.match(SUGGESTED_WORDS, /no SIWES course on the portal's records/);
+  assert.doesNotMatch(SUGGESTED_WORDS, /never registered/);
+});
+
+test("V802: a suggested student's earlier SIWES payment and a missing portal history are said beside the suggestion; Include only in the students' own session", () => {
+  assert.deepEqual(candidateFlags({ siwesPaidSessions: "2024/2025", portalHistory: true }), ["Paid SIWES in 2024/2025: they may have taken it then"]);
+  assert.deepEqual(candidateFlags({ siwesPaidSessions: null, portalHistory: false }), ["No registration of theirs on the portal: their history is the old portal's"]);
+  assert.deepEqual(candidateFlags({ siwesPaidSessions: "2023/2024, 2024/2025", portalHistory: false }).length, 2);
+  assert.deepEqual(candidateFlags({}), []);
+  // the desk includes in the University's current session alone (a student is included for the session that is theirs)
+  assert.equal(includeSessionNote({ session: "2025/2026", currentSession: "2025/2026" }), null);
+  assert.equal(includeSessionNote({ session: "2026/2027", currentSession: "2025/2026" }),
+    "A student is included for the session that is theirs: choose 2025/2026 to include or end. 2026/2027 is shown as it stands.");
+  assert.equal(includeSessionNote({ session: "2026/2027", currentSession: null }), null);
+  assert.equal(includeSessionNote(null), null);
+});
+
+test("V802: a student the record suggests is offered with what the record says, and the Include dialog starts on the reason it gives — 3 to 600 characters", () => {
+  assert.equal(candidateRecordWords(SUGGESTED), "Deferment fee paid on the old portal (2023/2024)");
+  assert.equal(candidateRecordWords({ defermentFeeSessions: "2022/2023, 2023/2024", deferments: "DEF-25-0001" }),
+    "Deferment fee paid on the old portal (2022/2023, 2023/2024); deferment on the portal (DEF-25-0001)");
+  assert.equal(candidateRecordWords({ defermentFeeSessions: null, deferments: "DEF-25-0001" }), "Deferment on the portal (DEF-25-0001)");
+  assert.equal(candidateRecordWords({}), "—");
+  assert.equal(candidateReason(SUGGESTED), "Deferment on the old portal (fee paid 2023/2024)");
+  assert.equal(candidateReason({ defermentFeeSessions: "2023/2024", deferments: "DEF-25-0001" }), "Deferment on the old portal (fee paid 2023/2024); deferment on the portal (DEF-25-0001)");
+  assert.equal(candidateReason({}), "A session behind: the SIWES course lies below the student's level");
+  assert.equal(allowReasonProblem(candidateReason(SUGGESTED)), null);
+  assert.ok(candidateReason({ defermentFeeSessions: "x".repeat(700) }).length <= 600);
+  // the reason the database takes: 3 to 600 characters, trimmed
+  for (const r of ["", "  ", "ab", " a ", null, undefined]) assert.equal(allowReasonProblem(r), "Say why, in a few words (at least 3 characters).", String(r));
+  assert.equal(allowReasonProblem("Step down"), null);
+  assert.equal(allowReasonProblem("x".repeat(601)), "Keep the reason to 600 characters.");
+  assert.equal(allowReasonProblem(` ${"x".repeat(600)} `), null);
+});
+
+// registration.siwes_allow_options for a student a session behind: the programme's SIWES courses, each with whether it may be chosen
+const OPTIONS: SiwesAllowOptions = { studentId: "s2", matricNo: "MOAU/ZRD/21/0002", name: "ZZSTEP, Bayo", programmeCode: "C98790", programme: "B.Sc. Made-up Radiography",
+  level: 500, curriculum: "CCMAS", status: "ACTIVE", session: "2025/2026", subject: true, bound: false,
+  courses: [
+    { code: "ZZR 299", title: "SIWES I (made up)", units: 3, level: 200, semester: 2, inReach: false, why: null, passed: true, included: false },
+    { code: "ZZR 416", title: "Clinical Posting (made up)", units: 6, level: 400, semester: 2, inReach: false, why: null, passed: false, included: false },
+    { code: "ZZR 516", title: "Clinical Posting II (made up)", units: 6, level: 500, semester: 2, inReach: true, why: "STRUCTURE", passed: false, included: false },
+  ] };
+
+test("V802: the Include dialog offers only a course not in reach, not passed and not included, and says why of a student nobody includes", () => {
+  assert.deepEqual(OPTIONS.courses.map(allowOptionState), [
+    { selectable: false, word: "Passed" },
+    { selectable: true, word: "" },
+    { selectable: false, word: "In reach already: at the student's level in the programme's structure" },
+  ]);
+  assert.deepEqual(allowOptionState({ inReach: true, why: "ALLOWED", included: true }), { selectable: false, word: "Included already" });
+  assert.deepEqual(allowOptionState({ inReach: true, why: "DEFERRED" }), { selectable: false, word: "In reach already: set aside by a deferment on the portal" });
+  assert.deepEqual(allowOptionState({ inReach: true, why: "SOMETHING_NEW" }), { selectable: false, word: "In reach already" });
+  assert.deepEqual(allowOptionState({}), { selectable: true, word: "" });
+  // a course not below the student's level is not one to include them for (Course Registration would refuse one above it)
+  assert.deepEqual(allowOptionState({ refusal: "NOT_BELOW" }), { selectable: false, word: "Not below the student's level: not one to include them for" });
+  assert.equal(allowPick({ courses: [{ code: "ZZR 616", level: 600, semester: 2, refusal: "NOT_BELOW" }] }, "ZZR 616"), "");
+  // the course the dialog starts on: the suggested one where it may be chosen, else the only one that may; never a guess among several
+  assert.equal(allowPick(OPTIONS, "ZZR 416"), "ZZR 416");
+  assert.equal(allowPick(OPTIONS, "ZZR 516"), "ZZR 416");
+  assert.equal(allowPick(OPTIONS, ""), "ZZR 416");
+  const two = { courses: [...OPTIONS.courses, { code: "ZZR 417", level: 400, semester: 2 }] };
+  assert.equal(allowPick(two, null), "");
+  assert.equal(allowPick(two, "ZZR 417"), "ZZR 417");
+  assert.equal(allowPick(null, "ZZR 416"), "");
+  // nothing to say of a student who may be included; a student nobody includes, or nothing left to include, is said so before anything is sent
+  assert.equal(allowOptionsNote(OPTIONS), null);
+  assert.deepEqual(allowOptionsNote({ ...OPTIONS, bound: true }), { tone: "info", title: "SIWES binds this student",
+    words: "SIWES binds the student's Second Semester of 2025/2026: their SIWES course is registered on their SIWES page, and nobody includes them." });
+  assert.equal(allowOptionsNote({ ...OPTIONS, subject: false })?.title, "The SIWES fee is not theirs");
+  assert.equal(allowOptionsNote({ ...OPTIONS, courses: [] })?.title, "No SIWES course in the programme");
+  assert.equal(allowOptionsNote({ ...OPTIONS, courses: [OPTIONS.courses[0], OPTIONS.courses[2]] })?.title, "Nothing left to include");
+  // no code of the database's is shown
+  for (const n of [allowOptionsNote({ ...OPTIONS, bound: true }), allowOptionsNote({ ...OPTIONS, subject: false })]) assert.doesNotMatch(`${n?.title} ${n?.words}`, /SIWES_ALLOW|NOT_NEEDED|[A-Z]{2,}_[A-Z]/);
 });

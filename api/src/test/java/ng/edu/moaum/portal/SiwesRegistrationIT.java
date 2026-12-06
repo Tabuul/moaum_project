@@ -92,8 +92,8 @@ import org.springframework.web.client.RestClient;
  * one press (PUT courses: SET, binding the cohort at once); a programme never added, with no course set, reads none (C: NOT_CONFIGURED
  * and NO_COURSE); of two courses of equal standing neither is guessed — a department's two (M's cohort listed unreached with the
  * choices, and the one the catalogue gives once one remains: found) and a structure's two of equal units (T, until one is set: SET); a
- * 400 Level course is no SIWES course of the 300 Level cohort (SIWES_COURSE_LEVEL, one a programme's structure carries only at 400
- * Level and one it does not carry); the SIWES courses of the catalogue on the desk (siwesCourses), each under its own code and title —
+ * course below 300 Level is no programme's SIWES course (SIWES_COURSE_LEVEL; V802: a 400 Level course the programme takes is, and a
+ * programme whose structure also carries one at 400 Level keeps its 300 Level course recognised); the SIWES courses of the catalogue on the desk (siwesCourses), each under its own code and title —
  * one marked by its title alone as the catalogue takes it, one the Academic Office adds and takes off again (PUT siwes-courses), the
  * programme semesters each makes an attachment semester (attachmentFor), never one set for a programme or one students have paid or
  * registered on (SIWES_COURSE_IN_USE), nor a code the catalogue lacks (SIWES_COURSE_UNKNOWN); a course set for a programme though not
@@ -322,9 +322,10 @@ class SiwesRegistrationIT {
         String industrial = px + " 310";
         // V776: the two SIWES courses of equal units T's own structure carries (neither is guessed; T's Second Semester is a SIWES
         // attachment semester all the same: twinB is its one required course, twinA stands beside it as an elective), a course of the
-        // catalogue under a code of 20 characters — the longest the catalogue allows — that reads as no SIWES course, and a 400
-        // Level SIWES course that P's structure carries at 400 Level only: no SIWES course of the 300 Level cohort
-        String twinA = px + " 312", twinB = px + " 314", longCode = px + " 316/LONG-CODE-20", level400 = px + " 402";
+        // catalogue under a code of 20 characters — the longest the catalogue allows — that reads as no SIWES course, a 400 Level
+        // SIWES course that P's structure carries at 400 Level only (V802: a course P could take SIWES at, its 300 Level one staying
+        // the one recognised), and a 200 Level course in no structure: below 300 Level, no programme's SIWES course (V802)
+        String twinA = px + " 312", twinB = px + " 314", longCode = px + " 316/LONG-CODE-20", level400 = px + " 402", level200 = px + " 298";
         String yy = String.format("%02d", y % 100);
         // J and L are made at the end, for the fourth round's cases alone (K15, K17), N for the fifth round's (K20), and O and W for the
         // seventh round's (K32; K33, K35), V for V762's (K36): reserved here, out of every count before
@@ -393,7 +394,8 @@ class SiwesRegistrationIT {
                         {deferred, 3, 2, 200, "Core", false, plainTitle, dept}, {remap, 6, 2, 300, "Core", true, "SIWES IT ", dept},
                         {industrial, 6, 2, 300, "Core", false, "Industrial Training IT ", deptM}, {missing, 6, 2, 300, "Core", false, plainTitle, deptM},
                         {twinA, 6, 2, 300, "Core", true, "SIWES IT ", dept}, {twinB, 6, 2, 300, "Core", true, "SIWES IT ", dept},
-                        {longCode, 6, 2, 300, "Core", false, plainTitle, dept}, {level400, 6, 2, 400, "Core", true, "SIWES IT ", dept}}) {
+                        {longCode, 6, 2, 300, "Core", false, plainTitle, dept}, {level400, 6, 2, 400, "Core", true, "SIWES IT ", dept},
+                        {level200, 2, 2, 200, "Core", false, plainTitle, dept}}) {
                     jdbc.sql("""
                             INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, industrial_training)
                             VALUES (:c, :t, :u, :s, :l, :d, :k, 'LIVE', :it) ON CONFLICT (code) DO NOTHING
@@ -501,7 +503,8 @@ class SiwesRegistrationIT {
             assertThat((List<?>) siwesCourse(listed0, twinA).get("attachmentFor")).as("beside T's required SIWES course: removable").isEmpty();
             assertThat(codes((List<Map<String, Object>>) siwesCourse(listed0, twinB).get("attachmentFor"), "code")).containsExactly(T);
             Map<String, Object> listed400 = siwesCourse(listed0, level400);
-            assertThat(listed400).as(String.valueOf(listed400)).containsEntry("level", 400).containsEntry("marked", true).containsEntry("recognised", false);
+            // V802: a Second Semester SIWES course of 300 Level or above can be a programme's SIWES course (recognised)
+            assertThat(listed400).as(String.valueOf(listed400)).containsEntry("level", 400).containsEntry("marked", true).containsEntry("recognised", true);
             assertThat((List<Map<String, Object>>) listed400.get("attachmentFor")).singleElement().satisfies(a ->
                     assertThat(a).containsEntry("code", P).containsEntry("level", 400).containsEntry("semester", 2));
             assertThat((List<?>) cfg0.get("unreached")).as("no programme takes part yet: no cohort waits").isEmpty();
@@ -572,13 +575,13 @@ class SiwesRegistrationIT {
             assertThat(code(twentySet)).isEqualTo("SIWES_COURSE_UNKNOWN");
             mapping.put("courseCode", unknown20 + "9");
             assertThat(status(it.call(academic, HttpMethod.PUT, admin + "/courses", mapping))).as("21 characters").isEqualTo(400);
-            // V776: SIWES registration is the 300 Level cohort's (its fee, its Second Semester): a course P's structure carries only at 400
-            // Level is refused (SIWES_COURSE_LEVEL) — and so is one in no structure of P's whose catalogue level is another (M's case, below)
-            mapping.put("courseCode", level400);
+            // V802: a programme's SIWES course is one it takes at 300 Level or above: a course below 300 Level is refused (SIWES_COURSE_LEVEL)
+            // — in no structure of P's, whose catalogue level is 200 (M's case too, below)
+            mapping.put("courseCode", level200);
             ResponseEntity<Map> levelSet = it.call(academic, HttpMethod.PUT, admin + "/courses", mapping);
             assertThat(status(levelSet)).as(String.valueOf(levelSet.getBody())).isEqualTo(422);
             assertThat(code(levelSet)).isEqualTo("SIWES_COURSE_LEVEL");
-            assertThat(String.valueOf(levelSet.getBody().get("detail"))).contains(level400 + " is not a 300 Level course of");
+            assertThat(String.valueOf(levelSet.getBody().get("detail"))).contains(level200 + " is a 200 Level course");
             // the refusals wrote nothing: P's course is the row written as P was added (STRUCTURE), set on the desk below, once students
             // have paid, and K25: the desk reads each programme's course with its catalogue state (it warns of one not LIVE)
             Map<String, Object> cfgWritten = it.get(academic, admin + "/config?session=" + session).getBody();
@@ -934,7 +937,7 @@ class SiwesRegistrationIT {
                     "semester", 2, "level", 700, "entries", List.of(Map.of("offeringId", offering(pgCourse, session, 2), "units", 3))));
             assertThat(status(pgReg)).as(String.valueOf(pgReg.getBody())).isEqualTo(200);
             Map<String, Object> mineF = it.get(student(F), "/api/v1/me/siwes").getBody();
-            assertThat((List<String>) mineF.get("reasons")).contains("NOT_300_LEVEL");
+            assertThat((List<String>) mineF.get("reasons")).contains("NOT_SIWES_LEVEL");   // V802: not at the level the programme takes SIWES at
             assertThat(mineF).containsEntry("applies", false);
             assertThat(it.get(student(F), "/api/v1/me").getBody()).containsEntry("siwesArea", false);
             ResponseEntity<Map> otherLevel = it.call(academic, HttpMethod.POST, "/api/v1/registration/course-registrations", Map.of("studentId", F, "session", session,
@@ -1472,7 +1475,7 @@ class SiwesRegistrationIT {
             //    register: otherRequired), its cohort listed as waiting (unreached) and not bound — and the period is saved open again
             //    with that cohort waiting (once refused too), which writes nothing and binds nobody. The course taken off the SIWES courses
             //    again, the desk says which one course the catalogue now gives M (found) and nothing is M's yet; the period saved
-            //    again, nor is it. A 400 Level course is refused (SIWES_COURSE_LEVEL). One press (PUT courses) sets it for M (SET) and
+            //    again, nor is it. A course below 300 Level is refused (SIWES_COURSE_LEVEL). One press (PUT courses) sets it for M (SET) and
             //    binds E. A course set for M stays a SIWES course (SIWES_COURSE_IN_USE): the mapping is cleared first, while nobody has
             //    paid, the course taken off, and the cohort waits again with nothing to find; the other added, nothing is written either:
             //    found again, set for M (SET) it binds E, who still pays before registering. E pays on it — and from then nothing the
@@ -1550,15 +1553,15 @@ class SiwesRegistrationIT {
             assertThat((Map<String, Object>) savedM.get("found")).containsEntry("code", industrial);
             assertThat(siwesRows(M)).as("saving the period writes nothing").isZero();
             assertThat((List<String>) it.get(student(E), "/api/v1/me/siwes").getBody().get("reasons")).as("and binds nobody").containsExactly("NO_COURSE", "NO_SIWES_COURSE");   // V777
-            // SIWES registration is the 300 Level cohort's: a 400 Level course, in no structure of M's, is refused (SIWES_COURSE_LEVEL)
+            // V802: a course below 300 Level, in no structure of M's, is refused (SIWES_COURSE_LEVEL)
             Map<String, Object> mappingM = new HashMap<>();
             mappingM.put("programmeCode", M);
             mappingM.put("curriculum", null);
-            mappingM.put("courseCode", level400);
+            mappingM.put("courseCode", level200);
             ResponseEntity<Map> levelM = it.call(academic, HttpMethod.PUT, admin + "/courses", mappingM);
             assertThat(status(levelM)).as(String.valueOf(levelM.getBody())).isEqualTo(422);
             assertThat(code(levelM)).isEqualTo("SIWES_COURSE_LEVEL");
-            assertThat(String.valueOf(levelM.getBody().get("detail"))).contains(level400 + " is not a 300 Level course;");
+            assertThat(String.valueOf(levelM.getBody().get("detail"))).contains(level200 + " is a 200 Level course");
             assertThat(siwesRows(M)).isZero();
             // one press takes the course the desk found: it is set for M (SET), for every curriculum, and binds E
             mappingM.put("courseCode", industrial);

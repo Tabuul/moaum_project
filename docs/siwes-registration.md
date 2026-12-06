@@ -1,13 +1,16 @@
-# SIWES registration and the SIWES fee (V752, V777)
+# SIWES registration and the SIWES fee (V752, V777, V802)
 
 SIWES (the Students Industrial Work Experience Scheme) is registered and paid for on the portal from V752. **Every SIWES
 course carries the ₦4,000 SIWES registration fee** (V777, the University's word of 22 November 2026): a student pays it once
 a session, before a SIWES course is registered, whatever the programme, level or semester. A SIWES course is a course the
 catalogue marks as one (`catalogue.course.industrial_training`, not ended).
 
-Where the Academic Office has made a programme's 300 Level Second Semester the SIWES semester (V752), the student pays and
-registers the SIWES course on the SIWES page, and that semester holds the course alone. Everywhere else the student pays on
-the SIWES page and registers the course on Course Registration, with the courses beside it.
+Where the Academic Office has made a programme's Second Semester the SIWES semester (V752), the student pays and registers the
+SIWES course on the SIWES page, and that semester holds the course alone. Since V802 that semester is at the level the programme
+takes SIWES at, 300, 400 or 500 Level, the level of its SIWES course (V752 held every programme to 300 Level). Everywhere else
+the student pays on the SIWES page and registers the course on Course Registration, with the courses beside it. A student whose
+SIWES course lies below their level after a deferment or a step down is included by the Academic Office, then pays and registers
+it the same way (V802).
 
 ## Who it applies to
 
@@ -16,12 +19,15 @@ the SIWES page and registers the course on Course Registration, with the courses
 - **SIWES registration at 300 Level, Second Semester**, for the programmes the Academic Office configures for a session. At
   deploy these are the seven whose 300 Level Second Semester is an attachment semester: Biochemistry, Biology, Chemistry,
   Computer Science, Physics, Plant Science and Zoology. Their students register the SIWES course alone, on the SIWES page
-  (the *bound* shape, below).
+  (the *bound* shape, below). Since V802 the level is each programme's own, not 300 for all (the decisions of 6 December 2026,
+  below); the seven stay at 300 Level.
   - V752 took this to be all of SIWES: Mass Communication (300 Level First Semester) and Environmental Management &
     Toxicology (400 Level Second Semester) were left out of it. **The decision of 22 November 2026 reversed that**: a SIWES
     course of theirs carries the fee once the catalogue marks it as a SIWES course, by its title or by the Academic Office on the
     SIWES courses panel (Mass Communication's Media Attachment does not say SIWES in its title: it is charged from the day the
-    Academic Office adds it). They are not bound; they are registered on Course Registration.
+    Academic Office adds it). They are not bound; they are registered on Course Registration. Since V802 a programme that takes
+    SIWES in the Second Semester of 400 Level, as Environmental Management & Toxicology does, can be configured on the desk; a
+    First Semester SIWES course is still never bound.
 - **A programme that is not configured keeps V503's rule** as before (the SIWES units, `REG_SIWES_SEMESTER`). Its SIWES course
   now carries the fee.
 - **School fees still owed are still owed.** The semester's school fees must be cleared before the SIWES course can be
@@ -56,17 +62,44 @@ student, paid before the course is registered, whatever the programme, level or 
    registered (`SIWES_FEE_NOT_SET`). So that the Bursar only presses Publish, V777 states a ₦4,000 DRAFT fee for each
    planned session that has none.
 
+**The decisions of 6 December 2026 (V802).** The University wrote that some departments go on SIWES at 400 Level, especially
+five-year programmes, while some five-year programmes take it at 300 Level: "allow the configuration of SIWES settings to
+consider some programmes that undertake their IT in 400 level"; and that students who deferred on the old portal or stepped
+down a session "too needs to register for their SIWES". With it came the Head of Radiography's letter of 3 December 2026, which
+asked that Radiography's Clinical Posting/SIWES (RAD 416, 400 Level) be taken without the SIWES fee. The University answered
+"charge RAD 416 … every SIWES course is charged". So:
+
+1. **A programme that takes SIWES at 400 Level (or 500) can be configured.** The level is the programme's, course by course: a
+   programme's SIWES course, set for a curriculum or for every curriculum, carries the level the programme takes it at, and
+   SIWES binds the programme's students at that level, in the Second Semester. Environmental Management & Toxicology takes it at
+   400 Level; Industrial Chemistry at 300 Level on CCMAS (ICH 390) and at 400 Level on BMAS (ICH 440). See Which students SIWES
+   binds, and A programme's SIWES course, below.
+2. **A student a session behind registers their SIWES.** A student who deferred (on the old portal or the portal) or was stepped
+   down, and whose SIWES course now lies below their level, is included by the Academic Office on the SIWES desk; they then pay
+   the fee and register the course on Course Registration. See A student a session behind, below.
+3. **RAD 416 stays charged.** The Head of Department's request for the clinical posting without the fee was not granted: RAD 416
+   is a SIWES course and carries the ₦4,000, as every SIWES course does (V777, decision 3 above). Binding Radiography is another
+   matter: its 400 Level Second Semester carries sixteen other required courses beside RAD 416, and binding means the semester
+   holds the SIWES course alone (V752). Radiography is better left unconfigured: its students pay the fee on the SIWES page and
+   register RAD 416 on Course Registration with their other courses, as they do today. The desk says what binding would hold
+   before a programme's course is taken.
+
+What V802 does not change: one ₦4,000 a session covers every SIWES course; a SIWES course of the First Semester (GEO 309,
+ANA 399, URP 431, URP 435 and the like) is still charged and registered on Course Registration, and never bound by the desk; the
+semester SIWES binds is still the Second; no payment, credit, refund, reference, registration or entry is written or changed.
+
 ### Three shapes, one fee
 
 | Shape | Who | The course is registered | The semester holds | The fee |
 |---|---|---|---|---|
-| **Bound** (V752) | a student of a configured programme, the period not DRAFT, at 300 Level, in the Second Semester | on the SIWES page | the SIWES course alone | paid before the course, as V752 made it |
+| **Bound** (V752, V802) | a student of a configured programme, the period not DRAFT, at the level the programme takes SIWES at (300, 400 or 500), in the Second Semester | on the SIWES page | the SIWES course alone | paid before the course, as V752 made it |
 | **Attachment** (V503) | a student SIWES does not bind whose programme's semester carries a SIWES course and no other core or GST course | on Course Registration | exactly the SIWES course's units (V503's unit rule, unchanged) | paid before the course (V777) |
-| **Everywhere else** | any other student who registers a SIWES course: one beside other required courses, in either semester, at any level, or a carry-over | on Course Registration, with the other courses | no | paid before the course (V777) |
+| **Everywhere else** | any other student who registers a SIWES course: one beside other required courses, in either semester, at any level, a carry-over, or a course the Academic Office included the student for (V802) | on Course Registration, with the other courses | no | paid before the course (V777) |
 
 On the live-shaped catalogue the attachment shape is Advertising, Public Relations, Broadcasting and Strategic Communications
 at 300 Level First Semester, and the seven programmes above while their period is a DRAFT; Nursing's practicum, and Human
-Kinetics and Urban & Regional Planning at 400 Level, are the third shape.
+Kinetics and Urban & Regional Planning at 400 Level, are the third shape, and so is Radiography's RAD 416, beside sixteen 400
+Level courses, while Radiography is not configured (the decisions of 6 December 2026, above).
 
 - The "alone" rule stays only where V503 or the Academic Office put it. The fee is asked everywhere.
 - **While the period is a DRAFT, as it is today, the seven programmes read like every other.** Their students pay, then register
@@ -85,11 +118,13 @@ course on the menu, or being offered it, charges nothing. The student must be
 - in the session that is the student's current one, which is the one session a SIWES fee can be paid in.
 
 A student is **in reach** of the fee, and is asked it, when the programme's structure carries a SIWES course (not ended) at the
-student's level, or the student holds one on a registration of the session, or owes one as a carry-over, and has not already
-passed it (a published pass of an earlier session makes it neither owed nor asked for). A student whose programme carries
-none at the student's level, who holds or owes none, is not asked and cannot pay: no reference is drawn, and the gateway
-refuses a payment. A SIWES course placed on such a student is refused `SIWES_NOT_IN_REACH` unless a SIWES payment stands (an
-old-portal payer's does).
+student's level, or the student holds one on a registration of the session, or owes one as a carry-over, or a portal deferment
+set one aside, or the Academic Office has included the student for one in the session (the last two since V802), and has not
+already passed it (a published pass of an earlier session makes it neither owed nor asked for). Each course is the student's
+for one reason, read in this order (`registration.siwes_reach`, `why`): HELD, CARRYOVER, DEFERRED, ALLOWED, STRUCTURE. A student
+whose programme carries none at the student's level, who holds, owes, deferred and is included for none, is not asked and cannot
+pay: no reference is drawn, and the gateway refuses a payment. A SIWES course placed on such a student is refused
+`SIWES_NOT_IN_REACH` unless a SIWES payment stands (an old-portal payer's does).
 
 **Never charged:**
 
@@ -116,22 +151,36 @@ student's Second Semester. SIWES binds only a student who meets all of these:
 
 - an undergraduate outside CCE;
 - in study (ACTIVE or PROBATION; a deferred student is not bound);
-- at 300 Level in that session;
+- at the level the programme takes SIWES at, for the student's curriculum, in that session (V802; it was 300 Level for every
+  programme);
 - in a configured programme;
 - in a session whose period is not a draft.
 
-It does not bind a postgraduate, or a student who has already passed SIWES: the programme's SIWES course, or a 300 Level
-Second Semester SIWES course (V776). The fee asks a different question (who is charged, above), and a student SIWES does not
+**The level** is `registration.siwes_slot_level(programme, curriculum)`: the level of the programme's SIWES course that the
+student's curriculum reads (`registration.siwes_course.level`, in the order `registration.siwes_course_of` reads the rows: the
+curriculum's own row, then the row for every curriculum); before any course is set, the lowest level at which the programme's
+structure carries a live Second Semester SIWES course for that curriculum; else 300. The session's period no longer carries a
+level (`registration.siwes_period.level` is kept, and not read). So one programme can bind its CCMAS students at 300 Level and
+its BMAS students at 400 Level (Industrial Chemistry). The students tab, the statistics, the cohorts no course reaches, the
+reasons (`NOT_SIWES_LEVEL`, "SIWES is registered at the level the programme takes it", in place of V752's `NOT_300_LEVEL`), the
+SIWES registration (its level and its units) and the unit rule read the same level.
+
+It does not bind a postgraduate, or a student who has already passed SIWES: the programme's SIWES course (of any curriculum),
+or a SIWES course at the level the programme takes SIWES at, by the catalogue's level or by the programme's structure (V776,
+V802). A pass of another level's SIWES course does not count: SIWES I at 200 Level, or a 300 Level SIWES course of a programme
+that takes SIWES again at 400 Level. The fee asks a different question (who is charged, above), and a student SIWES does not
 bind is charged all the same.
 
 ## The student
 
 The **SIWES** item is on the student's menu when the programme carries a SIWES course at the student's level, or the student
-holds one on a registration of the current session; the dashboard shows a SIWES card, and **SIWES** (`/student/siwes`) walks
-the student through the steps. (A student whose only SIWES course is a carry-over is led to it by the lock on Course
-Registration.) The page has two modes, which `GET /api/v1/me/siwes` names in `mode`.
+holds one on a registration of the current session, or (V802) the Academic Office has included the student for the current
+session, or a portal deferment set a SIWES course aside (`registration.siwes_allowed_area`); the dashboard shows a SIWES card,
+and **SIWES** (`/student/siwes`) walks the student through the steps. (A student whose only SIWES course is a carry-over is led
+to it by the lock on Course Registration.) The page has two modes, which `GET /api/v1/me/siwes` names in `mode`.
 
-**A student SIWES binds** (`SEMESTER`, the bound shape: V752's steps, unchanged):
+**A student SIWES binds** (`SEMESTER`, the bound shape: V752's steps, unchanged; since V802 at the level the programme takes
+SIWES at, so the SIWES registration is a Second Semester registration of that level, with the course's units there):
 
 1. **Pay the SIWES registration fee.** This draws a reference for the fee in force and pays it through the usual checkout,
    then shows the receipt.
@@ -151,7 +200,8 @@ the SIWES course.
 
 1. **Pay the SIWES registration fee**, once the Bursary has published it: the same reference, checkout and receipt. The page
    lists the SIWES courses that are the student's, each with its own level and semester and the reason it is theirs: in the
-   programme's structure at the student's level, owed as a carry-over, or already held on a registration.
+   programme's structure at the student's level, owed as a carry-over, already held on a registration, set aside by a portal
+   deferment, or included by the Academic Office (the last two since V802).
 2. **Register the course on Course Registration**, with the semester's other courses, as any course is registered. Paying does
    not register it. The SIWES page does not offer to register the course for this student (`canRegister` is false, and the
    register door refuses with `SIWES_NOT_BOUND`), and says in which semester the course is.
@@ -176,21 +226,24 @@ course the student holds from before the fee was asked stays registered, and the
 - `SIWES_FEE_NOT_SET`: "the Bursary has not published the SIWES registration fee for *session*; *course* is registered once it
   is published and paid." The hint says the Bursary states and publishes the fee on Fee Setup.
 - `SIWES_NOT_IN_REACH`: "*course* is a SIWES course and carries the SIWES registration fee for *session*, but your programme
-  carries no SIWES course at your level, so the fee cannot be paid for it." The hint says the Academic Office adds the course to
-  the programme, after which the fee is paid and the course registered. No office can register it first: every door meets the
-  same gate.
+  carries no SIWES course at your level, so the fee cannot be paid for it; a student whose SIWES course lies below their level
+  (a deferment, a step down) is included by the Academic Office" (the last clause since V802). The hint says the Academic Office
+  adds the course to the programme, or includes the student on the SIWES desk when their SIWES course lies below their level,
+  after which the fee is paid and the course registered. No office can register it first: every door meets the same gate.
 - `SIWES_NOT_BOUND`, on the SIWES page's register button: "SIWES does not bind your Second Semester of *session*; your SIWES
   course is registered on Course Registration, not here."
 - `SIWES_NOT_ELIGIBLE`, on the payment and the register button, in V752's words. A student with no SIWES course to pay for reads
-  among its reasons that the programme carries no SIWES course at the student's level, and none is held or owed
-  (`NO_SIWES_COURSE`).
+  among its reasons that the programme carries no SIWES course at the student's level, and none is held, owed or included
+  (`NO_SIWES_COURSE`). A student of a configured programme at another level reads "SIWES is registered at the level the
+  programme takes it" (`NOT_SIWES_LEVEL`, V802).
 
 The page's answer (`GET /api/v1/me/siwes`) keeps every V752 key, with its V752 value, for a student SIWES binds. It adds
 `bound` (V752's `eligible`), `mode` (`SEMESTER`, `COURSE`, or none), `courses` (each with code, title, units, level, semester,
-why it is the student's, held, passed) and `registerOn` (`SIWES_PAGE` or `COURSE_REGISTRATION`). `eligible` now means bound or
-in reach; `canPay` means the student may pay, has paid nothing, and the fee is published; `canRegister` is still the SIWES
-page's alone, so it is false for `COURSE`. For `COURSE` the keys `level`, `semester`, `course` and `semesterFees` are null and
-`otherCourses` is empty: each course carries its own level and semester.
+why it is the student's — HELD, CARRYOVER, DEFERRED, ALLOWED or STRUCTURE — held, passed), `registerOn` (`SIWES_PAGE` or
+`COURSE_REGISTRATION`) and, since V802, `siwesLevel` (the level at which the student's programme takes SIWES, for their
+curriculum). `eligible` now means bound or in reach; `canPay` means the student may pay, has paid nothing, and the fee is
+published; `canRegister` is still the SIWES page's alone, so it is false for `COURSE`. For `COURSE` the keys `level`,
+`semester`, `course` and `semesterFees` are null and `otherCourses` is empty: each course carries its own level and semester.
 
 ## The offices
 
@@ -199,18 +252,26 @@ page's alone, so it is false for `COURSE`. For `COURSE` the keys `level`, `semes
 - **Configuration** for each session:
   - the period, DRAFT, OPEN or CLOSED, with the registration and training dates;
   - the programmes whose students are on SIWES — a programme is added whether or not its SIWES course is known yet (V776);
-  - the SIWES course of each programme and curriculum (BMAS or CCMAS): set here, or — where the programme's Second Semester is a
-    SIWES semester — written down from its own structure as it is added; otherwise found and taken with one press;
+  - the SIWES course of each programme and curriculum (BMAS or CCMAS), with the level the programme takes it at (V802): set
+    here, or — where the programme's Second Semester at that level is a SIWES semester — written down from its own structure as
+    it is added; otherwise found and taken with one press. Each curriculum's row shows its level and what binding holds there
+    (whether that Second Semester is an attachment semester, and the other required courses it carries); the period lists the
+    levels the session's programmes take SIWES at; a programme not yet taking part shows the levels its structure carries a
+    Second Semester SIWES course at, and whether any of them is an attachment semester;
   - the SIWES courses of the catalogue, which are the courses that carry the fee: adding a course starts charging it, and
     taking one off stops (V777).
 - A course set for a programme is standing: courses are never tied to sessions. Each course shows its catalogue state, with a
   warning when it is not LIVE.
 - A programme, course or period that students have paid or registered against on the portal cannot be removed or changed
-  (`SIWES_PROGRAMME_IN_USE`, `SIWES_COURSE_IN_USE`, `SIWES_PERIOD_IN_USE`). Old-portal payers never lock it.
+  (`SIWES_PROGRAMME_IN_USE`, `SIWES_COURSE_IN_USE`, `SIWES_PERIOD_IN_USE`), and a programme's course is not moved to another
+  level under them (`SIWES_COURSE_LEVEL_IN_USE`, V802). Old-portal payers never lock it.
 - **Students** has filters, search, an Excel export and print. **Statistics** counts eligible, paid and registered students
-  by faculty, department and programme. Both are the bound cohort's: the 300 Level students of the configured programmes. A
-  student of any other SIWES course is not on the desk's list; the Bursary's list of the SIWES courses held with no SIWES payment
-  (below) is where they are counted.
+  by faculty, department and programme. Both are the bound cohort's: the students of the configured programmes at the level
+  each programme takes SIWES at (300 Level for all before V802). A student of any other SIWES course is not on the desk's list;
+  the Bursary's list of the SIWES courses held with no SIWES payment (below) is where they are counted.
+- **Students included** (V802) lists the students the Academic Office has included for the session's SIWES fee, a SIWES
+  course below their level after a deferment or a step down, and the students the record suggests (A student a session
+  behind, below).
 - Readers are held to their scope: an HOD or SIWES coordinator to the department, a dean or faculty officer to the faculty.
 
 **ICT Support and Student edit.** An office can drop an ordinary course in a SIWES semester with no override; the course
@@ -251,7 +312,7 @@ its SIWES course stays on its payment while the entry stands, returned or not.
   paid (linked once by the migration) or, for a student who held it unpaid, on the payment that student pays afterwards (see How
   the fee is held, The link).
 
-## SIWES courses, and a programme's SIWES course (V776, V777)
+## SIWES courses, and a programme's SIWES course (V776, V777, V802)
 
 SIWES is not one course. Each department carries it under its own code and title — "SIWES", "Students Industrial Work Experience
 Scheme", "Industrial Training", "Industrial Attachment".
@@ -265,8 +326,9 @@ Scheme", "Industrial Training", "Industrial Attachment".
   those of them who have paid are linked to their payment as the course is marked (`registration.siwes_link_held_course`, from a
   trigger on the flag, so a retitle does the same): the refund, correction and archive desks then hold the payment.
 - **The SIWES courses panel** on the desk lists them all: code and title, department, level and semester, state, the programmes
-  whose structure carries each, the programmes each is the SIWES course of (set, or written down), and the programme semesters it
-  makes an attachment semester (V503). A course set as a programme's SIWES course is listed too, though it is not marked. The
+  whose structure carries each (with the level it carries it at, V802), the programmes each is the SIWES course of (set, or
+  written down, with the level), and the programme semesters it makes an attachment semester (V503). A course set as a
+  programme's SIWES course is listed too, though it is not marked. The
   Academic Office (or the Registry) **adds a course** to the list — an existing catalogue course, by its code — or takes one off
   with **Not a SIWES course** (`registration.siwes_mark_course`; API `PUT /api/v1/siwes/admin/siwes-courses`). A course taken
   off stays off while its title stands, and stops being charged. It is not taken off (`SIWES_COURSE_IN_USE`) while it is set for a
@@ -279,36 +341,64 @@ Scheme", "Industrial Training", "Industrial Attachment".
   where nobody has paid or registered, goes with it: that cohort waits for a course again.
 - **A programme's SIWES course** is the row `registration.siwes_course` holds for it, for a curriculum or for every curriculum
   (`registration.siwes_course_of`, the one reading every part of the portal uses, unchanged since V752). It is the course that
-  binds the programme's 300 Level students to the SIWES semester (the bound shape), so it is a 300 Level, Second Semester
-  course: **Set course** refuses one the programme carries only at another level (`SIWES_COURSE_LEVEL`) or in the First Semester
-  (`SIWES_COURSE_SEMESTER`). That row decides who is bound. It does not decide what is charged: since V777 the fee follows the
-  marked courses, whether or not a programme's row names them.
+  binds the programme's students to the SIWES semester (the bound shape), and since V802 the row carries the level at which
+  the programme takes it (`registration.siwes_course.level`): the level the programme's own structure carries the course at,
+  300 or above (the course's own catalogue level where the structure carries it at several, else the lowest of them), or, where
+  the structure does not carry it, the course's own level when that is 300 or above (`registration.siwes_course_level`). SIWES
+  binds the programme's students of that curriculum at that level. Every row made before V802 is a 300 Level one: each was set
+  or recognised under V776's 300 Level rule.
+
+  **Set course** takes a Second Semester course the programme takes at 300 Level or above. It refuses a course taught in the
+  First Semester (`SIWES_COURSE_SEMESTER`), one the programme's structure carries only below 300 Level, or one of a level below
+  300 that the structure does not carry (`SIWES_COURSE_LEVEL`, "SIWES registration is at 300 Level or above"; until V802 it
+  refused anything but 300 Level). No write of it — a course set, replaced or taken away, for the curriculum named or another —
+  may move the SIWES level of a student of the programme who has paid on the portal or registered SIWES in a session still to come
+  or running (`SIWES_COURSE_LEVEL_IN_USE`: they were bound, or not, at the level they read and would no longer be — a row added for
+  their curriculum, or theirs taken away so that they read another curriculum's, moves them as surely as their own row moved;
+  the hint says to set another course the programme takes at the same level, or to wait until the session is over). Nothing is
+  written down automatically that would move one either. That row decides who is bound. It does not decide what is charged: since V777 the fee
+  follows the marked courses, whether or not a programme's row names them.
+
+  **Binding still means V752's rule: the semester holds the SIWES course alone.** Before a course is taken the desk shows, for
+  each curriculum, the level and what binding holds there: whether that Second Semester is an attachment semester (the SIWES
+  course alone, V503) and the other required courses (Core, GST) it carries (`registration.siwes_semester_load`). A programme
+  whose SIWES semester also carries other required courses is better left unconfigured — Radiography, whose RAD 416 sits beside
+  sixteen 400 Level courses: bound, its students could not register those courses that semester. Left unconfigured, its students
+  pay the fee and register the course on Course Registration with their other courses (V777).
 
   **The desk shows what the catalogue offers, and the Academic Office decides.** The catalogue's answer for a programme and
   curriculum (`registration.siwes_course_recognised`) is:
-  - a SIWES course the programme's own structure carries at 300 Level, taught in the Second Semester — the curriculum's own
-    first, a live one first, then the one of most units (a 1-unit SIWES report beside the 6-unit course is never the SIWES
-    course), the programme's own department's first among equal units;
-  - else, only for a programme whose structure carries no SIWES course at any level: the one such course of its department that
-    no programme's structure carries and no other programme owns;
-  - several of equal standing, or none: no answer — it is never a guess; the desk lists the several (**choices**).
+  - a SIWES course the programme's own structure carries at 300 Level or above (at 300 Level alone before V802), taught in the
+    Second Semester — the curriculum's own first, a live one first, the lower level first (V802: a programme that takes SIWES at
+    300 Level and again at 400 keeps its 300 Level course, as before V802), then the one of most units (a 1-unit SIWES report
+    beside the 6-unit course is never the SIWES course), the programme's own department's first among equal units;
+  - else, only for a programme whose structure carries no SIWES course at any level: the one such course of its department, of
+    300 Level or above, that no programme's structure carries and no other programme owns;
+  - several of equal standing, or none: no answer — it is never a guess; the desk lists the several (**choices**), each with
+    the level the programme takes it at. Of two courses of one curriculum at two levels (Pharm.D's PAA 399 and PAA 499) the lower
+    level's is the one recognised and both are listed: the Academic Office sets the other with Set course to take SIWES at its level.
 
   **It is written down by itself in one situation only**, as a programme is added to a session's SIWES (or when a course is added
-  to the SIWES courses that gives a waiting programme its own structure's course): where the programme's 300 Level Second Semester
-  **is** a SIWES attachment semester — the SIWES course alone, no other required course (V503) — the course comes from its own
-  structure, and every waiting curriculum of the programme has one (`registration.siwes_pin_courses`). A programme that takes part
+  to the SIWES courses that gives a waiting programme its own structure's course): where the programme's Second Semester, at the
+  level the recognised course is taken at (300, 400 or 500 since V802), **is** a SIWES attachment semester — the SIWES course
+  alone, no other required course (V503) — the course comes from its own structure, and every waiting curriculum of the programme
+  has one (`registration.siwes_pin_courses`); the row is written with that level. A programme that takes part
   in a planned or current session whose SIWES period is **closed** is never written down this way, whichever session the act is on
   (the row is the programme's for every session: its cohort would be bound when nobody can pay or register). A programme whose
-  curricula have different courses (a BMAS course and a CCMAS course) is written down when the last of them is marked. That is the case of the seven programmes V752 was written for: adding one binds its 300 Level
-  students to its SIWES course at once, as a course set by hand would.
+  curricula have different courses (a BMAS course and a CCMAS course) is written down when the last of them is marked. That is
+  the case of the seven programmes V752 was written for: adding one binds its 300 Level students to its SIWES course at once, as
+  a course set by hand would; a programme whose 400 Level Second Semester is an attachment semester is now written down the same
+  way, at 400 Level.
 
   **Everywhere else the desk only shows it.** A programme whose Second Semester also carries required courses (a nursing
   practicum, a SIWES course beside a full load), whose course is the department's, whose curricula do not agree, or whose
   catalogue changes later, is added with no course: its row shows the course **found**, the **choices**, and what the semester
   is (the required courses a bound cohort could no longer register), and one press (**Use it**, which asks for a confirmation that
-  says what it binds) sets it. A programme whose SIWES course is a First Semester or a 400 Level course cannot have it set (it
-  would be refused): it is not bound, and its course is registered on Course Registration — charged all the same, since V777.
-  Saving the period changes nobody's binding. Nothing needs the press for a programme to be charged.
+  says what it binds) sets it. A programme whose SIWES course is a First Semester course, or one its structure carries only
+  below 300 Level, cannot have it set (it would be refused): the desk lists such a course where it stands (**elsewhere**,
+  `registration.siwes_courses_elsewhere`); it is not bound, and its course is registered on Course Registration — charged all
+  the same, since V777. (Until V802 a 400 Level course was refused too.) Saving the period changes nobody's binding. Nothing
+  needs the press for a programme to be charged.
 
   **What is written down stands.** A row from the catalogue is held exactly as a set one: it is replaced on the desk, never taken
   away while students have paid or registered (`SIWES_COURSE_IN_USE`), and nothing the catalogue does afterwards — a draft
@@ -321,12 +411,96 @@ Scheme", "Industrial Training", "Industrial Attachment".
   cohort no SIWES course reaches is not asked to pay or to register until one does; the desk lists it with its number of
   students, and how many of them have paid or registered (those stay bound and wait for the course to be set).
 - **SIWES already passed**, for a student SIWES binds, is a published pass in the programme's own SIWES course, or in a SIWES
-  course of 300 Level — not SIWES I at 200 Level or a seminar, now that every SIWES-titled course is marked
+  course at the level the programme takes SIWES at (300 Level before V802) — not SIWES I at 200 Level or a seminar, now that every
+  SIWES-titled course is marked, nor a 300 Level SIWES course of a programme that takes SIWES again at 400 Level
   (`registration.siwes_passed_among`). The fee reads a pass its own way: a SIWES course the student passed in an earlier session
   (a published pass) is neither owed nor asked for.
 - **The fee is the same for every one of them**: whichever course it is, the ₦4,000 SIWES registration fee is paid before the
   student registers it. V776 did not yet cover a SIWES course of the First Semester or of 400 Level; V777 does (the decision of
-  22 November 2026, above).
+  22 November 2026, above). V802 changes where the desk can bind, not what is charged.
+
+## A student a session behind, included by the Academic Office (V802)
+
+A student who deferred a session (on the old portal or on the portal) or was stepped down a level can find their programme's
+SIWES course below their level: the programme takes SIWES at 300 Level, and the student, now at 400 Level, never took it. Such a
+student holds the course on no registration, owes no failed attempt of it, and their own level's structure carries none, so
+before V802 they could neither pay the fee nor add the course (`SIWES_NOT_IN_REACH`). The University's word of 6 December 2026
+is that they register their SIWES.
+
+**Who includes, and how.** On the SIWES desk's **Students included** tab the Academic Office, the Registrar, the Deputy
+Registrar or the Super Administrator finds the student by matriculation or admission number (a record ended as a duplicate is
+never the one found; a number two records hold is refused, and the student is then named by their record's id). The desk
+shows the student's programme, level, curriculum, status and current session, whether SIWES binds them, and the live SIWES
+courses of their programme — those its structure carries, at any level, and the one set as its SIWES course — each with the
+level the programme takes it at, its semester, and whether it may be chosen (one at or above the student's level, passed,
+included or in their reach already may not, and the desk says which). The officer chooses the course and says why, in a few
+words (a deferment, a step down): the student is included for their **current session**, for that course
+(`registration.siwes_allow`). The desk includes in the University's current session alone: shown another session, it lists that
+session's inclusions and says to choose the current one. The same inclusion again changes nothing.
+
+**Who can be included.** An undergraduate in study (ACTIVE or PROBATION), not of the Centre for Continuing Education, whom
+SIWES does not bind in the session, for a live SIWES course of their programme below their level now that they have not passed
+and that is not in their reach already. The refusals:
+
+- `SIWES_ALLOW_REASON`: no reason, or one under three characters;
+- `SIWES_ALLOW_STUDENT`: not an undergraduate in study, or of the Centre for Continuing Education (the fee is not theirs); no
+  number given; a number two records hold;
+- `SIWES_ALLOW_COURSE`: not a live SIWES course of the catalogue, or not a SIWES course of the student's programme (the hint
+  says to include the student for the SIWES course their programme's structure carries);
+- `SIWES_ALLOW_NOT_NEEDED`: SIWES binds the student's Second Semester (the course is registered on the SIWES page), or the course
+  is in their reach already (held, owed, deferred or at their level: they pay and register it as it is);
+- `SIWES_ALLOW_LEVEL`: the course is taken at the student's level or above (at their level it is theirs as it is; above it, Course
+  Registration would refuse it);
+- `SIWES_ALLOW_SESSION`: the session the desk shows is not the student's own;
+- `SIWES_ALLOW_PASSED`: the student has passed the course (a published pass, read for the course itself, below their level as it
+  is).
+
+**What the student then does.** The course is in the student's reach (`registration.siwes_reach`, `why` ALLOWED). The SIWES item
+is on their menu; the SIWES page lists the course as theirs and asks the fee. They pay the ₦4,000 there, once the Bursary has
+published the session's fee, and register the course on Course Registration with their other courses, as every student SIWES
+does not bind (the `COURSE` mode). Nothing is registered for them: paying does not register the course, and every door meets the
+same fee gate.
+
+**A course a portal deferment set aside** is in reach on its own, with no inclusion (`why` DEFERRED; `registration.siwes_deferred`),
+once it is due and while it is still set aside, as the registration menu reads it (`people.deferred_courses`): the deferment over
+(completed, or in force with its return date passed), the course not registered since and not passed, set aside in a session
+before this one or in its First Semester. The SIWES item is then on the student's menu. A student who deferred on the old portal,
+or was stepped down, is included.
+
+**The students the record suggests.** Beside the inclusions the tab lists the students the record points to
+(`registration.siwes_allowance_candidates`): in the session that is their current one, an undergraduate in study (not CCE) who
+has a deferment fee paid on record (the old portal's deferments) or a deferment on the portal that is over (completed, or in
+force with its return date passed), whose programme carries a SIWES course below their level now, with no SIWES course on the
+portal's records, no inclusion for the session, no SIWES course they can pay for already, and whom SIWES does not bind. Each comes
+with the course suggested — the programme's own SIWES course for their curriculum where it lies below their level, else a course
+of their structure, a live one first, their own curriculum's first, the lowest level — the sessions of the deferment fees and the
+portal deferments' references, whether a SIWES payment stands for the session, and what the office weighs: the sessions they paid
+SIWES in (they may have taken it then) and whether the portal holds any registration of theirs. The old portal's history is on
+the portal only in part, so "no SIWES course on the portal's records" is not proof that none was taken: a suggestion includes
+nobody, and the Academic Office checks each student and includes them, or not. A student stepped down with no deferment on
+record is not suggested; the office finds them by number.
+
+**Ending an inclusion.** The Academic Office ends an inclusion with a reason (`registration.siwes_allowance_end`;
+`SIWES_ALLOW_REASON`, `SIWES_ALLOW_UNKNOWN`, `SIWES_ALLOW_ENDED` for one already ended). It is never deleted: the row keeps who
+included the student, when and why, and who ended it, when and why. Once ended, the course is no longer in the student's reach
+by it. A payment made meanwhile stands: a payment is never lost, and the gate accepts a SIWES course once the session's fee is
+paid, so a student who has paid still registers the course (the desk says so before the inclusion is ended).
+
+**Who reads it.** The desk's readers read the tab (the Academic Office and the Registry, the Bursary, ICT, the Vice-Chancellor
+and the Deputy); a Head of Department or SIWES Coordinator reads their department's students only, a Dean or Faculty Officer
+their faculty's. Each inclusion shows the student, the course, why, who included them and when, whether it has ended, and
+whether the student has paid and holds the course. The list is the session's: open inclusions first, the newest first.
+
+**One session at a time.** An inclusion is for the student's current session when it is made. A student who does not register
+the course that session needs another inclusion in the next.
+
+**API** (`siwes/SiwesRegistrationController`): `GET /api/v1/siwes/admin/allowances?session=` (the desk's readers: the session's
+inclusions and suggestions, a unit office its own unit's), `GET /api/v1/siwes/admin/allowances/student?number=` or
+`?studentId=` (the student and their programme's SIWES courses), `POST /api/v1/siwes/admin/allowances`
+`{studentId | number, courseCode, reason}` and `POST /api/v1/siwes/admin/allowances/{id}/end` `{reason}` (the last three the
+Academic Office, the Registrar, the Deputy Registrar and the Super Administrator). Database: `registration.siwes_allowance`,
+`siwes_allow`, `siwes_allowance_end`, `siwes_allowances`, `siwes_allowance_candidates`, `siwes_allow_options`,
+`siwes_allowed_area`.
 
 ## How the fee is held (V777)
 
@@ -455,8 +629,9 @@ writes no second row and moves none.
 **Before opening the period**, the Academic Office should confirm each programme's SIWES course on the desk. Six students of
 the seven programmes already hold approved 2025/2026 Second Semester registrations, and the opened period treats them as
 SIWES-bound. Since V776 the same care is due when a programme is added to an open period: where its Second Semester is a SIWES
-semester, its own structure's course is written down as it is added and its 300 Level students are bound from that moment, so read
-the row the desk shows for it; any other programme is added with no course until the Academic Office takes the one found.
+semester, its own structure's course is written down as it is added and its students at that level (300 Level, or since V802
+the level the course is taken at) are bound from that moment, so read the row the desk shows for it; any other programme is added
+with no course until the Academic Office takes the one found.
 
 **Locks.** V752 takes its locks without waiting, retrying until the deploy's lock timeout (90 s). It blocks writers to the
 13 tables it alters for about one second, never longer.
@@ -488,6 +663,29 @@ Rehearsed on the live-shaped copy as one deploy of V749, V752, V758 and V759: it
 with `CREATE OR REPLACE`. Its one trigger, on `catalogue.course`, takes a lock on that table for a moment only; it alters no
 table the portal writes, so it does not repeat V752's lock stretch.
 It stops by name, before changing anything, if a function it restates is not as V752, V762 and V776 left it.
+
+**V802** writes no payment, credit, refund, reference, registration or entry. What it changes, and what it asks:
+
+- **The data.** `registration.siwes_course` gains `level` (integer, not null, default 300; `ck_siwes_course_level`: 300 or above,
+  a whole hundred), so every row already there reads 300 Level, as it was set or recognised under V776's rule. The new table
+  `registration.siwes_allowance` (on the audit spine; read by the auditors' and the reporting roles) starts empty.
+  `registration.siwes_period.level` stays, and is no longer read.
+- **Functions.** The binding (`siwes_applies`), the reasons, SIWES already passed, the roster, the cohorts no course reaches, the
+  recognition (`siwes_course_candidates`, which gains a `level` column, so it is dropped and made again), Set course, the
+  automatic writing, the configuration's answer, the reach of the fee and the refusal's words are replaced whole. Six are
+  restated by anchor from their live text, each anchor asserted to occur once, and the migration stops by name, changing
+  nothing, if one is not as it was read: `registration.siwes_mark_course` (the programmes a course just marked can be written
+  down for, at any level of 300 or above), `siwes_register` (the SIWES registration at the student's level, its units and its
+  level at the programme's SIWES level), `unit_rule_base` (the SIWES semester's units at the registration's level),
+  `siwes_eligibility` (`siwesLevel`), `siwes_area` (the menu item of an included or deferred student) and `entry_siwes_only`
+  (the `SIWES_NOT_IN_REACH` hint). Applied a second time, each anchored restatement finds itself already made and is passed
+  over.
+- **The Academic Office reads each configured programme's level** on the desk before the period opens. The seven programmes
+  stay at 300 Level. A programme that takes SIWES at 400 Level is added to the session like any other: its row shows the level
+  and whether that Second Semester is an attachment semester; where it is not (Radiography), the programme is better left
+  unconfigured.
+- **The Academic Office reads the suggestions on Students included** and includes the students a session behind who are to
+  register their SIWES this session.
 
 ## Checks
 

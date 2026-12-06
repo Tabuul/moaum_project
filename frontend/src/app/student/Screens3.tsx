@@ -91,7 +91,8 @@ export function Register({ s, v, siwes = null, transferClearance = null }: { s: 
   return <RegisterForm s={s} v={v} siwesFee={siwes?.fee?.state === "PUBLISHED" ? siwes.fee.amount : null} siwesShut={siwesShut} transferClearance={transferClearance} />;
 }
 
-/** V752: the note that sends a 300 Level student of a programme taking SIWES this session to the SIWES page: no ordinary course, no
+/** V752: the note that sends a student of a programme taking SIWES this session, at the level it takes SIWES (V802: 300, 400 or 500
+ *  Level), to the SIWES page: no ordinary course, no
  *  carry-over in the Second Semester — the SIWES course, registered there once its fee (and the semester's school fees, K10) is paid.
  *  Its words follow where the student stands (not paid, paid, registered). A course already on the Second Semester registration leaves
  *  it here (K11): by the student's own drop door (Remove), which takes any course but the SIWES course, only while add and drop is open;

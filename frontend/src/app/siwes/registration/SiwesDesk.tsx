@@ -21,16 +21,23 @@
  *    of the catalogue are listed, each department's under its own code and title, with the programmes each is set or written down for
  *    and the attachment semesters that rest on it, a course added to them by its code (a waiting programme whose own structure carries
  *    it is given it where its Second Semester is the SIWES semester) or taken off them.
- *  - Students: the eligible students of the session (300 Level, a programme taking SIWES), paid or not, registered or not, filtered by
- *    faculty, department, programme and status, searched and paged on the server, each one's detail, and the whole list as a branded
- *    Excel workbook or a printed list.
+ *  - Students: the eligible students of the session (a programme taking SIWES, at the level it takes it), paid or not, registered or
+ *    not, filtered by faculty, department, programme and status, searched and paged on the server, each one's detail, and the whole
+ *    list as a branded Excel workbook or a printed list.
  *  - Statistics: eligible, paid (and the SIWES fees received), yet to pay, registered, yet to register — in all and by faculty,
  *    department and programme.
  *  - Unpaid courses (V777): the SIWES courses standing on a registration of the session whose student has paid no SIWES fee — those
  *    who registered one before every SIWES course carried the fee, and are asked to pay it now — as a list, an Excel workbook or a
  *    printed list, for the Bursary and the offices that read the desk.
+ *  - Students included (V802, the University's word of 6 December 2026): a student a session behind (a deferment on the old portal or
+ *    the portal, a step down) whose SIWES course lies below their level now, included by the Academic Office for the session so the
+ *    course is theirs to pay for and register; the students the record suggests; an inclusion ended with why. Read when the tab is
+ *    opened; the offices that set SIWES include and end, the others read.
+ *  V802: SIWES binds a configured programme's students at the level the programme takes it — 300, 400 or 500 Level, the level of its
+ *  SIWES course for each curriculum — in the Second Semester still: each programme's row shows its level, and Set course takes a course
+ *  of 400 Level as it does one of 300.
  *  The SIWES registration fee is the Bursary's (Fee Setup); it is never a school fee and never counted with one. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Problem } from "@/lib/api";
 import { reasonHeader } from "@/lib/reason";
 import { useQueryNav } from "@/lib/query-nav";
@@ -42,18 +49,22 @@ import { notify, notifyProblem } from "@/components/proto/Toast";
 import type { ScopeStructure } from "@/components/proto/ScopeBar";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import { day } from "@/lib/format";
+import { shownCode } from "@/lib/course-code";
 import {
-  GROUP_HEAD, HISTORY_HEAD, NO_COURSE_FOUND, NO_COURSE_YET, ON_COURSE_REGISTRATION, PROGRAMMES_HINT, SIWES_COURSE_ADD_HINT, SIWES_COURSE_LEVEL_HINT, SIWES_SETTERS, STATUSES, STATUS_WORD,
-  STUDENT_HEAD, UNPAID_HEAD, UNPAID_WORDS, apiStatus, attachmentForWords, byWords, carriedByWords, configWarnings, confirmUseItWords, courseCodeTyped, courseHint, courseHintWords, courseStateWarning,
-  courseStateWord, courseWords, dateWord, emptyPeriodForm, foundInsteadWords, groupLine, heldToSiwesRow, historyLine, levelSemesterWords, naira, notRecognisedWords, num, onSiwesCourses,
-  otherCoursesOf, periodProblems, periodWords, programmeAddedWords, programmeCourseLines, programmeNames, reasonWords, recognisedForWords, removeProgrammeWords, rowState, scopeWords,
-  secondSemesterWords, sessionNames, setForWords, shownStatus, siwesCourseAddedWords, siwesCourseKnownWords, siwesCourseOf, siwesCourseOffWords, siwesCourseSetHereWords, siwesCoursesHint,
-  siwesQuery, sourceWord, studentLine, trainingWords, unitName, unitOptions, unpaidLine, unpaidStanding, unpaidTabShown, unpaidTotals, unpaidWhere, unreachedLines,
-  type MySiwes, type Opt, type PeriodForm, type SiwesCatalogueCourse, type SiwesConfig, type SiwesConfigProgramme, type SiwesCourse, type SiwesCourseLine,
-  type SiwesFilters, type SiwesGroup, type SiwesHistoryRow, type SiwesStats, type SiwesStudentPage, type SiwesStudentRow, type SiwesUnpaidEntry,
+  ADD_PROGRAMME_HINT, GROUP_HEAD, HISTORY_HEAD, INCLUDED_WORDS, NO_COURSE_FOUND, NO_COURSE_YET, ON_COURSE_REGISTRATION, PROGRAMMES_HINT, SIWES_COURSE_ADD_HINT, SIWES_COURSE_LEVEL_HINT, SIWES_SETTERS,
+  STATUSES, STATUS_WORD, STUDENT_HEAD, SUGGESTED_WORDS, UNPAID_HEAD, UNPAID_WORDS, allowEndWords, allowOptionState, allowOptionsNote, allowPick, allowReasonProblem, allowanceCourseWhere,
+  allowanceCourseWords, allowanceEnded, allowanceEndedWords, allowancePills, allowanceSetWords, allowanceSummary, apiStatus, attachmentForWords, byWords, candidateReason,
+  candidateFlags, candidateRecordWords, candidateWords, includeSessionNote, carriedByWords, configWarnings, confirmUseItWords, courseCodeTyped, courseHint, courseHintWords, courseStateWarning,
+  courseStateWord, courseWords, dateWord, eligibleTileWords, emptyPeriodForm, foundInsteadWords, groupLine, heldToSiwesRow, historyLine, levelSemesterWords, lineLoad, naira, notRecognisedWords, num,
+  onSiwesCourses, otherCoursesOf, periodProblems, periodWords, programmeAddedWords, programmeCourseLines, programmeLevelWords, programmeLevels, programmeNames, reasonWords, recognisedForWords,
+  removeProgrammeWords, rowState, scopeWords, secondSemesterWords, sessionNames, setForWords, shownStatus, siwesCourseAddedWords, siwesCourseKnownWords, siwesCourseOf, siwesCourseOffWords,
+  siwesCourseSetHereWords, siwesCoursesHint, siwesQuery, sourceWord, studentLine, trainingWords, unitName, unitOptions, unpaidLine, unpaidStanding, unpaidTabShown, unpaidTotals, unpaidWhere,
+  unreachedLines, type MySiwes, type Opt, type PeriodForm, type SiwesAllowOptions, type SiwesAllowance, type SiwesAllowanceView, type SiwesCatalogueCourse, type SiwesConfig,
+  type SiwesConfigProgramme, type SiwesCourse, type SiwesCourseLine, type SiwesFilters, type SiwesGroup, type SiwesHistoryRow, type SiwesStats, type SiwesStudentPage, type SiwesStudentRow,
+  type SiwesUnpaidEntry,
 } from "@/lib/siwes";
 
-export type SiwesTab = "config" | "students" | "stats" | "unpaid";
+export type SiwesTab = "config" | "students" | "stats" | "unpaid" | "included";
 
 type Answer = { ok: true; data: Record<string, unknown> } | { ok: false; problem: Problem };
 
@@ -155,7 +166,8 @@ function CourseModal({ programme, onClose, onDone }: { programme: SiwesConfigPro
           <input id="swc-code" className="ctl tnum" value={code} onChange={(e) => setCode(e.target.value)} placeholder="CSC 399" />
         </Field>
       </div>
-      {/* SIWES_COURSE_LEVEL: a course the programme carries only at another level is refused (shown by notifyProblem above) */}
+      {/* SIWES_COURSE_LEVEL: a course below 300 Level, or one the programme carries only below it, is refused; SIWES_COURSE_LEVEL_IN_USE
+          (V802): a course of another level while students have paid or registered on the one set — shown below and by notifyProblem */}
       <div className="sub2 mt-1">{SIWES_COURSE_LEVEL_HINT}</div>
       {problem ? <ProblemNotice problem={problem} /> : null}
     </Modal>
@@ -183,7 +195,7 @@ function SiwesCoursesPanel({ config, maySet, onDone }: { config: SiwesConfig; ma
     try {
       const r = await call("PUT", "/siwes-courses", { courseCode, siwes: true }, `SIWES courses: ${courseCode} added`);
       if (!r.ok) { setProblem(r.problem); notifyProblem(r.problem); return; }
-      // a course no programme comes by on its own (not 300 Level, say) is added as asked, and said so at once; the programmes still
+      // a course no programme comes by on its own (below 300 Level, say) is added as asked, and said so at once; the programmes still
       // waiting are given it by the act where their structure carries it and their Second Semester is the SIWES semester — those that
       // came by their course are named (the list before it is the configuration's)
       const said = siwesCourseAddedWords((r.data.siwesCourses ?? null) as SiwesCatalogueCourse[] | null, courseCode, config.siwesCourses, names);
@@ -286,8 +298,9 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
     }
   }
   async function remove(x: SiwesConfigProgramme) {
-    // what it ends is said only where it is in force: while the period is a draft nobody is held yet
-    if (!window.confirm(removeProgrammeWords(x.name, x.code, session, p))) return;
+    // what it ends is said only where it is in force: while the period is a draft nobody is held yet; V802: of its students at the level
+    // it takes SIWES
+    if (!window.confirm(removeProgrammeWords(x.name, x.code, session, p, programmeLevels(x)))) return;
     setBusy(x.code);
     try {
       const r = await call("DELETE", `/programmes?${siwesQuery({ session, programme: undefined }, { programmeCode: x.code })}`, null, `SIWES ${session}: programme ${x.code} removed`);
@@ -305,8 +318,9 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
     const found = l.found;
     if (!found) return;
     // a programme whose Second Semester is not the SIWES semester: what taking the course binds is told first, in the officer's words
-    // (the published fee when there is one); where the semester is the SIWES semester, or the answer does not say, nothing is asked
-    const ask = confirmUseItWords(x, found, config.fee);
+    // (the published fee when there is one); where the semester is the SIWES semester, or the answer does not say, nothing is asked.
+    // V802: the curriculum's own semester, at the level the course is taken at
+    const ask = confirmUseItWords(lineLoad(x, l.curriculum), found, config.fee);
     if (ask && !window.confirm(ask)) return;
     const whose = `${x.code}${l.curriculum ? ` (${l.curriculum})` : ""}`;
     setBusy(foundKey(x, l));
@@ -336,11 +350,12 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
     if (!l.course) {
       const h = courseHint(l, maySet);
       if (h.kind === "NONE") return <><Pil kind="warn">{NO_COURSE_FOUND.toUpperCase()}</Pil> <span className="sub2">{h.action}</span></>;
-      // V777: a SIWES course outside the Second Semester of 300 Level carries the fee all the same — its students pay it when they register it
-      // on Course Registration; nothing is set here (Set course is for the semester SIWES holds alone)
+      // V777: a SIWES course of the First Semester or (V802) below 300 Level carries the fee all the same — its students pay it when they
+      // register it on Course Registration; nothing is set here (Set course is for the semester SIWES holds alone)
       if (h.kind === "ELSEWHERE") return <><Pil kind="grey">{ON_COURSE_REGISTRATION.toUpperCase()}</Pil> <span className="sub2">{courseHintWords(h)}.</span></>;
       const st = h.found && h.found.state !== "LIVE" ? courseStateWord(h.found) : null;
-      const load = secondSemesterWords(x);
+      // V802: the curriculum's own Second Semester, at the level the course found is taken at (nothing where the answer does not describe it)
+      const load = secondSemesterWords(lineLoad(x, l.curriculum), h.found?.level);
       return (
         <>
           <Pil kind="warn">{NO_COURSE_YET.toUpperCase()}</Pil> <span className="sub2">{h.words}</span>{st ? <> <Pil kind={st[1]}>{st[0].toUpperCase()}</Pil></> : null}
@@ -350,7 +365,7 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
       );
     }
     const st = courseStateWord(l.course);
-    const load = l.found ? secondSemesterWords(x) : "";
+    const load = l.found ? secondSemesterWords(lineLoad(x, l.curriculum), l.found.level) : "";
     return (
       <>
         {courseWords(l.course)}{st ? <> <Pil kind={st[1]}>{st[0].toUpperCase()}</Pil></> : null}{l.known ? <span className="sub2"> · {l.known}</span> : null}
@@ -383,13 +398,15 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
       {maySet ? <PeriodEditor key={`${session}|${p?.setAt ?? "new"}`} session={session} config={config} onDone={onDone} /> : null}
       <Panel title="Programmes taking SIWES" right={`${config.programmes.length} programme${config.programmes.length === 1 ? "" : "s"}`}>
         {config.programmes.length ? (
-          <DTable cols={["Programme", "Department", "Faculty", "Eligible|num", "SIWES course", "|mid"]} rows={config.programmes.map((x) => {
+          <DTable cols={["Programme", "Department", "Faculty", "SIWES level", "Eligible|num", "SIWES course", "|mid"]} rows={config.programmes.map((x) => {
             // one line for each curriculum the programme's students hold, where it has any
             const lines = programmeCourseLines(x);
             return [
               <span key="p"><b className="tnum">{x.code}</b> {x.name}</span>,
               <span key="d" className="sub2">{unitName(x.department) || "—"}</span>,
               <span key="f" className="sub2">{unitName(x.faculty) || "—"}</span>,
+              // V802: the level the programme takes SIWES at — each curriculum's where they differ — Second Semester
+              <span key="l" className="tnum">{programmeLevelWords(x) || "—"}<div className="sub2">Second Semester</div></span>,
               <span key="e" className="tnum">{eligibleWord(x.eligible)}</span>,
               <span key="c">{lines.map((l) => (l.curriculum
                 ? <span key={l.curriculum} className="blk"><span className="sub2">{l.curriculum}:</span> {courseCell(x, l)}</span>
@@ -425,10 +442,11 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
         {maySet && p ? (
           <PBody>
             <div className="row" style={{ flexWrap: "wrap", gap: "var(--s-2)", alignItems: "flex-end" }}>
-              <Field id="sw-add" label="Add a programme" hint="Undergraduate programmes not yet taking SIWES this session. A programme whose students are on SIWES is added whether or not its SIWES course is known yet.">
+              {/* V802: each programme with the level its structure carries a Second Semester SIWES course at, and what that semester holds */}
+              <Field id="sw-add" label="Add a programme" hint={ADD_PROGRAMME_HINT}>
                 <select id="sw-add" className="ctl" value={adding} onChange={(e) => setAdding(e.target.value)}>
                   <option value="">Choose a programme…</option>
-                  {config.candidates.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
+                  {config.candidates.map((c) => <option key={c.code} value={c.code}>{candidateWords(c)}</option>)}
                 </select>
               </Field>
               <Btn kind="secondary" size="sm" busy={busy === "add"} busyLabel="Adding…" disabled={busy !== null || !adding} onClick={() => void add()}>Add programme</Btn>
@@ -455,6 +473,8 @@ function StudentDetail({ row, session, d, problem, onClose }: { row: SiwesStuden
           <KvGrid pairs={[
             ["Eligible", d.eligible ? "Yes" : "No"],
             ["Level", d.level != null ? `${d.level} Level` : "—"],
+            // V802: the level the student's programme takes SIWES at, for their curriculum
+            ["SIWES level", d.siwesLevel != null ? `${d.siwesLevel} Level, Second Semester` : "—"],
             ["Department", unitName(d.department) || row.department || "—"],
             ["Faculty", unitName(d.faculty) || row.faculty || "—"],
             // once registered, the course the registration was made on, whatever the programme is mapped to since
@@ -466,7 +486,7 @@ function StudentDetail({ row, session, d, problem, onClose }: { row: SiwesStuden
             ["Registration", d.registration ? `${d.registration.status.toLowerCase()} · ${dateWord(d.registration.at)}` : "Not registered"],
             ["Other Second Semester courses", otherCoursesOf(d).join(", ") || "None"],
           ]} />
-          {!d.eligible && d.reasons?.length ? <Note kind="bad" title="Why not eligible">{reasonWords(d.reasons).join(" ")}</Note> : null}
+          {!d.eligible && d.reasons?.length ? <Note kind="bad" title="Why not eligible">{reasonWords(d.reasons, d.siwesLevel).join(" ")}</Note> : null}
           {history.length ? (
             <div className="mt-2">
               <div className="sub2 mb-1">The student&rsquo;s SIWES record</div>
@@ -534,6 +554,228 @@ function UnpaidPanel({ session, rows, fee }: { session: string; rows: SiwesUnpai
   );
 }
 
+/** V802 · whom the Include dialog is opened for: a student the record suggests (by id, with the course suggested and the reason the
+ *  record gives), or a number typed on the desk */
+type IncludeTarget = { studentId?: string; number?: string; course?: string; reason?: string };
+
+/** the refusal an answer carries, or one said for a read that never reached the API */
+const problemOf = (r: Response | null, j: unknown, fallback: string): Problem =>
+  j && typeof j === "object" && "status" in j ? (j as Problem) : { status: r?.status ?? 503, title: fallback };
+
+/** V802 · a student included for a SIWES course of their programme: the student read first (GET /allowances/student, by the number typed
+ *  or a suggestion's id) with the SIWES courses of their programme — only one not in their reach, passed or included may be chosen —
+ *  then the reason, then POST /allowances. What the database refuses (SIWES_ALLOW_*) is shown here, in the dialog */
+function IncludeModal({ target, session, onClose, onDone }: { target: IncludeTarget; session: string; onClose: () => void; onDone: () => void }) {
+  const [opts, setOpts] = useState<SiwesAllowOptions | null>(null);
+  const [readProblem, setReadProblem] = useState<Problem | null>(null);
+  const [course, setCourse] = useState(target.course ?? "");
+  const [reason, setReason] = useState(target.reason ?? "");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const { studentId, number } = target;
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const q = studentId ? `studentId=${encodeURIComponent(studentId)}` : `number=${encodeURIComponent(number ?? "")}`;
+      const r = await fetch(`/api/bff/api/v1/siwes/admin/allowances/student?${q}`, { cache: "no-store" }).catch(() => null);
+      const j = r ? await r.json().catch(() => null) : null;
+      if (!live) return;
+      if (r && r.ok && j) {
+        const o = j as SiwesAllowOptions;
+        setOpts(o);
+        // the course suggested where it may be chosen, else the only one that may be — never a guess among several
+        setCourse((c) => allowPick(o, c));
+      } else setReadProblem(problemOf(r, j, "The student could not be read just now."));
+    })();
+    return () => { live = false; };
+  }, [studentId, number]);
+  const note = opts ? allowOptionsNote(opts) : null;
+  const why = reason.trim();
+  const reasonBad = allowReasonProblem(why);
+  async function save() {
+    if (!opts || note || !course || reasonBad) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      // the session the desk shows: the database refuses it where it is not the student's own (SIWES_ALLOW_SESSION)
+      const r = await call("POST", "/allowances", { studentId: opts.studentId, courseCode: course, reason: why, session },
+        `SIWES: ${opts.matricNo ?? opts.name} included for ${course}: ${why}`.slice(0, 300));
+      if (!r.ok) { setProblem(r.problem); notifyProblem(r.problem); return; }
+      const inSession = typeof r.data.session === "string" ? r.data.session : opts.session;
+      notify(`${opts.name} is included for ${shownCode(course)}${inSession ? ` in ${inSession}` : ""}: they pay the SIWES fee on their SIWES page and register the course on Course Registration`, "ok", 12000);
+      onDone();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal wide title={opts ? `Include ${opts.name}` : "Include a student"} sub={opts ? [opts.matricNo, opts.programme ?? opts.programmeCode].filter(Boolean).join(" · ") : number ?? undefined}
+      onClose={() => { if (!busy) onClose(); }}
+      foot={<><Btn kind="ghost" disabled={busy} onClick={onClose}>Cancel</Btn><Btn kind="primary" busy={busy} busyLabel="Including…" disabled={busy || !opts || !!note || !course || !!reasonBad} onClick={() => void save()}>Include</Btn></>}>
+      {readProblem ? <ProblemNotice problem={readProblem} /> : !opts ? <div className="sub2">Reading…</div> : (
+        <>
+          <KvGrid cls="grid--3" pairs={[
+            ["Level now", opts.level != null ? `${opts.level} Level` : "—"],
+            ["Curriculum", opts.curriculum ?? "—"],
+            ["Session", opts.session ?? "—"],
+          ]} />
+          {note ? <Note kind={note.tone} title={note.title}>{note.words}</Note> : null}
+          {opts.courses.length ? (
+            <div className="mt-2">
+              <div className="sub2 mb-1">The SIWES courses of the programme</div>
+              {opts.courses.map((c) => {
+                const st = allowOptionState(c);
+                return (
+                  <label key={c.code} className="row" style={{ padding: "6px 0", borderBottom: "1px solid var(--line-2)", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <input type="radio" name="swa-course" value={c.code} checked={course === c.code} disabled={busy || !!note || !st.selectable} onChange={() => setCourse(c.code)} />
+                    <span className="tnum b600" style={{ minWidth: 92 }}>{shownCode(c.code)}</span>
+                    <span className="grow">{c.title ?? ""}<span className="blk sub2">{[allowanceCourseWhere(c), c.units != null ? `${c.units} unit${c.units === 1 ? "" : "s"}` : null, c.curriculum].filter(Boolean).join(" · ")}</span></span>
+                    {st.word ? <span className="sub2">{st.word}</span> : null}
+                  </label>
+                );
+              })}
+            </div>
+          ) : null}
+          <div className="mt-2">
+            <Field id="swa-why" label="Reason" required error={reason && reasonBad ? reasonBad : undefined}
+              hint="Why the student is included: a deferment on the old portal or the portal, a step down. Kept with the inclusion.">
+              <textarea id="swa-why" className="ctl" rows={2} maxLength={600} value={reason} disabled={busy || !!note} onChange={(e) => setReason(e.target.value)} />
+            </Field>
+          </div>
+        </>
+      )}
+      {problem ? <ProblemNotice problem={problem} /> : null}
+    </Modal>
+  );
+}
+
+/** V802 · an inclusion ended, with why (POST /allowances/{id}/end), what it does said first: never deleted, and a payment made meanwhile
+ *  stands. What the database refuses (SIWES_ALLOW_ENDED: already ended) is shown here, in the dialog */
+function EndModal({ a, onClose, onDone }: { a: SiwesAllowance; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const why = reason.trim();
+  const bad = allowReasonProblem(why);
+  async function save() {
+    if (bad) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await call("POST", `/allowances/${encodeURIComponent(a.id)}/end`, { reason: why },
+        `SIWES: inclusion of ${a.matricNo ?? a.name} for ${a.course.code} ended: ${why}`.slice(0, 300));
+      if (!r.ok) { setProblem(r.problem); notifyProblem(r.problem); return; }
+      notify(`${a.name}: the inclusion for ${shownCode(a.course.code)} has ended`);
+      onDone();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={`End the inclusion of ${a.name}`} sub={[a.matricNo, allowanceCourseWords(a.course), a.session].filter(Boolean).join(" · ")} onClose={() => { if (!busy) onClose(); }}
+      foot={<><Btn kind="ghost" disabled={busy} onClick={onClose}>Cancel</Btn><Btn kind="urgent" busy={busy} busyLabel="Ending…" disabled={busy || !!bad} onClick={() => void save()}>End the inclusion</Btn></>}>
+      <div className="sub2">{allowEndWords(a)}</div>
+      <div className="mt-2">
+        <Field id="swa-end-why" label="Reason" required error={reason && bad ? bad : undefined} hint="Kept with the inclusion.">
+          <textarea id="swa-end-why" className="ctl" rows={2} maxLength={600} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+      </div>
+      {problem ? <ProblemNotice problem={problem} /> : null}
+    </Modal>
+  );
+}
+
+/** V802 · the Students included tab: the session's inclusions (those in force first, then the ended, greyed with why), the students the
+ *  record suggests, and — for the offices that set SIWES — a student included by their number. Read when the tab is opened, and again
+ *  after each act; the API bounds both lists to the acting office's unit */
+function IncludedTab({ session, maySet }: { session: string; maySet: boolean }) {
+  const [data, setData] = useState<SiwesAllowanceView | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [round, setRound] = useState(0);
+  const [including, setIncluding] = useState<IncludeTarget | null>(null);
+  const [ending, setEnding] = useState<SiwesAllowance | null>(null);
+  const [number, setNumber] = useState("");
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const r = await fetch(`/api/bff/api/v1/siwes/admin/allowances?${siwesQuery({ session })}`, { cache: "no-store" }).catch(() => null);
+      const j = r ? await r.json().catch(() => null) : null;
+      if (!live) return;
+      if (r && r.ok && j) { setData(j as SiwesAllowanceView); setProblem(null); }
+      else setProblem(problemOf(r, j, "The students included could not be read just now."));
+    })();
+    return () => { live = false; };
+  }, [session, round]);
+  // the offices that set SIWES include and end, in the session that is the students' own (the University's current one); the API says
+  // what the acting office may do
+  const sessionNote = includeSessionNote(data);
+  const may = maySet && data?.access?.set !== false && !sessionNote;
+  const reload = () => setRound((n) => n + 1);
+  const list = data?.allowances ?? [];
+  const candidates = data?.candidates ?? [];
+  const shown = data?.session ?? session;
+  return (
+    <>
+      <Note kind="info" title="A student a session behind">{INCLUDED_WORDS}</Note>
+      {sessionNote && maySet ? <Note kind="info" title="Another session">{sessionNote}</Note> : null}
+      {problem ? <ProblemNotice problem={problem} /> : !data ? <div className="sub2">Reading…</div> : (
+        <>
+          <Panel title={`Students included in ${shown}`} right={allowanceSummary(list)}>
+            {list.length ? (
+              <DTable cols={["Student", "Programme", "SIWES course", "Why", "Fee and course", "|mid"]}
+                texts={list.map((a) => [a.name, a.matricNo, a.programme, a.course.code, a.course.title, a.reason].filter(Boolean).join(" "))}
+                rows={list.map((a) => {
+                  // an ended inclusion stays listed, greyed, with why it ended
+                  const grey = allowanceEnded(a) ? "sub2" : undefined;
+                  const ended = allowanceEndedWords(a);
+                  return [
+                    <span key="s" className={grey}><b>{a.name}</b><div className="sub2 tnum">{a.matricNo ?? "—"}</div></span>,
+                    <span key="p" className={grey}>{a.programme ?? a.programmeCode ?? "—"}<div className="sub2">{[a.level != null ? `${a.level} Level` : null, a.curriculum].filter(Boolean).join(" · ")}</div></span>,
+                    <span key="c" className={grey}><b className="tnum">{shownCode(a.course.code)}</b> {a.course.title ?? ""}<div className="sub2">{allowanceCourseWhere(a.course) || "—"}</div></span>,
+                    <span key="w" className={grey}>{a.reason}<div className="sub2">Included {allowanceSetWords(a)}</div>{ended ? <div className="sub2">{ended}</div> : null}</span>,
+                    <span key="f" className="row row--inline row--tight" style={{ flexWrap: "wrap" }}>{allowancePills(a).map(([w, t]) => <Pil key={w} kind={t}>{w.toUpperCase()}</Pil>)}</span>,
+                    may && !allowanceEnded(a) ? <Btn key="a" kind="ghost" size="sm" onClick={() => setEnding(a)}>End</Btn> : <span key="a" />,
+                  ];
+                })} />
+            ) : <PBody><div className="sub2">Nobody is included for {shown} yet.</div></PBody>}
+          </Panel>
+          <Panel title="Suggested by the record" right={`${candidates.length.toLocaleString("en-NG")} student${candidates.length === 1 ? "" : "s"}`}>
+            <PBody><div className="sub2">{SUGGESTED_WORDS}</div></PBody>
+            {candidates.length ? (
+              <DTable cols={["Student", "Programme", "SIWES course", "The record", "|mid"]}
+                texts={candidates.map((c) => [c.name, c.matricNo, c.programme, c.course.code, c.course.title].filter(Boolean).join(" "))}
+                rows={candidates.map((c) => [
+                  <span key="s"><b>{c.name}</b><div className="sub2 tnum">{c.matricNo ?? "—"}</div></span>,
+                  <span key="p">{c.programme ?? c.programmeCode ?? "—"}<div className="sub2">{[c.level != null ? `${c.level} Level now` : null, c.curriculum].filter(Boolean).join(" · ")}</div></span>,
+                  <span key="c"><b className="tnum">{shownCode(c.course.code)}</b> {c.course.title ?? ""}<div className="sub2">{c.course.level != null ? `${c.course.level} Level` : "—"}</div></span>,
+                  <span key="r" className="sub2">{candidateRecordWords(c)}{candidateFlags(c).map((f) => <div key={f} className="mt-1">{f}</div>)}{c.paid ? <div className="mt-1"><Pil kind="ok">FEE PAID</Pil></div> : null}</span>,
+                  may ? <Btn key="a" kind="secondary" size="sm" onClick={() => setIncluding({ studentId: c.studentId, course: c.course.code, reason: candidateReason(c) })}>Include</Btn> : <span key="a" />,
+                ])} />
+            ) : <PBody><div className="sub2">The record suggests nobody for {shown}.</div></PBody>}
+          </Panel>
+          {may ? (
+            <Panel title="Include a student">
+              <PBody>
+                <form className="row" style={{ flexWrap: "wrap", gap: "var(--s-2)", alignItems: "flex-end" }}
+                  onSubmit={(e) => { e.preventDefault(); if (number.trim()) setIncluding({ number: number.trim() }); }}>
+                  <Field id="swa-number" label="Matriculation or admission number" hint="The student is read first, with the SIWES courses of their programme; nothing changes until you press Include.">
+                    <input id="swa-number" className="ctl tnum" value={number} onChange={(e) => setNumber(e.target.value)} />
+                  </Field>
+                  <Btn kind="secondary" size="sm" type="submit" disabled={!number.trim()}>Find the student</Btn>
+                </form>
+              </PBody>
+            </Panel>
+          ) : null}
+        </>
+      )}
+      {including ? <IncludeModal target={including} session={shown} onClose={() => setIncluding(null)} onDone={reload} /> : null}
+      {ending ? <EndModal a={ending} onClose={() => setEnding(null)} onDone={reload} /> : null}
+    </>
+  );
+}
+
 export function SiwesDesk({ session, filters, tab, config, configProblem, students, studentsProblem, stats, statsProblem, unpaid, unpaidProblem, structure, actingOffice }: {
   session: string | null; filters: SiwesFilters; tab: SiwesTab | null;
   config: SiwesConfig | null; configProblem: Problem | null;
@@ -549,6 +791,8 @@ export function SiwesDesk({ session, filters, tab, config, configProblem, studen
   const tabs: { id: SiwesTab; label: string; count?: string }[] = [
     ...(config ? [{ id: "config" as const, label: "Configuration", count: String(config.programmes.length) }] : []),
     ...(students ? [{ id: "students" as const, label: "Students", count: String(students.total) }] : []),
+    // V802: the students a session behind whom the Academic Office includes — every office that reads the desk reads them, its own unit's
+    ...(config ? [{ id: "included" as const, label: "Students included" }] : []),
     ...(stats ? [{ id: "stats" as const, label: "Statistics" }] : []),
     // a failed read keeps the tab (to say so) unless the office is refused it: the tab never goes without a word
     ...(unpaidTabShown(unpaid, unpaidProblem) ? [{ id: "unpaid" as const, label: "Unpaid courses", count: unpaid ? String(unpaid.length) : undefined }] : []),
@@ -652,7 +896,7 @@ export function SiwesDesk({ session, filters, tab, config, configProblem, studen
         <ConfigTab session={session} config={config} maySet={maySet} onDone={() => go(href({}))} />
       ) : null}
 
-      {view !== "config" && view !== "unpaid" ? (
+      {view !== "config" && view !== "unpaid" && view !== "included" ? (
         <Panel title="Filters" right={scope}>
           <PBody>
             <form className="row row--inline row--tight" style={{ flexWrap: "wrap" }} onSubmit={(e) => { e.preventDefault(); go(href({ q: q.trim() || undefined, page: 0 })); }}>
@@ -709,7 +953,7 @@ export function SiwesDesk({ session, filters, tab, config, configProblem, studen
         statsProblem ? <ProblemNotice problem={statsProblem} /> : s ? (
           <>
             <Tiles cls="grid--3" items={[
-              ["Eligible", num(s.eligible).toLocaleString("en-NG"), null, "300 Level, a programme taking SIWES"],
+              ["Eligible", num(s.eligible).toLocaleString("en-NG"), null, eligibleTileWords(config?.period?.levels)],
               ["Paid", num(s.paid).toLocaleString("en-NG"), "var(--green-ink)", `${naira(s.amountPaid)} received`],
               ["Yet to pay", num(s.unpaid).toLocaleString("en-NG"), s.unpaid ? "var(--red-ink)" : null, `${naira(s.amountOutstanding)} at the published fee`],
               ["Registered", num(s.registered).toLocaleString("en-NG"), "var(--green-ink)", "SIWES course registered"],
@@ -735,6 +979,9 @@ export function SiwesDesk({ session, filters, tab, config, configProblem, studen
       {view === "unpaid" ? (
         unpaidProblem ? <ProblemNotice problem={unpaidProblem} /> : unpaid && session ? <UnpaidPanel session={session} rows={unpaid} fee={config?.fee} /> : null
       ) : null}
+
+      {/* V802: read as the tab is opened (the desk is keyed by session and tab) */}
+      {view === "included" && session ? <IncludedTab session={session} maySet={maySet} /> : null}
 
       {!session ? <Note kind="info" title="No session">The University&rsquo;s current session could not be read.</Note> : null}
       {detail && session ? <StudentDetail row={detail.row} session={session} d={detail.data} problem={detail.problem} onClose={() => setDetail(null)} /> : null}

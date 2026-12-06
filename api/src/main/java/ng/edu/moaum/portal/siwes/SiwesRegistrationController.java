@@ -53,6 +53,11 @@ import org.springframework.web.bind.annotation.RestController;
  * it, whatever the programme, level or semester. The student's SIWES page then reads in one of two modes (see {@link #mine}): the
  * Second Semester SIWES binds, registered alone on the SIWES page as V752 made it, or any other SIWES course, paid here and registered
  * on Course Registration. The Bursary reads the students who hold a SIWES course with no SIWES payment (unpaidEntries).
+ *
+ * <p>V802 (the University's word of 6 December 2026): SIWES binds a configured programme's students at the level the programme takes it
+ * — 300, 400 or 500 Level, the level of its SIWES course for the student's curriculum (registration.siwes_slot_level), not 300 alone —
+ * and the Academic Office includes a student a session behind (a deferment, a step down) for a SIWES course below their level
+ * ({@link #allowances}, {@link #allow}).
  */
 @RestController
 class SiwesRegistrationController {
@@ -245,6 +250,21 @@ class SiwesRegistrationController {
             }
             out.put("unreached", waiting);
             out.put("siwesCourses", ownSiwesCourses(out.get("siwesCourses"), own, waiting, mine));
+            // V802: the levels the office's own programmes take SIWES at, not the University's
+            if (out.get("period") instanceof Map<?, ?> pm) {
+                Map<String, Object> period = new LinkedHashMap<>();
+                pm.forEach((k, v) -> period.put(String.valueOf(k), v));
+                java.util.TreeSet<Integer> levels = new java.util.TreeSet<>();
+                for (Object p : own) {
+                    Map<?, ?> m = (Map<?, ?>) p;
+                    if (m.get("level") instanceof Number n) levels.add(n.intValue());
+                    if (m.get("curricula") instanceof List<?> cs) {
+                        for (Object c : cs) if (c instanceof Map<?, ?> cm && cm.get("level") instanceof Number n) levels.add(n.intValue());
+                    }
+                }
+                period.put("levels", new ArrayList<>(levels));
+                out.put("period", period);
+            }
         }
         // who last set the period, by name (the period's own JSON carries the office alone; set_by is a person's id, never shown)
         if (out.get("period") instanceof Map<?, ?> p && p.get("session") != null) {
@@ -517,6 +537,108 @@ class SiwesRegistrationController {
         return m;
     }
 
+    /* ── V802: a student a session behind, included by the Academic Office ── */
+
+    /** a student included for their current session's SIWES fee, for a SIWES course of their programme, with why; {@code session}, the
+     *  session the desk shows, must be the student's own (the database refuses another: SIWES_ALLOW_SESSION) */
+    public record AllowIn(UUID studentId, @Size(max = 40) String number, @NotBlank @Size(max = 20) String courseCode,
+                          @NotBlank @Size(min = 3, max = 600) String reason, @Pattern(regexp = SESSION) String session) {
+    }
+
+    /** an inclusion ended, with why */
+    public record AllowEndIn(@NotBlank @Size(min = 3, max = 600) String reason) {
+    }
+
+    /** V802 (the University's word of 6 December 2026: "some students that did deferment in the old portal that step down a session too
+     *  needs to register for their SIWES"): the students the Academic Office includes for the session's SIWES fee — one whose SIWES course
+     *  lies below their level now (a deferment on the old portal or the portal, a step down), who holds it nowhere and owes no failed attempt,
+     *  so could neither pay nor add it (SIWES_NOT_IN_REACH). Included, the course is in their reach: they pay on the SIWES page and register
+     *  it on Course Registration. Beside them, the students the record suggests (a deferment fee paid on the old portal or a deferment on the
+     *  portal, a SIWES course of their programme below their level, none ever registered: registration.siwes_allowance_candidates). The
+     *  desk's readers read them, a department or faculty office its own unit's */
+    @GetMapping("/api/v1/siwes/admin/allowances")
+    @PreAuthorize(READERS)
+    @Transactional(readOnly = true)
+    Map<String, Object> allowances(@RequestParam(required = false) String session) {
+        OfficeScope.Bound b = bound(READER_OFFICES, "SIWES registration", null, null, null);
+        String s = sessionOr(session);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("session", s);
+        out.put("allowances", ownRows(list(jdbc.sql("SELECT registration.siwes_allowances(:s)::text").param("s", s, Types.VARCHAR)
+                .query(String.class).single()), b));
+        out.put("candidates", ownRows(list(jdbc.sql("SELECT registration.siwes_allowance_candidates(:s)::text").param("s", s, Types.VARCHAR)
+                .query(String.class).single()), b));
+        // the University's current session: an inclusion is for the student's own session, so the desk includes in this one alone
+        out.put("currentSession", jdbc.sql("SELECT policy.university_current_session()").query(String.class).optional().orElse(null));
+        out.put("access", Map.of("set", SETTER_OFFICES.contains(office()), "read", true));
+        return out;
+    }
+
+    /** V802: one student, as the desk includes them — found by id, or by matriculation or admission number — with the live SIWES courses of
+     *  their programme (the level the programme takes each at, its semester, whether it is in their reach already, passed or included) */
+    @GetMapping("/api/v1/siwes/admin/allowances/student")
+    @PreAuthorize(SETTERS)
+    @Transactional(readOnly = true)
+    Map<String, Object> allowOptions(@RequestParam(required = false) UUID studentId, @RequestParam(required = false) String number) {
+        UUID id = studentOf(studentId, number);
+        return json(jdbc.sql("SELECT registration.siwes_allow_options(:id)::text").param("id", id).query(String.class).single());
+    }
+
+    /** V802: a student included for their current session's SIWES fee, for a SIWES course of their programme — never one SIWES binds, one
+     *  who passed it, or one whose reach holds it already (the database refuses: SIWES_ALLOW_*). The same again changes nothing */
+    @PostMapping("/api/v1/siwes/admin/allowances")
+    @PreAuthorize(SETTERS)
+    @Transactional
+    Map<String, Object> allow(@Valid @RequestBody AllowIn body) {
+        UUID id = studentOf(body.studentId(), body.number());
+        return json(jdbc.sql("SELECT registration.siwes_allow(:id, :c, :r, :s)::text").param("id", id).param("c", body.courseCode().trim())
+                .param("r", body.reason().trim()).param("s", blank(body.session()), Types.VARCHAR).query(String.class).single());
+    }
+
+    /** V802: an inclusion ended, with why (never deleted). A payment made meanwhile stands */
+    @PostMapping("/api/v1/siwes/admin/allowances/{id}/end")
+    @PreAuthorize(SETTERS)
+    @Transactional
+    Map<String, Object> endAllow(@PathVariable UUID id, @Valid @RequestBody AllowEndIn body) {
+        return json(jdbc.sql("SELECT registration.siwes_allowance_end(:id, :r)::text").param("id", id).param("r", body.reason().trim())
+                .query(String.class).single());
+    }
+
+    /** the student named by id, or by a matriculation or admission number (a record ended as a duplicate is never the one meant) */
+    private UUID studentOf(UUID studentId, String number) {
+        if (studentId != null) {
+            return jdbc.sql("SELECT id FROM people.student WHERE id = :id").param("id", studentId).query(UUID.class).optional()
+                    .orElseThrow(() -> new NotFound("student", studentId));
+        }
+        String n = blank(number);
+        if (n == null) {
+            throw new ng.edu.moaum.portal.shared.DomainRuleViolation("SIWES_ALLOW_STUDENT", "Name the student: their matriculation or admission number.");
+        }
+        List<UUID> found = jdbc.sql("""
+                SELECT s.id FROM people.student s
+                 WHERE (upper(s.matric_no) = upper(:n) OR upper(s.admission_no) = upper(:n)) AND s.duplicate_of IS NULL
+                 ORDER BY (s.status IN ('ACTIVE', 'PROBATION')) DESC LIMIT 2
+                """).param("n", n).query(UUID.class).list();
+        if (found.isEmpty()) {
+            throw new NotFound("student", n);
+        }
+        if (found.size() > 1) {
+            throw new ng.edu.moaum.portal.shared.DomainRuleViolation("SIWES_ALLOW_STUDENT", "More than one record holds " + n + "; open the student's record and include them from there.");
+        }
+        return found.get(0);
+    }
+
+    /** the rows of a list a department or faculty office reads: its own unit's */
+    private static List<Object> ownRows(List<Object> rows, OfficeScope.Bound b) {
+        if (!held(b)) return rows;
+        List<Object> own = new ArrayList<>();
+        for (Object r : rows) {
+            Map<?, ?> m = (Map<?, ?>) r;
+            if (same(b.fac(), m.get("facultyCode")) && same(b.dept(), m.get("departmentCode")) && same(b.prog(), m.get("programmeCode"))) own.add(r);
+        }
+        return own;
+    }
+
     /* ── the Bursary's ── */
 
     public record FeeIn(@NotBlank @Pattern(regexp = SESSION) String session, @NotNull @DecimalMin(value = "1") BigDecimal amount,
@@ -721,5 +843,13 @@ class SiwesRegistrationController {
             return new LinkedHashMap<>();
         }
         return JSON.readValue(text, new tools.jackson.core.type.TypeReference<Map<String, Object>>() { });
+    }
+
+    /** a jsonb array the database built, as a list the response carries */
+    private static List<Object> list(String text) {
+        if (text == null) {
+            return new ArrayList<>();
+        }
+        return JSON.readValue(text, new tools.jackson.core.type.TypeReference<List<Object>>() { });
     }
 }

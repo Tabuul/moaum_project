@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1112
+\set EXPECTED 1124
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -37378,7 +37378,8 @@ BEGIN
     IF v_err <> 'the V752 check undoes its writes' THEN RAISE; END IF;
   END;
   PERFORM pg_temp.assert('V752: SIWES registration — eligibility, the Second Semester held to the SIWES course paid (unconfigured, postgraduate and first-semester rows untouched, V503 unchanged), the old portal''s payment counting, the reference drawn once, registration after payment (AUTO, idempotent, school fees still owed), the period and fee rules (the fee in force while a restatement waits); the old fees reset, the refund desk, applies and the unmapped cohort; one payment never given back twice, a SIWES registration never returned, carry-overs waiting for a later semester, a paid student never stranded; an old-portal payer binding nothing, a credited old-portal payment kept by the reset, the office''s drop, a SIWES payment refunded whole, a SIWES registration staying approved, the semester''s school fees in the eligibility; an open credit taken by the reset with its payment, the second payments on record credited by one rule, a possible double charge held until the bank check, an approved registration stamped AUTO; the bank check holding the move too and a day with a record never received until it is withdrawn, V561''s group read for one record, a registration''s only payment not withdrawn, the settled kind, a deferred student not bound; the bank check''s code, no credit on a record never received, a refunded payment not withdrawn, the SIWES menu item; no hold on a payment given back, a record found never received held whatever day it is given, a reopened credit settling where nothing else does',
-      coalesce(msg = 'reasons A:-,B:-,C:NOT_CONFIGURED+NO_COURSE,D:NOT_UNDERGRADUATE+NOT_300_LEVEL+NOT_CONFIGURED+NO_COURSE,G:-,H:ALREADY_PASSED'
+      -- V802: the level reason is NOT_SIWES_LEVEL (the level the programme takes SIWES at), no longer NOT_300_LEVEL
+      coalesce(msg = 'reasons A:-,B:-,C:NOT_CONFIGURED+NO_COURSE,D:NOT_UNDERGRADUATE+NOT_SIWES_LEVEL+NOT_CONFIGURED+NO_COURSE,G:-,H:ALREADY_PASSED'
                      || ' | trigger SIWES_COURSE_ONLY/SIWES_UNPAID/3 | first semester ZZN 301:APPROVED true'
                      || ' | V503 SIWES 6-6/open/REG_SIWES_SEMESTER | SIWES 6-6/true/ZZN 302 | old portal OLD_PORTAL'
                      || ' | reference true/4000.00/true/SIWES/SIWES_PAID | registered before 0'
@@ -42133,13 +42134,15 @@ BEGIN
                        || ' | set ZZM 397 SET T1:true waiting 0', false),
       m_tie);
   PERFORM pg_temp.assert('V776: SIWES — the department''s one SIWES course that no structure carries is FOUND and shown, never written, and only for a programme whose own structure carries no SIWES course at any level: never a course another programme owns nor one a programme''s structure carries, a draft beside the live course does not unseat it as the course found, nobody is bound until the Academic Office takes it with Set course (then it reads SET)',
+      -- V802: C97775's structure carries ZZM 386 at 400 Level, alone in its 400 Level Second Semester (an attachment semester): it is recognised
+      -- and written down at 400 Level as the programme is added; X1, at 300 Level, is not at the programme's SIWES level (neither bound nor waiting)
       coalesce(m_dept = 'catalogue ZZM 386:LIVE:in C97775@400, ZZM 387:LIVE:owner C97775, ZZM 388:BOARD, ZZM 389:LIVE'
-                        || ' | course C97774 none -, C97775 none -'
-                        || ' | offered C97774 ZZM 388:6,ZZM 389:6:top; C97775 none'
-                        || ' | written none'
-                        || ' | waiting C97774 2 found ZZM 389 choices ZZM 388,ZZM 389, C97775 1 found - choices -'
+                        || ' | course C97774 none -, C97775 ZZM 386 STRUCTURE'
+                        || ' | offered C97774 ZZM 388:6,ZZM 389:6:top; C97775 ZZM 386:6:top'
+                        || ' | written C97775 every ZZM 386 STRUCTURE'
+                        || ' | waiting C97774 2 found ZZM 389 choices ZZM 388,ZZM 389'
                         || ' | bound D1:false,D2:false,X1:false'
-                        || ' | taken ZZM 389 SET D1:true,D2:true,X1:false waiting C97775 1', false),
+                        || ' | taken ZZM 389 SET D1:true,D2:true,X1:false waiting none', false),
       m_dept);
   PERFORM pg_temp.assert('V776: SIWES — what is written down or set stands: once students have paid the ₦4,000, a draft course, a course added to the SIWES courses, the course given to another programme''s structure, a second course of the structure marked and the period saved again move nothing — each student who paid still registers the course paid on, the classmates who have not stay bound to it — and a course paid on, or set on the desk, is never taken off the SIWES courses',
       coalesce(m_stands = 'paid: A1 ZZM 399 STRUCTURE bound true registers ZZM 399, A2 ZZM 399 STRUCTURE bound true SIWES_UNPAID,'
@@ -42561,21 +42564,23 @@ BEGIN
                      || ' [C97784 course - source - found ZZP 371 choices ZZP 371 elsewhere - attachment true other 0/0;'
                      || ' C97785 course ZZP 372 source STRUCTURE found - choices - elsewhere - attachment true other 0/0]', false),
       m_c);
-  PERFORM pg_temp.assert('V776: SIWES — the department never writes: its one SIWES course that no structure carries is found (never written) for a programme whose structure carries no SIWES course at any level, and Set course takes it and binds the cohort; a course another programme owns, or one carried at another level, is not offered',
+  PERFORM pg_temp.assert('V776: SIWES — the department never writes: its one SIWES course that no structure carries is found (never written) for a programme whose structure carries no SIWES course at any level, and Set course takes it and binds the cohort; a course another programme owns is not offered; (V802) a course its structure carries at 400 Level, alone in that semester, is the programme''s own, written down at 400 Level',
+      -- V802: C97787's 400 Level SIWES course, alone in its 400 Level Second Semester (an attachment semester), is written down at 400 Level as the
+      -- programme is added; its student D7 at 300 Level is not at the programme's SIWES level, so neither bound nor waiting
       coalesce(m_d = 'catalogue ZZP 361:LIVE, ZZP 362:LIVE:owner C97787, ZZP 363:LIVE:in C97787@400'
-                     || ' | course C97786 none -, C97787 none -'
-                     || ' | offered C97786 ZZP 361:6:top; C97787 none | written none'
+                     || ' | course C97786 none -, C97787 ZZP 363 STRUCTURE'
+                     || ' | offered C97786 ZZP 361:6:top; C97787 ZZP 363:6:top | written C97787 every ZZP 363 STRUCTURE'
                      || ' | C97786 course - source - found ZZP 361 choices ZZP 361 elsewhere - attachment false other 0/0'
-                     || ' | C97787 course - source - found - choices - elsewhere ZZP 363@400/SECOND attachment false other 0/0'
+                     || ' | C97787 course ZZP 363 source STRUCTURE found - choices - elsewhere - attachment true other 0/0'
                      || ' | bound D6:false,D7:false'
                      || ' | taken ZZP 361 SET bound D6:true,D7:false'
                      || ' | C97786 course ZZP 361 source SET found - choices - elsewhere - attachment false other 0/0'
-                     || ' | waiting C97787/CCMAS 1 paid 0 found - choices -', false),
+                     || ' | waiting none', false),
       m_d);
-  PERFORM pg_temp.assert('V776: SIWES — a programme''s SIWES course is a 300 Level course (SIWES_COURSE_LEVEL for one its structure carries only at 400 Level and for one in no structure whose catalogue level is 400; a 300 Level course in no structure is accepted); a programme whose SIWES course is a First Semester course reads none, the desk lists it as elsewhere (with its level and FIRST) and Set course on it is refused SIWES_COURSE_SEMESTER',
+  PERFORM pg_temp.assert('V776 (V802): a programme''s SIWES course is a Second Semester course it takes at 300 Level or above — one its structure carries only at 400 Level, one in no structure whose catalogue level is 400 and a 300 Level course in no structure are all accepted (V802; below 300 Level is refused, V802''s own block); a programme whose SIWES course is a First Semester course reads none, the desk lists it as elsewhere (with its level and FIRST) and Set course on it is refused SIWES_COURSE_SEMESTER',
       coalesce(m_e = 'C97787'
-                     || ' | ZZP 363 SIWES_COURSE_LEVEL: ZZP 363 is not a 300 Level course of B.Sc. Check V776 R3 Level Four'
-                     || ' | ZZP 364 SIWES_COURSE_LEVEL: ZZP 364 is not a 300 Level course'
+                     || ' | ZZP 363 accepted ZZP 363 SET'
+                     || ' | ZZP 364 accepted ZZP 364 SET'
                      || ' | ZZP 365 accepted ZZP 365 SET'
                      || ' | C97789 course - source - found - choices - elsewhere ZZP 267@200/SECOND,ZZP 366@300/FIRST attachment false other 0/0'   -- every SIWES course outside 300/2
                      || ' | waiting C97789/CCMAS 1 paid 0 found - choices -'   -- H1 has passed: not waiting
@@ -44308,7 +44313,8 @@ BEGIN
   PERFORM pg_temp.assert('V777 review R3: the SIWES page says on which registration the held course is — a draft is DRAFT, submitted SUBMITTED — and null where none holds it',
       coalesce(q6 = 'ok | DRAFT held true | submitted SUBMITTED | not held null/false', false), coalesce(q6, '-'));
   PERFORM pg_temp.assert('V777 review R4: a student whose programme carries no SIWES course at their level is refused SIWES_NOT_IN_REACH with the hint that the Academic Office adds the course to the programme, then the fee is paid and the course registered — never that it registers the course for them',
-      coalesce(q7 = 'SIWES_NOT_IN_REACH | Your programme carries no SIWES course at your level; the Academic Office adds the course to the programme, then the SIWES registration fee is paid and the course registered.', false), coalesce(q7, '-'));
+      -- V802: the hint also says that the Academic Office includes a student whose SIWES course lies below their level
+      coalesce(q7 = 'SIWES_NOT_IN_REACH | Your programme carries no SIWES course at your level; the Academic Office adds the course to the programme, or includes you on the SIWES desk when your SIWES course lies below your level (a deferment, a step down); then the SIWES registration fee is paid and the course registered.', false), coalesce(q7, '-'));
   PERFORM pg_temp.assert('V777 review R5: a programme configured for a period that is still a DRAFT (the shape of the seven seeded programmes) — V752 binds nobody, yet the SIWES course is charged: refused SIWES_UNPAID, the page reads COURSE and can pay, the reference is drawn and payable, and once paid the course is accepted and stands on that payment',
       coalesce(q8 = 'DRAFT applies=false eligible=false may_pay=true | unpaid SIWES_UNPAID | page COURSE/bound=false/canPay=true | paid ok/true', false), coalesce(q8, '-'));
 END $$;
@@ -54713,6 +54719,319 @@ BEGIN
       coalesce(m_a = 'rows 48 lines 48 faculties 1 no faculty 0 | insert statements 1 | in force 48 for 2401176.00', false), m_a);
   PERFORM pg_temp.assert('V801: the same file uploaded again ends the first lines and states its own, once more as one statement',
       coalesce(m_b = 'again: lines 48 | insert statements 1 | in force 48 ended 48', false), m_b);
+END $$;
+
+-- ── V802: SIWES at the level the programme takes it, and a student a session behind included by the Academic Office. In 9925/9926 (current;
+--          9924/9925 closed before it), made-up programmes: LA (C98021, its SIWES course ZZL 402 alone in its 400 Level Second Semester, a
+--          3-unit SIWES-titled ZZL 403 beside it, a plain ZZL 301 at 300, SIWES I ZZL 299 at 200), LR (C98022, ZZL 416 at 400 Level beside a
+--          required course: Radiography's shape), LM (C98023, its CCMAS SIWES course at 300, its BMAS one at 400: Industrial Chemistry's
+--          shape), L3 (C98024, SIWES at 300 as V752 made it) and LB (C98025, SIWES at 300, not configured); a student for each case.
+--          (P1) the level a programme takes a SIWES course at, and Set course below 300 Level refused; (P2) the course written down at 400 Level
+--          where that semester holds it alone, only shown beside required courses; (P3) SIWES binds the programme's students at its level and
+--          no other (NOT_SIWES_LEVEL), the roster and the unmapped cohorts at it, the period's levels; (P4) a programme's curricula at two
+--          levels bound in one session; (P5) the SIWES registration at 400 Level (its level, units, approval, the unit rule); (P6) a course's
+--          level never moved under a registered student, a course of the same level taking its place; (P7) SIWES already passed is a pass at
+--          the student's level, never another level's or another curriculum's; (P8) a student a session behind: out of reach and suggested,
+--          included (the refusals: office, reason, course, student, needless), in reach, paying, registering, ended, the entry standing;
+--          (P9) a SIWES course a portal deferment set aside is in reach on its own. The block undoes its writes. ──
+DO $$
+DECLARE
+    S0 text := '9924/9925'; S text := '9925/9926'; who uuid := gen_random_uuid(); dept text; fac text; v_err text; rc text;
+    p_a text := 'C98021'; p_r text := 'C98022'; p_m text := 'C98023'; p_3 text := 'C98024'; p_b text := 'C98025';
+    a4 uuid; a3 uuid; a4p uuid; r4 uuid; m3c uuid; m4b uuid; m3b uuid; m4c uuid; t3 uuid; t4 uuid; b4 uuid; b4d uuid; bc uuid; b4n uuid; b4e uuid;
+    b4p uuid; b4f uuid; x4 uuid; x3c uuid; p_x text := 'C98026'; m6b text;
+    o_305 uuid; o_416 uuid; reg uuid; d uuid; al uuid; al2 uuid; j jsonb; cfg jsonb;
+    m1 text; m2 text; m3 text; m4 text; m5 text; m6 text; m7 text; m8 text; m8b text; m8c text; m9 text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'check V802', true);
+    EXECUTE $f$ CREATE FUNCTION pg_temp.l_student(n int, prog text, lvl int, cur text DEFAULT NULL, mode text DEFAULT 'UTME') RETURNS uuid LANGUAGE plpgsql AS $g$
+        DECLARE i uuid := gen_random_uuid();
+        BEGIN
+            INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at, study_mode)
+            VALUES (i, 'MOAUM/ADM/98/9802' || lpad(n::text, 2, '0'), 'MOAU/ZSL/98/02' || lpad(n::text, 2, '0'), 'ZZLEVEL', 'L' || n, prog, mode, '9924/9925', 100, lvl, 'ACTIVE', now(),
+                    CASE WHEN mode = 'CCE' THEN 'PART_TIME' ELSE 'FULL_TIME' END);
+            UPDATE people.student SET curriculum_version = cur WHERE id = i;   -- people.fill_curriculum() fills it on insert: set after
+            RETURN i;
+        END $g$ $f$;
+    EXECUTE $f$ CREATE FUNCTION pg_temp.l_try(q text) RETURNS text LANGUAGE plpgsql AS $g$
+        BEGIN EXECUTE q; RETURN 'ok'; EXCEPTION WHEN OTHERS THEN RETURN split_part(SQLERRM, ':', 1); END $g$ $f$;
+    EXECUTE $f$ CREATE FUNCTION pg_temp.l_msg(q text) RETURNS text LANGUAGE plpgsql AS $g$
+        BEGIN EXECUTE q; RETURN 'ok'; EXCEPTION WHEN OTHERS THEN RETURN split_part(SQLERRM, ';', 1); END $g$ $f$;
+    EXECUTE $f$ CREATE FUNCTION pg_temp.l_as(office text, who uuid) RETURNS void LANGUAGE sql AS $g$
+        SELECT set_config('moaum.actor_office', office, true), set_config('moaum.actor_id', who::text, true) $g$ $f$;
+    EXECUTE $f$ CREATE FUNCTION pg_temp.l_pay(stu uuid, sess text, ref text) RETURNS uuid LANGUAGE plpgsql AS $g$
+        DECLARE p uuid;
+        BEGIN
+            INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, note, receipt_no)
+            VALUES (stu, sess, ref, 'SIWES registration fee ' || sess, 4000, now(), now(), now(), nullif(current_setting('moaum.actor_id', true), '')::uuid, 'Paystack', 'check V802', 'RCT-' || ref)
+            RETURNING id INTO p;
+            RETURN p;
+        END $g$ $f$;
+    EXECUTE $f$ CREATE FUNCTION pg_temp.l_reasons(stu uuid, sess text) RETURNS text LANGUAGE sql AS $g$
+        SELECT coalesce(nullif(array_to_string(registration.siwes_reasons(stu, sess), '+'), ''), '-') $g$ $f$;
+
+    -- the sessions: 9925/9926 current, 9924/9925 closed before it
+    UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE state = 'CURRENT';
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES
+        (gen_random_uuid(), S0, DATE '9924-10-01', DATE '9925-08-31', 'CLOSED'),
+        (gen_random_uuid(), S, DATE '9925-10-01', DATE '9926-08-31', 'PLANNED') ON CONFLICT (name) DO NOTHING;
+    UPDATE policy.academic_session SET state = 'CURRENT', made_current_at = now(), senate_minute = 'SEN/9926/802' WHERE name = S;
+    SELECT p.dept_code, p.faculty_code INTO dept, fac FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT p.archived ORDER BY p.code LIMIT 1;
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level, duration_years) VALUES
+        (p_a, 'B.Sc. V802 Level A (SIWES alone at 400)', dept, fac, 'UNDER GRADUATE', 0, 500, 5),
+        (p_r, 'B.Sc. V802 Level R (SIWES beside courses at 400)', dept, fac, 'UNDER GRADUATE', 0, 500, 5),
+        (p_m, 'B.Sc. V802 Level M (CCMAS at 300, BMAS at 400)', dept, fac, 'UNDER GRADUATE', 0, 500, 5),
+        (p_3, 'B.Sc. V802 Level 3 (SIWES at 300)', dept, fac, 'UNDER GRADUATE', 0, 400, 4),
+        (p_b, 'B.Sc. V802 Level B (a session behind)', dept, fac, 'UNDER GRADUATE', 0, 400, 4),
+        (p_x, 'B.Sc. V802 Level X (a course for every curriculum at 300, BMAS at 400)', dept, fac, 'UNDER GRADUATE', 0, 500, 5);
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, industrial_training, curriculum) VALUES
+        ('ZZL 402', 'SIWES (check V802 A, at 400)', 6, 2, 400, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 403', 'SIWES Report (check V802 A, beside it)', 3, 2, 400, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 301', 'Plain (check V802 A, at 300)', 3, 2, 300, dept, 'Core', 'LIVE', false, NULL),
+        ('ZZL 401', 'Plain (check V802 A, at 400 first)', 3, 1, 400, dept, 'Core', 'LIVE', false, NULL),
+        ('ZZL 299', 'SIWES I (check V802 A, at 200)', 2, 2, 200, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 298', 'SIWES (check V802, a 200 Level course in no structure)', 2, 2, 200, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 416', 'Clinical Posting/SIWES (check V802 R)', 4, 2, 400, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 412', 'Plain (check V802 R, beside it)', 3, 2, 400, dept, 'Core', 'LIVE', false, NULL),
+        ('ZZL 390', 'Industrial Attachment (check V802 M, CCMAS)', 6, 2, 300, dept, 'Core', 'LIVE', true, 'CCMAS'),
+        ('ZZL 440', 'SIWES (check V802 M, BMAS)', 6, 2, 400, dept, 'Core', 'LIVE', true, 'BMAS'),
+        ('ZZL 302', 'SIWES (check V802 3)', 6, 2, 300, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 305', 'SIWES (check V802 B)', 6, 2, 300, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 506', 'SIWES (check V802 B, at 500)', 6, 2, 500, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 360', 'SIWES (check V802 X, every curriculum)', 6, 2, 300, dept, 'Core', 'LIVE', true, NULL),
+        ('ZZL 460', 'SIWES (check V802 X, BMAS)', 6, 2, 400, dept, 'Core', 'LIVE', true, 'BMAS');
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES
+        ('ZZL 402', p_a, 400, 'Core'), ('ZZL 403', p_a, 400, 'Elective'), ('ZZL 301', p_a, 300, 'Core'), ('ZZL 401', p_a, 400, 'Core'), ('ZZL 299', p_a, 200, 'Core'),
+        ('ZZL 416', p_r, 400, 'Core'), ('ZZL 412', p_r, 400, 'Core'),
+        ('ZZL 390', p_m, 300, 'Core'), ('ZZL 440', p_m, 400, 'Core'),
+        ('ZZL 302', p_3, 300, 'Core'),
+        ('ZZL 305', p_b, 300, 'Core'), ('ZZL 506', p_b, 500, 'Core'),
+        ('ZZL 360', p_x, 300, 'Core'), ('ZZL 460', p_x, 400, 'Core');
+    -- the programme's own units of its SIWES course at 400 Level (8), apart from the catalogue's (6): the registration and the unit rule read them
+    UPDATE catalogue.course_offer SET units = 8 WHERE course_code = 'ZZL 402' AND programme_code = p_a;
+    a4 := pg_temp.l_student(1, p_a, 400); a3 := pg_temp.l_student(2, p_a, 300); a4p := pg_temp.l_student(3, p_a, 400);
+    r4 := pg_temp.l_student(4, p_r, 400);
+    m3c := pg_temp.l_student(5, p_m, 300, 'CCMAS'); m4b := pg_temp.l_student(6, p_m, 400, 'BMAS');
+    m3b := pg_temp.l_student(7, p_m, 300, 'BMAS'); m4c := pg_temp.l_student(8, p_m, 400, 'CCMAS');
+    t3 := pg_temp.l_student(9, p_3, 300); t4 := pg_temp.l_student(10, p_3, 400);
+    b4 := pg_temp.l_student(11, p_b, 400); b4d := pg_temp.l_student(12, p_b, 400); bc := pg_temp.l_student(13, p_b, 400, NULL, 'CCE');
+    b4n := pg_temp.l_student(14, p_b, 400); b4e := pg_temp.l_student(15, p_b, 400); b4p := pg_temp.l_student(16, p_b, 400); b4f := pg_temp.l_student(17, p_b, 400);
+    x4 := pg_temp.l_student(18, p_x, 400, 'BMAS'); x3c := pg_temp.l_student(19, p_x, 300, 'CCMAS');
+    -- the session before: a4p passed LA's own ZZL 402, m4b passed LM's CCMAS ZZL 390 (a 300 Level course of another curriculum) — published
+    PERFORM pg_temp.l_as('ict', who);
+    PERFORM assessment.import_legacy_semester(S0, 2, jsonb_build_array(
+        jsonb_build_object('matric', 'MOAU/ZSL/98/0203', 'course', 'ZZL 402', 'total', '70', 'level', '400'),
+        jsonb_build_object('matric', 'MOAU/ZSL/98/0206', 'course', 'ZZL 390', 'total', '66', 'level', '300'),
+        jsonb_build_object('matric', 'MOAU/ZSL/98/0216', 'course', 'ZZL 305', 'total', '61', 'level', '300')), true);
+    -- the fee published; a4's school fees of the session stated and paid (registering SIWES asks them, as any submission)
+    PERFORM pg_temp.l_as('bursar', who);
+    INSERT INTO finance.siwes_fee (session, amount, state, note, stated_by, stated_office, published_by, published_office, published_at)
+    VALUES (S, 4000, 'PUBLISHED', 'check V802', who, 'bursar', who, 'bursar', now());
+    INSERT INTO finance.fee_schedule (session, item, amount, level, programme_code) VALUES (S, 'School fees (check V802)', 100000, 400, p_a);
+    PERFORM finance.confirm_payment(finance.new_reference(a4, S, 100000, NULL), 'Bank transfer', 'check V802');
+    PERFORM pg_temp.l_as('academic', who);
+
+    -- ═══ (P1) the level a programme takes a SIWES course at; Set course below 300 Level refused ═══
+    m1 := 'level ' || coalesce(registration.siwes_course_level(p_a, 'ZZL 402')::text, '-') || ',' || coalesce(registration.siwes_course_level(p_a, 'ZZL 299')::text, '-')
+        || ',' || coalesce(registration.siwes_course_level(p_a, 'ZZL 298')::text, '-') || ',' || coalesce(registration.siwes_course_level(p_m, 'ZZL 390')::text, '-')
+        || ',' || coalesce(registration.siwes_course_level(p_m, 'ZZL 440')::text, '-')
+        || ' | set ' || pg_temp.l_try(format('SELECT registration.siwes_set_course(%L, NULL, %L)', p_a, 'ZZL 299'))
+        || ',' || pg_temp.l_try(format('SELECT registration.siwes_set_course(%L, NULL, %L)', p_a, 'ZZL 298'))
+        || ' | rows ' || (SELECT count(*) FROM registration.siwes_course WHERE programme_code = p_a);
+
+    -- ═══ (P2) added: LA's 400 Level course written down at 400 (its semester holds it alone); LR's only shown (beside a required course) ═══
+    PERFORM registration.siwes_add_programme(S, p_a);
+    PERFORM registration.siwes_add_programme(S, p_r);
+    PERFORM registration.siwes_add_programme(S, p_3);
+    cfg := registration.siwes_config(S);
+    m2 := 'written ' || coalesce((SELECT string_agg(sc.programme_code || ' ' || coalesce(sc.curriculum, 'every') || ' ' || sc.course_code || ' ' || sc.origin || '@' || sc.level, ', '
+                                                    ORDER BY sc.programme_code, sc.curriculum)
+                                    FROM registration.siwes_course sc WHERE sc.programme_code IN (p_a, p_r, p_3)), 'none')
+        || (SELECT string_agg(' | ' || (x->>'code') || ' level ' || coalesce(x->>'level', '-') || ' attachment ' || (x->>'attachment') || ' other '
+                              || (x->'otherRequired'->>'courses') || '/' || (x->'otherRequired'->>'units')
+                              || ' course ' || coalesce(x->'course'->>'code', '-') || '@' || coalesce(x->'course'->>'level', '-')
+                              || ' found ' || coalesce(x->'found'->>'code', '-') || '@' || coalesce(x->'found'->>'level', '-')
+                              || ' elsewhere ' || coalesce((SELECT string_agg(e->>'code', ',') FROM jsonb_array_elements(CASE jsonb_typeof(x->'elsewhere') WHEN 'array' THEN x->'elsewhere' ELSE '[]'::jsonb END) e), '-'), '' ORDER BY x->>'code')
+              FROM jsonb_array_elements(cfg->'programmes') x WHERE x->>'code' IN (p_a, p_r))
+        || ' | candidate ' || coalesce((SELECT (x->>'levels') || ' ' || (x->>'attachment') FROM jsonb_array_elements(cfg->'candidates') x WHERE x->>'code' = p_b), 'none');
+    -- L3's course is set on the desk, as V752 has it (its structure's course written down already where its semester holds it alone)
+    IF registration.siwes_course_of(p_3, NULL) IS NULL THEN PERFORM registration.siwes_set_course(p_3, NULL, 'ZZL 302'); END IF;
+    PERFORM registration.siwes_set_period(S, 'OPEN', current_date - 1, current_date + 10, current_date + 30, current_date + 210, 6, 'check V802');
+
+    -- ═══ (P3) bound at the programme's level and no other; the roster and the unmapped cohorts at it; the period's levels ═══
+    j := registration.siwes_eligibility(a4, S);
+    m3 := 'A4 ' || registration.siwes_applies(a4, S) || ' ' || pg_temp.l_reasons(a4, S) || ' ' || (j->>'mode') || ' ' || (j->>'level') || ' ' || (j->>'siwesLevel')
+        || ' | A3 ' || registration.siwes_applies(a3, S) || ' ' || pg_temp.l_reasons(a3, S) || ' ' || coalesce(registration.siwes_eligibility(a3, S)->>'siwesLevel', '-')
+        || ' | T3 ' || registration.siwes_applies(t3, S) || ' T4 ' || registration.siwes_applies(t4, S) || ' ' || pg_temp.l_reasons(t4, S)
+        || ' | R4 ' || registration.siwes_applies(r4, S) || ' ' || pg_temp.l_reasons(r4, S) || ' ' || coalesce(registration.siwes_eligibility(r4, S)->>'mode', '-')
+        || ' | roster ' || (SELECT string_agg(r.matric_no || ':' || r.level || ':' || r.eligible, ',' ORDER BY r.matric_no)
+                              FROM registration.siwes_roster(S) r WHERE r.programme_code IN (p_a, p_r, p_3))
+        || ' | unmapped ' || coalesce((SELECT string_agg(u.programme_code || ':' || u.students, ',') FROM registration.siwes_unmapped(S) u WHERE u.programme_code IN (p_a, p_r, p_3)), 'none')
+        || ' | unreached ' || coalesce((SELECT string_agg((x->>'programmeCode') || '@' || (x->>'level') || ':' || (x->>'students'), ',')
+                                          FROM jsonb_array_elements(registration.siwes_config(S)->'unreached') x WHERE x->>'programmeCode' IN (p_a, p_r, p_3)), 'none')
+        || ' | period ' || (registration.siwes_period_json(S)->>'levels') || ' ' || ((registration.siwes_period_json(S)) ? 'level')::text;
+
+    -- ═══ (P4) one programme, two curricula at two levels, both bound in one session ═══
+    PERFORM registration.siwes_add_programme(S, p_m);
+    PERFORM registration.siwes_set_course(p_m, 'CCMAS', 'ZZL 390');
+    PERFORM registration.siwes_set_course(p_m, 'BMAS', 'ZZL 440');
+    m4 := 'rows ' || (SELECT string_agg(coalesce(sc.curriculum, 'every') || ' ' || sc.course_code || '@' || sc.level, ', ' ORDER BY sc.curriculum) FROM registration.siwes_course sc WHERE sc.programme_code = p_m)
+        || ' | bound ' || (SELECT string_agg(x.k || ':' || registration.siwes_applies(x.id, S), ',' ORDER BY x.k)
+                             FROM (VALUES ('M3C', m3c), ('M4B', m4b), ('M3B', m3b), ('M4C', m4c)) x(k, id))
+        || ' | levels ' || registration.siwes_slot_level(p_m, 'CCMAS') || '/' || registration.siwes_slot_level(p_m, 'BMAS');
+
+    -- ═══ (P5) a4 pays and registers SIWES at 400 Level ═══
+    PERFORM pg_temp.l_pay(a4, S, 'ZZL-V802-A4');
+    PERFORM pg_temp.l_as('student', a4);
+    j := registration.siwes_register(a4);
+    PERFORM pg_temp.l_as('academic', who);
+    m5 := 'registered ' || (j->>'courseCode') || ' ' || (j->>'level') || '/' || (j->>'semester') || ' ' || (j->>'status')
+        || ' | registration ' || (SELECT cr.level || '/' || cr.semester || ' ' || cr.status || ' ' || cr.approval_mode FROM registration.course_registration cr
+                                    WHERE cr.student_id = a4 AND cr.session = S AND cr.semester = 2)
+        || ' | entry ' || (SELECT o.course_code || ' ' || e.units || ' ' || e.status FROM registration.entry e JOIN catalogue.offering o ON o.id = e.offering_id
+                             JOIN registration.course_registration cr ON cr.id = e.registration_id WHERE cr.student_id = a4 AND cr.session = S AND cr.semester = 2)
+        || ' | rule ' || (SELECT u.basis || ' ' || u.min_units || '-' || u.max_units FROM registration.unit_rule_base(a4, 400, S, 2) u);
+
+    -- ═══ (P6) the level of a course never moved under a registered student; a course of the same level takes its place ═══
+    -- (each write its own statement: a read in the statement that writes sees the rows as they were before it)
+    m6 := pg_temp.l_try(format('SELECT registration.siwes_set_course(%L, NULL, %L)', p_a, 'ZZL 301'));
+    m6 := m6 || ' ' || registration.siwes_course_of(p_a, NULL) || '@' || registration.siwes_slot_level(p_a, NULL);
+    m6 := m6 || ' | ' || pg_temp.l_try(format('SELECT registration.siwes_set_course(%L, NULL, %L)', p_a, 'ZZL 403'));
+    m6 := m6 || ' ' || registration.siwes_course_of(p_a, NULL) || '@' || registration.siwes_slot_level(p_a, NULL) || ' ' || registration.siwes_course_source(p_a, NULL)
+        || ' | A4 still ' || registration.siwes_applies(a4, S);
+
+    -- ═══ (P6b) nor through another curriculum's row: LX reads ZZL 360 at 300 for every curriculum and ZZL 460 at 400 for BMAS ═══
+    PERFORM registration.siwes_add_programme(S, p_x);
+    PERFORM registration.siwes_set_course(p_x, NULL, 'ZZL 360');
+    PERFORM registration.siwes_set_course(p_x, 'BMAS', 'ZZL 460');
+    PERFORM pg_temp.l_pay(x4, S, 'ZZL-V802-X4');     -- BMAS at 400, reading the BMAS row
+    PERFORM pg_temp.l_pay(x3c, S, 'ZZL-V802-X3C');   -- CCMAS at 300, reading the CCMAS row the programme was added with (300)
+    m6b := 'X4 ' || registration.siwes_slot_level(p_x, 'BMAS') || ' ' || registration.siwes_applies(x4, S) || ' X3C ' || registration.siwes_slot_level(p_x, 'CCMAS')
+        || ' ' || registration.siwes_applies(x3c, S);
+    -- the BMAS row taken away would move X4 to the row at 300; a CCMAS row at 400 would move X3C: both refused
+    m6b := m6b || ' | del ' || pg_temp.l_try(format('SELECT registration.siwes_set_course(%L, %L, %L)', p_x, 'BMAS', ''));
+    m6b := m6b || ' | ins ' || pg_temp.l_try(format('SELECT registration.siwes_set_course(%L, %L, %L)', p_x, 'CCMAS', 'ZZL 460'));
+    m6b := m6b || ' | rows ' || (SELECT string_agg(coalesce(sc.curriculum, 'every') || ' ' || sc.course_code || '@' || sc.level, ', ' ORDER BY sc.curriculum NULLS FIRST)
+                                   FROM registration.siwes_course sc WHERE sc.programme_code = p_x)
+        || ' | X4 ' || registration.siwes_applies(x4, S) || ' X3C ' || registration.siwes_applies(x3c, S);
+
+    -- ═══ (P7) SIWES already passed is a pass at the student's level ═══
+    m7 := 'A4P ' || registration.siwes_passed(a4p, S) || ' ' || pg_temp.l_reasons(a4p, S) || ' | M4B ' || registration.siwes_passed(m4b, S) || ' ' || registration.siwes_applies(m4b, S);
+
+    -- ═══ (P8) a student a session behind ═══
+    -- b4 paid a deferment fee on the old portal; LB's SIWES course (300 Level) lies below their level; they hold it nowhere
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, note, receipt_no)
+    VALUES (b4, S0, 'MOAUM-LEG-ZZL11-9924-9925-S1-DEFERMENT', 'DEFERMENT FEES (legacy) · semester 1', 20000, now(), now(), now(), who, 'Legacy', 'Imported from the old portal', 'RCT-ZZL11');
+    o_305 := catalogue.open_class('ZZL 305', S, 2, 'REGULAR');
+    reg := gen_random_uuid();
+    INSERT INTO registration.course_registration (id, student_id, session, semester, level) VALUES (reg, b4, S, 2, 400);
+    m8 := 'before ' || registration.siwes_in_reach(b4, S) || ' ' || registration.siwes_may_pay(b4, S) || ' ' || registration.siwes_area(b4)
+        || ' ' || pg_temp.l_try(format('INSERT INTO registration.entry (registration_id, offering_id, units) VALUES (%L, %L, 6)', reg, o_305))
+        || ' | suggested ' || coalesce((SELECT string_agg((x->>'matricNo') || ':' || (x->'course'->>'code') || '@' || (x->'course'->>'level') || ':' || coalesce(x->>'defermentFeeSessions', '-'), ',' ORDER BY x->>'matricNo')
+                                          FROM jsonb_array_elements(registration.siwes_allowance_candidates(S)) x WHERE x->>'programmeCode' = p_b), 'none');
+    -- the refusals
+    PERFORM pg_temp.l_as('bursar', who);
+    m8 := m8 || ' | refused ' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L)', b4, 'ZZL 305', 'A deferment on the old portal'));
+    PERFORM pg_temp.l_as('academic', who);
+    m8 := m8 || ',' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L)', b4, 'ZZL 305', ' '))
+        || ',' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L)', b4, 'ZZL 402', 'A deferment on the old portal'))
+        || ',' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L)', bc, 'ZZL 305', 'A deferment on the old portal'))
+        || ',' || pg_temp.l_msg(format('SELECT registration.siwes_allow(%L, %L, %L)', t3, 'ZZL 302', 'Bound already'))
+        || ',' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L)', r4, 'ZZL 416', 'At their level already'))
+        -- a course not below their level; a session not theirs; a course they passed (below their level, out of reach: read directly)
+        || ',' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L)', b4, 'ZZL 506', 'Above their level'))
+        || ',' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L, %L)', b4, 'ZZL 305', 'Another session', S0))
+        || ',' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L)', b4p, 'ZZL 305', 'Passed already'));
+    -- included: in reach, may pay, the page; the same again changes nothing; no longer suggested
+    al := (registration.siwes_allow(b4, 'ZZL 305', 'A deferment on the old portal (2024/2025)')->>'id')::uuid;
+    al2 := (registration.siwes_allow(b4, 'ZZL 305', 'Again')->>'id')::uuid;
+    j := registration.siwes_eligibility(b4, S);
+    m8b := 'included ' || (al = al2) || ' ' || (SELECT string_agg(x.course_code || ':' || x.why || ':' || x.level, ',') FROM registration.siwes_reach(b4, S) x)
+        || ' ' || registration.siwes_in_reach(b4, S) || ' ' || registration.siwes_may_pay(b4, S) || ' ' || registration.siwes_area(b4) || ' ' || (j->>'mode') || ' ' || (j->>'canPay')
+        || ' | suggested ' || coalesce((SELECT string_agg(x->>'matricNo', ',') FROM jsonb_array_elements(registration.siwes_allowance_candidates(S)) x WHERE x->>'programmeCode' = p_b), 'none')
+        || ' | listed ' || (SELECT string_agg((x->>'matricNo') || ':' || (x->'course'->>'code') || ':' || (x->>'paid') || ':' || (x->>'held'), ',') FROM jsonb_array_elements(registration.siwes_allowances(S)) x)
+        -- unpaid, the course is refused SIWES_UNPAID (no longer out of reach); paid, accepted and standing on the payment
+        || ' | unpaid ' || pg_temp.l_try(format('INSERT INTO registration.entry (registration_id, offering_id, units) VALUES (%L, %L, 6)', reg, o_305));
+    PERFORM pg_temp.l_pay(b4, S, 'ZZL-V802-B4');
+    m8b := m8b || ' | paid ' || pg_temp.l_try(format('INSERT INTO registration.entry (registration_id, offering_id, units) VALUES (%L, %L, 6)', reg, o_305));
+    m8b := m8b || ' ' || coalesce((SELECT r.reference FROM registration.siwes_course_entry x JOIN finance.payment_reference r ON r.id = x.payment_reference_id
+                                    WHERE x.course_registration_id = reg AND x.offering_id = o_305), 'nowhere');
+    -- ended (with why), never deleted: the entry stands; ending again is refused
+    m8c := pg_temp.l_try(format('SELECT registration.siwes_allowance_end(%L, %L)', al, ''));
+    m8c := m8c || ' ' || pg_temp.l_try(format('SELECT registration.siwes_allowance_end(%L, %L)', al, 'Registered the course'));
+    m8c := m8c || ' ' || pg_temp.l_try(format('SELECT registration.siwes_allowance_end(%L, %L)', al, 'Again'));
+    m8c := m8c || ' | ' || (SELECT (a.ended_at IS NOT NULL) || ' ' || a.end_reason FROM registration.siwes_allowance a WHERE a.id = al)
+        || ' | entry ' || (SELECT e.status FROM registration.entry e WHERE e.registration_id = reg AND e.offering_id = o_305)
+        || ' ' || (SELECT string_agg(x.course_code || ':' || x.why, ',') FROM registration.siwes_reach(b4, S) x)
+        -- b4n, with no deferment on record, is not suggested, and is included all the same
+        || ' | b4n ' || registration.siwes_in_reach(b4n, S);
+    m8c := m8c || ' ' || pg_temp.l_try(format('SELECT registration.siwes_allow(%L, %L, %L)', b4n, 'ZZL 305', 'Stepped down on the old portal'));
+    m8c := m8c || ' ' || registration.siwes_in_reach(b4n, S);
+
+    -- ═══ (P9) a SIWES course a portal deferment set aside is in reach on its own ═══
+    SELECT code INTO rc FROM people.deferment_reason ORDER BY code LIMIT 1;
+    m9 := 'before ' || registration.siwes_in_reach(b4d, S) || ' ' || registration.siwes_area(b4d);
+    INSERT INTO people.deferment (reference, student_id, kind, session, reason_code, state, verify_code)
+    VALUES ('DEF-9802-00012', b4d, 'SESSION', S0, rc, 'COMPLETED', 'abcdef012345678912') RETURNING id INTO d;
+    INSERT INTO people.deferred_course (deferment_id, student_id, course_code, units, original_session, original_semester, source)
+    VALUES (d, b4d, 'ZZL 305', 6, S0, 2, 'CURRICULUM');
+    -- b4f's deferment is in force, its return a month away (not over): the course it set aside the session before is not due, and b4f is
+    -- not suggested
+    INSERT INTO people.deferment (reference, student_id, kind, session, reason_code, state, verify_code, return_on)
+    VALUES ('DEF-9802-00017', b4f, 'SESSION', S0, rc, 'ACTIVE', 'abcdef012345678917', current_date + 30) RETURNING id INTO d;
+    INSERT INTO people.deferred_course (deferment_id, student_id, course_code, units, original_session, original_semester, source)
+    VALUES (d, b4f, 'ZZL 305', 6, S0, 2, 'CURRICULUM');
+    m9 := m9 || ' | not over ' || registration.siwes_in_reach(b4f, S);
+    -- b4e's portal deferment set no SIWES course aside: suggested, with the deferment's reference (b4d, whose course is in reach, is not)
+    INSERT INTO people.deferment (reference, student_id, kind, session, reason_code, state, verify_code)
+    VALUES ('DEF-9802-00015', b4e, 'SESSION', S0, rc, 'COMPLETED', 'abcdef012345678915');
+    m9 := m9 || ' | after ' || registration.siwes_in_reach(b4d, S) || ' ' || registration.siwes_area(b4d) || ' '
+        || (SELECT string_agg(x.course_code || ':' || x.why, ',') FROM registration.siwes_reach(b4d, S) x)
+        || ' | suggested ' || coalesce((SELECT string_agg((x->>'matricNo') || ':' || (x->'course'->>'code') || ':' || coalesce(x->>'deferments', '-'), ',' ORDER BY x->>'matricNo')
+                                          FROM jsonb_array_elements(registration.siwes_allowance_candidates(S)) x WHERE x->>'programmeCode' = p_b), 'none');
+
+    RAISE EXCEPTION 'the V802 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V802 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V802 P1: the level a programme takes a SIWES course at is the level its structure carries it at (300 or above; the course''s own where the structure does not carry it), none below 300 Level; Set course below 300 Level is refused SIWES_COURSE_LEVEL',
+      coalesce(m1 = 'level 400,-,-,300,400 | set SIWES_COURSE_LEVEL,SIWES_COURSE_LEVEL | rows 0', false), coalesce(m1, '-'));
+  PERFORM pg_temp.assert('V802 P2: a programme whose 400 Level Second Semester holds its SIWES course alone has it written down at 400 Level as it is added; one whose SIWES course sits beside required courses (Radiography''s shape) has it only shown (found, at 400, with the other required load), never elsewhere; a programme not taking part offers the levels its structure carries SIWES at',
+      coalesce(m2 = 'written C98021 every ZZL 402 STRUCTURE@400, C98024 every ZZL 302 STRUCTURE@300'
+                    || ' | C98021 level 400 attachment true other 0/0 course ZZL 402@400 found -@- elsewhere -'
+                    || ' | C98022 level 400 attachment false other 1/3 course -@- found ZZL 416@400 elsewhere -'
+                    || ' | candidate [300, 500] true', false), coalesce(m2, '-'));
+  PERFORM pg_temp.assert('V802 P3: SIWES binds a configured programme''s students at the level it takes SIWES at, and no other (NOT_SIWES_LEVEL): LA''s at 400, L3''s at 300; the page reads SEMESTER with the student''s and the programme''s level; LR''s cohort at 400 waits for its course (unreached at 400) and is charged on Course Registration meanwhile; the roster and the period read the levels',
+      coalesce(m3 = 'A4 true - SEMESTER 400 400 | A3 false NOT_SIWES_LEVEL 400 | T3 true T4 false NOT_SIWES_LEVEL'
+                    || ' | R4 false NO_COURSE COURSE'
+                    || ' | roster MOAU/ZSL/98/0201:400:true,MOAU/ZSL/98/0203:400:false,MOAU/ZSL/98/0204:400:false,MOAU/ZSL/98/0209:300:true'
+                    || ' | unmapped C98022:1 | unreached C98022@400:1 | period [300, 400] false', false), coalesce(m3, '-'));
+  PERFORM pg_temp.assert('V802 P4: one programme''s curricula at two levels (CCMAS at 300, BMAS at 400) are both bound in one session, each at its own level, neither at the other''s',
+      coalesce(m4 = 'rows BMAS ZZL 440@400, CCMAS ZZL 390@300 | bound M3B:false,M3C:true,M4B:true,M4C:false | levels 300/400', false), coalesce(m4, '-'));
+  PERFORM pg_temp.assert('V802 P5: the SIWES registration at 400 Level is made at the student''s level — the course registration and the SIWES registration at 400, the Second Semester, approved on the fee (AUTO), the course''s units, the unit rule SIWES at exactly them',
+      coalesce(m5 = 'registered ZZL 402 400/2 APPROVED | registration 400/2 APPROVED AUTO | entry ZZL 402 8 APPROVED | rule SIWES 8-8', false), coalesce(m5, '-'));
+  PERFORM pg_temp.assert('V802 P6: a programme''s SIWES course is never moved to another level under a student registered on it (SIWES_COURSE_LEVEL_IN_USE); a course of the same level takes its place (set on the desk), and the registered student stays bound',
+      coalesce(m6 = 'SIWES_COURSE_LEVEL_IN_USE ZZL 402@400 | ok ZZL 403@400 SET | A4 still true', false), coalesce(m6, '-'));
+  PERFORM pg_temp.assert('V802 P6b: no desk write moves the SIWES level of a student who has paid, through another curriculum''s row either — the BMAS row taken away (its student would read the 300 Level row) and a CCMAS row at 400 (its student would leave the 300 Level row) are both refused SIWES_COURSE_LEVEL_IN_USE, the rows and the bindings as they were',
+      coalesce(m6b = 'X4 400 true X3C 300 true | del SIWES_COURSE_LEVEL_IN_USE | ins SIWES_COURSE_LEVEL_IN_USE | rows every ZZL 360@300, BMAS ZZL 460@400, CCMAS ZZL 360@300 | X4 true X3C true', false), coalesce(m6b, '-'));
+  PERFORM pg_temp.assert('V802 P7: SIWES already passed is a pass at the student''s level — the programme''s own 400 Level course passed (ALREADY_PASSED), never another curriculum''s course at 300 Level (the BMAS student who passed the CCMAS 300 Level course is bound at 400)',
+      coalesce(m7 = 'A4P true ALREADY_PASSED | M4B false true', false), coalesce(m7, '-'));
+  PERFORM pg_temp.assert('V802 P8: a student a session behind (a deferment fee on the old portal, the SIWES course below their level, held nowhere) is out of reach (cannot pay; SIWES_NOT_IN_REACH) and suggested; only the Academic Office includes them, with why, for a SIWES course of their programme — not a CCE student, not one SIWES binds, not one whose course is in reach already',
+      coalesce(m8 = 'before false false false SIWES_NOT_IN_REACH | suggested MOAU/ZSL/98/0211:ZZL 305@300:9924/9925'
+                    || ' | refused SIWES_OFFICE,SIWES_ALLOW_REASON,SIWES_ALLOW_COURSE,SIWES_ALLOW_STUDENT,'
+                    || 'SIWES_ALLOW_NOT_NEEDED: SIWES binds the student''s Second Semester of 9925/9926,SIWES_ALLOW_LEVEL,'
+                    || 'SIWES_ALLOW_LEVEL,SIWES_ALLOW_SESSION,SIWES_ALLOW_PASSED', false), coalesce(m8, '-'));
+  PERFORM pg_temp.assert('V802 P8: included, the course is in reach (ALLOWED, at its level), the student may pay on the page (COURSE), is no longer suggested and is listed; unpaid the course is refused SIWES_UNPAID, paid it is accepted and stands on the payment; the same inclusion again changes nothing',
+      coalesce(m8b = 'included true ZZL 305:ALLOWED:300 true true true COURSE true | suggested none | listed MOAU/ZSL/98/0211:ZZL 305:false:false'
+                     || ' | unpaid SIWES_UNPAID | paid ok ZZL-V802-B4', false), coalesce(m8b, '-'));
+  PERFORM pg_temp.assert('V802 P8: an inclusion ends with why, never deleted (ending it again refused); the registered course stands, held; a student with no deferment on record is not suggested and is included all the same',
+      coalesce(m8c = 'SIWES_ALLOW_REASON ok SIWES_ALLOW_ENDED | true Registered the course | entry REGISTERED ZZL 305:HELD | b4n false ok true', false), coalesce(m8c, '-'));
+  PERFORM pg_temp.assert('V802 P9: a SIWES course a portal deferment set aside is in reach on its own (DEFERRED: the page in the menu, the fee payable) and that student is not suggested; one whose portal deferment set none aside is suggested, with the deferment''s reference',
+      coalesce(m9 = 'before false false | not over false | after true true ZZL 305:DEFERRED | suggested MOAU/ZSL/98/0215:ZZL 305:DEF-9802-00015', false), coalesce(m9, '-'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

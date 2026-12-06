@@ -5,7 +5,11 @@
  *  V777 (the user's word of 22 November 2026, "yes charge every siwes course"): every SIWES course carries the fee, paid once a session
  *  before the student registers any of them, whatever the programme, level or semester. Two shapes of the student's page: SEMESTER
  *  (V752's: the Second Semester of a programme SIWES binds is the SIWES course alone, registered on the SIWES page) and COURSE (a SIWES
- *  course among the student's ordinary courses: the fee is paid on the SIWES page, the course is registered on Course Registration). */
+ *  course among the student's ordinary courses: the fee is paid on the SIWES page, the course is registered on Course Registration).
+ *  V802 (the University's word of 6 December 2026): SIWES binds a configured programme's students at the level the programme takes it —
+ *  300, 400 or 500 Level, the level of its SIWES course for the student's curriculum — in the Second Semester still; nothing here says
+ *  "300 Level" of a programme whose level the answer does not carry. And the Academic Office includes a student a session behind (a
+ *  deferment, a step down) for a SIWES course below their level: the course is then theirs to pay for and register. */
 import { dayWord, naira, num, type Money } from "./summer.ts";
 import { shownCode } from "./course-code.ts";
 
@@ -27,23 +31,29 @@ export interface SiwesPeriod {
   durationMonths: number | null;
   /** who last set it: the office (the period's own JSON) and the person's name (the desk's config adds it); never a person's id */
   note?: string | null; setAt?: string | null; setOffice?: string | null; setByName?: string | null;
+  /** V802: the semester SIWES binds (2), and the levels the session's configured programmes take SIWES at — each programme's own, on
+   *  its SIWES course (V752's one `level` of the session is gone). Absent from an older answer */
+  semester?: number | null; levels?: number[] | null;
 }
 
 export interface SiwesCourse {
   id?: string | null; code: string; title: string | null; units: number | null;
   /** K25: the course's state in the catalogue (LIVE; BOARD or SENATE, not yet live; ENDED), as the desk's configuration sends it */
   state?: "LIVE" | "BOARD" | "SENATE" | "ENDED" | string | null;
+  /** V802: the level the programme takes the course at (its structure's, else the course's own), as the desk's configuration sends it */
+  level?: number | null;
 }
 
 /** V777: a SIWES course that is the student's, as GET /me/siwes lists them (registration.siwes_reach): each with its own level and
  *  semester, and why it is theirs — HELD (on a registration of the session), CARRYOVER (failed, owed), STRUCTURE (their programme's
- *  structure at their level). `passed`: a published pass of an earlier session — neither owed nor asked for. `registrationStatus`: the
+ *  structure at their level); V802: DEFERRED (a deferment on the portal set it aside) and ALLOWED (the Academic Office included the
+ *  student for it). `passed`: a published pass of an earlier session — neither owed nor asked for. `registrationStatus`: the
  *  status of the registration that holds the course (DRAFT, RETURNED, SUBMITTED, APPROVED or LOCKED), null when none holds it (a course
  *  owed or in the structure), absent from an older answer — read there as before: registered */
 export interface SiwesOwnCourse {
   code: string; title?: string | null; units?: number | null; level?: number | null; semester?: number | null;
   basis?: string | null; state?: string | null;
-  why?: "HELD" | "CARRYOVER" | "STRUCTURE" | string | null;
+  why?: "HELD" | "CARRYOVER" | "STRUCTURE" | "DEFERRED" | "ALLOWED" | string | null;
   held?: boolean | null; passed?: boolean | null;
   registrationStatus?: "DRAFT" | "RETURNED" | "SUBMITTED" | "APPROVED" | "LOCKED" | string | null;
 }
@@ -69,7 +79,10 @@ export interface MySiwes {
   canPay?: boolean | null;
   reasons: string[];
   session: string | null;
+  /** the student's level in the session (mode SEMESTER); null for mode COURSE */
   level: number | null;
+  /** V802: the level the student's programme takes SIWES at, for their curriculum (300, 400 or 500); absent from an older answer */
+  siwesLevel?: number | null;
   /** the SIWES semester's number (2): null for mode COURSE, where each course carries its own */
   semester: number | null;
   programme: { code: string; name: string } | null;
@@ -153,13 +166,17 @@ export const REASON_WORD: Record<string, string> = {
   NOT_UNDERGRADUATE: "SIWES registration is for undergraduate students; postgraduate programmes are not part of it.",
   CCE: "Students of the Centre for Continuing Education are not part of SIWES registration.",
   NOT_IN_STUDY: "Your record is not active.",
+  // V802: SIWES binds at the level the programme takes it (reasonWord names it when the answer carries it); NOT_300_LEVEL is an older answer's
+  NOT_SIWES_LEVEL: "SIWES registration is for students at the level your programme takes it, in the Second Semester.",
   NOT_300_LEVEL: "SIWES registration is for 300 Level students, in the Second Semester.",
   NOT_CONFIGURED: "Your programme is not among those taking SIWES this session.",
   NO_PERIOD: "The Academic Office has not opened SIWES registration for this session.",
   NO_COURSE: "No SIWES course is set for your programme yet; the Academic Office sets it.",
   ALREADY_PASSED: "You have already passed your SIWES course.",
-  // V777: a student the fee is asked of in principle (an undergraduate in study) who has no SIWES course to pay for
-  NO_SIWES_COURSE: "Your programme carries no SIWES course at your level, and you hold or owe none: no SIWES fee is asked of you.",
+  // V777: a student the fee is asked of in principle (an undergraduate in study) who has no SIWES course to pay for; V802: a student a
+  // session behind whose SIWES course lies below their level is included by the Academic Office — said, so they know whom to ask
+  NO_SIWES_COURSE: "Your programme carries no SIWES course at your level, and you hold or owe none: no SIWES fee is asked of you. "
+    + "If your SIWES course lies below your level (after a deferment or a step down), ask the Academic Office to include you.",
 };
 
 /** the same reasons, short, for the desk's lists */
@@ -167,6 +184,7 @@ export const REASON_SHORT: Record<string, string> = {
   NOT_UNDERGRADUATE: "Not undergraduate",
   CCE: "CCE",
   NOT_IN_STUDY: "Not in study",
+  NOT_SIWES_LEVEL: "Not at the SIWES level",
   NOT_300_LEVEL: "Not 300 Level",
   NOT_CONFIGURED: "Programme not taking SIWES",
   NO_PERIOD: "No SIWES period",
@@ -175,14 +193,16 @@ export const REASON_SHORT: Record<string, string> = {
   NO_SIWES_COURSE: "No SIWES course at the level",
 };
 
-export function reasonWord(code: string): string {
+/** a reason in the student's words; V802: NOT_SIWES_LEVEL names the level their programme takes SIWES at, where the answer carries it */
+export function reasonWord(code: string, siwesLevel?: number | null): string {
+  if (code === "NOT_SIWES_LEVEL" && siwesLevel != null) return `SIWES registration is for your programme's ${siwesLevel} Level students, in the Second Semester.`;
   return REASON_WORD[code] ?? code.replaceAll("_", " ").toLowerCase();
 }
 
 /** V777: the reasons of the bound shape that speak of the Academic Office's configuration (the programme taking part, the period, the
- *  course set, the 300 Level) say nothing true of a student whose programme simply carries no SIWES course at their level: beside
- *  NO_SIWES_COURSE they are left out, so the student is told the one reason that stands */
-const CONFIGURATION = new Set(["NOT_300_LEVEL", "NOT_CONFIGURED", "NO_PERIOD", "NO_COURSE"]);
+ *  course set, the level SIWES binds at) say nothing true of a student whose programme simply carries no SIWES course at their level:
+ *  beside NO_SIWES_COURSE they are left out, so the student is told the one reason that stands */
+const CONFIGURATION = new Set(["NOT_SIWES_LEVEL", "NOT_300_LEVEL", "NOT_CONFIGURED", "NO_PERIOD", "NO_COURSE"]);
 
 /** the reasons to say: all of them, but beside NO_SIWES_COURSE not those of the configuration */
 export function reasonsToSay(codes: string[] | null | undefined): string[] {
@@ -190,15 +210,16 @@ export function reasonsToSay(codes: string[] | null | undefined): string[] {
   return all.includes("NO_SIWES_COURSE") ? all.filter((r) => !CONFIGURATION.has(r)) : all;
 }
 
-export function reasonWords(codes: string[] | null | undefined): string[] {
-  return reasonsToSay(codes).map(reasonWord);
+export function reasonWords(codes: string[] | null | undefined, siwesLevel?: number | null): string[] {
+  return reasonsToSay(codes).map((c) => reasonWord(c, siwesLevel));
 }
 
 /** the reasons that leave a student outside SIWES altogether, as registration.siwes_applies reads them: with none of them, the SIWES
  *  rule binds the student's Second Semester whether or not they can register yet. NOT_IN_STUDY is one (K22: siwes_applies binds only
  *  a student in study, ACTIVE or PROBATION, by the roster's and the eligibility's own test); so is ALREADY_PASSED (a student who passed
- *  SIWES registers the Second Semester as before). V777: and NO_SIWES_COURSE (nothing to pay for) */
-const OUTSIDE = new Set(["NOT_UNDERGRADUATE", "CCE", "NOT_IN_STUDY", "NOT_300_LEVEL", "NOT_CONFIGURED", "NO_PERIOD", "ALREADY_PASSED", "NO_SIWES_COURSE"]);
+ *  SIWES registers the Second Semester as before). V777: and NO_SIWES_COURSE (nothing to pay for). V802: NOT_SIWES_LEVEL in place of
+ *  NOT_300_LEVEL (kept for an older answer) */
+const OUTSIDE = new Set(["NOT_UNDERGRADUATE", "CCE", "NOT_IN_STUDY", "NOT_SIWES_LEVEL", "NOT_300_LEVEL", "NOT_CONFIGURED", "NO_PERIOD", "ALREADY_PASSED", "NO_SIWES_COURSE"]);
 
 /** V777: whether the student's page is the COURSE shape — a SIWES course among their ordinary courses, the fee paid first */
 export function isCourseMode(e: Pick<MySiwes, "mode"> | null | undefined): boolean {
@@ -213,6 +234,26 @@ export function siwesApplies(e: Pick<MySiwes, "eligible" | "reasons" | "registra
   if (typeof e.applies === "boolean") return e.applies;
   if (e.eligible || e.registration) return true;
   return !(e.reasons ?? []).some((r) => OUTSIDE.has(r));
+}
+
+/** V802: the level the student's programme takes SIWES at (for their curriculum): the server's `siwesLevel`; from an older answer, the
+ *  student's own level where SIWES binds them (a student the rule binds is at that level, by the rule); null otherwise — never a level
+ *  made up */
+export function siwesLevelOf(d: Pick<MySiwes, "siwesLevel" | "level" | "eligible" | "reasons" | "registration" | "applies" | "mode"> | null | undefined): number | null {
+  if (!d) return null;
+  if (d.siwesLevel != null) return d.siwesLevel;
+  return siwesApplies(d) && d.level != null ? d.level : null;
+}
+
+/** V802: where SIWES binds — "400 Level, Second Semester" (the separator given) — or "Second Semester" alone where the level is not known */
+export function siwesSlotWords(level: number | null | undefined, sep = ", "): string {
+  return level != null ? `${level} Level${sep}Second Semester` : "Second Semester";
+}
+
+/** V802: levels in words, once each and in order — "400 Level", "300 and 400 Level", "300, 400 and 500 Level"; empty with none */
+export function levelsWords(levels: (number | null | undefined)[] | null | undefined): string {
+  const all = [...new Set((levels ?? []).filter((l): l is number => typeof l === "number"))].sort((a, b) => a - b);
+  return all.length ? `${listed(all.map(String))} Level` : "";
 }
 
 /** what a SIWES student with ordinary Second Semester courses on the registration does: the student's own drop door takes any course
@@ -404,6 +445,22 @@ export function ownCourseLine(c: SiwesOwnCourse): string {
   return [courseWords({ code: shownCode(c.code), title: c.title ?? null, units: c.units ?? null }), courseWhere(c, " · ")].filter(Boolean).join(" · ");
 }
 
+/** why a SIWES course is the student's, in their words (registration.siwes_reach's `why`); V802: DEFERRED and ALLOWED */
+export const OWN_COURSE_WHY: Record<string, string> = {
+  HELD: "On your registration",
+  CARRYOVER: "Owed: a carry-over",
+  STRUCTURE: "In your programme's structure at your level",
+  DEFERRED: "Set aside by your deferment",
+  ALLOWED: "Included by the Academic Office",
+};
+
+/** the words of why a course not yet on the student's registration is theirs; nothing for a held course (where it stands is said
+ *  instead), an answer that does not say, or a why not known here (never the code itself) */
+export function ownCourseWhy(c: Pick<SiwesOwnCourse, "why" | "held">): string {
+  if (c.held === true || !c.why || c.why === "HELD") return "";
+  return OWN_COURSE_WHY[c.why] ?? "";
+}
+
 /** the semesters the courses are taught in, once each, in order: where the student registers them on Course Registration */
 export function courseSemesters(cs: SiwesOwnCourse[]): number[] {
   return [...new Set(cs.map((c) => c.semester).filter((s): s is number => typeof s === "number"))].sort((a, b) => a - b);
@@ -497,25 +554,39 @@ export function periodWords(p: Pick<SiwesPeriod, "state"> | null | undefined, op
   return PERIOD_WORD[p.state] ?? [p.state, "grey"];
 }
 
-/** whether the period holds the programmes listed on the desk to SIWES alone in their 300 Level Second Semester: only a period that has
- *  been opened (registration.siwes_applies reads no draft, and none that is not set) */
+/** whether the period holds the programmes listed on the desk to SIWES alone in their Second Semester (V802: at the level each takes
+ *  SIWES): only a period that has been opened (registration.siwes_applies reads no draft, and none that is not set) */
 export function periodHolds(p: Pick<SiwesPeriod, "state"> | null | undefined): boolean {
   return !!p && p.state !== "DRAFT";
 }
 
-/** the desk's first panel's row on what the listed programmes are held to: said as a fact only once the period is opened; while it is a
- *  draft (or not set) nobody is held, and the students of those programmes pay and register as every other student does */
-export function heldToSiwesRow(p: Pick<SiwesPeriod, "state"> | null | undefined): [string, string] {
-  return periodHolds(p)
-    ? ["Held to SIWES alone", "300 Level · Second Semester of the programmes below"]
-    : ["Held to SIWES alone", "Nobody yet: once the period is opened, the 300 Level · Second Semester of the programmes below. Until then their students pay the SIWES fee and register the course on Course Registration, like every other student."];
+/** V802: the semester the listed programmes are held to, by the levels the period says they take SIWES at: one level, "400 Level ·
+ *  Second Semester of the programmes below"; several or none known, each programme at its own level */
+function heldWhereWords(levels: number[] | null | undefined): string {
+  const all = [...new Set(levels ?? [])];
+  if (all.length === 1) return `${all[0]} Level · Second Semester of the programmes below`;
+  const lw = levelsWords(all);
+  return `Second Semester of the programmes below, each at the level it takes SIWES${lw ? ` (${lw})` : ""}`;
 }
 
-/** the question asked before a programme is taken out of SIWES for a session: what it ends is said only where it is in force */
-export function removeProgrammeWords(name: string, code: string, session: string, p: Pick<SiwesPeriod, "state"> | null | undefined): string {
+/** the desk's first panel's row on what the listed programmes are held to: said as a fact only once the period is opened; while it is a
+ *  draft (or not set) nobody is held, and the students of those programmes pay and register as every other student does. V802: the
+ *  level is each programme's (the period's `levels`), never 300 made up */
+export function heldToSiwesRow(p: Pick<SiwesPeriod, "state" | "levels"> | null | undefined): [string, string] {
+  const where = heldWhereWords(p?.levels);
+  return periodHolds(p)
+    ? ["Held to SIWES alone", where]
+    : ["Held to SIWES alone", `Nobody yet: once the period is opened, the ${where}. Until then their students pay the SIWES fee and register the course on Course Registration, like every other student.`];
+}
+
+/** the question asked before a programme is taken out of SIWES for a session: what it ends is said only where it is in force. V802:
+ *  `levels`, the levels the programme takes SIWES at (programmeLevels); with none known, its students at that level */
+export function removeProgrammeWords(name: string, code: string, session: string, p: Pick<SiwesPeriod, "state"> | null | undefined, levels?: number[] | null): string {
   const fee = "they register the Second Semester as before, and still pay the SIWES fee when they register a SIWES course.";
+  const lw = levelsWords(levels);
+  const who = lw ? `Its ${lw} students` : "Its students at the level it takes SIWES";
   return `Take ${name} (${code}) out of SIWES for ${session}? `
-    + (periodHolds(p) ? `Its 300 Level students are then no longer held to the SIWES course alone: ${fee}` : `Its 300 Level students will not be held to the SIWES course alone when the period is opened: ${fee}`);
+    + (periodHolds(p) ? `${who} are then no longer held to the SIWES course alone: ${fee}` : `${who} will not be held to the SIWES course alone when the period is opened: ${fee}`);
 }
 
 /** whether the desk shows its Unpaid courses tab: the list was read, or its read failed for a reason other than a refusal (403: the
@@ -603,13 +674,15 @@ function courseTiles(d: MySiwes): [string, string, string][] {
 
 /** the SIWES page's tiles — [label, value, sub] — by where the student stands (v4-2). On ELSEWHERE, the student's own SIWES sessions and
  *  nothing owed for the session shown: never this session's fee or training as theirs. A student SIWES does not bind this session, who
- *  has paid and registered nothing in it, owes nothing for it (a draft period binds nobody) */
+ *  has paid and registered nothing in it, owes nothing for it (a draft period binds nobody). V802: the level is the one the student's
+ *  programme takes SIWES at (siwesLevelOf), the Second Semester alone where it is not known */
 export function siwesTiles(d: MySiwes, step: SiwesStep): [string, string, string][] {
   const s = d.session ?? "this session";
   if (isCourseMode(d)) return courseTiles(d);
+  const slot = siwesSlotWords(siwesLevelOf(d), " · ");
   if (step === "ELSEWHERE") {
     return [
-      ["Your SIWES", siwesElsewhere(d).map((h) => h.session).join(", ") || "—", "300 Level · Second Semester"],
+      ["Your SIWES", siwesElsewhere(d).map((h) => h.session).join(", ") || "—", slot],
       ["You", "Not this session", `SIWES is not part of your ${s} registration`],
       ["SIWES fee", "Nothing owed", `for ${s}`],
     ];
@@ -617,9 +690,9 @@ export function siwesTiles(d: MySiwes, step: SiwesStep): [string, string, string
   const owes = !!d.paid || !!d.registration || siwesApplies(d);
   const months = d.period?.durationMonths;
   return [
-    ["SIWES session", d.session ?? "—", "300 Level · Second Semester"],
+    ["SIWES session", d.session ?? "—", slot],
     ["You", d.registration ? "Registered" : step === "UNDONE" ? "SIWES undone" : d.eligible ? "Eligible" : d.paid ? "Paid" : "Not eligible",
-      d.eligible || d.registration ? (d.programme?.name ?? "") : reasonWords(d.reasons)[0] ?? ""],
+      d.eligible || d.registration ? (d.programme?.name ?? "") : reasonWords(d.reasons, d.siwesLevel)[0] ?? ""],
     ["SIWES fee", d.paid ? "Paid" : !owes ? "Nothing owed" : d.fee?.state === "PUBLISHED" ? naira(d.fee.amount) : "—",
       d.paid ? `${naira(d.paid.amount)} · ${dateWord(d.paid.at)}` : !owes ? ((d.reasons ?? []).includes("NO_PERIOD") ? `No SIWES registration is open for ${s}` : `SIWES is not yours in ${s}`)
         : d.fee?.state === "PUBLISHED" ? "Not paid" : "Not published yet"],
@@ -758,19 +831,19 @@ export function siwesNext(d: MySiwes, today: string = lagosToday()): SiwesNext {
   // V777: a student whose programme carries no SIWES course at their level, and who holds or owes none, has nothing to pay for, whatever
   // the period says: told the one reason that stands, never "not set for this session"
   if (!d.paid && (d.reasons ?? []).includes("NO_SIWES_COURSE")) {
-    return { ...base, step: "NOT_ELIGIBLE", tone: "info", title: "No SIWES fee is asked of you", words: reasonWords(d.reasons).join(" ") };
+    return { ...base, step: "NOT_ELIGIBLE", tone: "info", title: "No SIWES fee is asked of you", words: reasonWords(d.reasons, d.siwesLevel).join(" ") };
   }
   if (!d.period && !d.paid) {
     return { ...base, step: "NO_PERIOD", tone: "info", title: "SIWES registration is not set for this session", words: REASON_WORD.NO_PERIOD };
   }
   if (!d.paid && !d.eligible) {
-    return { ...base, step: "NOT_ELIGIBLE", tone: "bad", title: "You are not in SIWES registration", words: reasonWords(d.reasons).join(" ") || "You are not eligible for SIWES registration this session." };
+    return { ...base, step: "NOT_ELIGIBLE", tone: "bad", title: "You are not in SIWES registration", words: reasonWords(d.reasons, d.siwesLevel).join(" ") || "You are not eligible for SIWES registration this session." };
   }
   if (d.paid) {
     const receipt = portalPaid;
     if (!d.eligible) {
       return { ...base, step: "PAID_NOT_ELIGIBLE", tone: "bad", receipt, title: "Your SIWES fee is paid, but you cannot register now",
-        words: `${reasonWords(d.reasons).join(" ")} The payment is kept; ask the Academic Office.`.trim() };
+        words: `${reasonWords(d.reasons, d.siwesLevel).join(" ")} The payment is kept; ask the Academic Office.`.trim() };
     }
     if (!d.registrationOpen) {
       const w = d.period ? windowWords(d.period, today) : { step: "CLOSED" as const, title: "SIWES registration is closed" };
@@ -829,30 +902,33 @@ export function siwesFormRows(d: Pick<MySiwes, "period" | "paid"> | null | undef
 
 /** V776: how a programme (or one curriculum of it) came by its SIWES course, as registration.siwes_course_source names it: SET on the
  *  desk; else written down from the catalogue by one of the desk's own acts (a programme added, a course added to the SIWES courses),
- *  only where the programme's 300 Level Second Semester is the SIWES semester — a SIWES course the programme's own 300 Level
- *  STRUCTURE carries (DEPARTMENT: the one SIWES course of its department, of an older answer). A written-down course stands as a set
- *  one does. Absent where there is no course, and from an older answer */
+ *  only where the programme's Second Semester is the SIWES semester at the level it takes SIWES (V802: 300 Level or above) — a SIWES
+ *  course the programme's own STRUCTURE carries (DEPARTMENT: the one SIWES course of its department, of an older answer). A
+ *  written-down course stands as a set one does. Absent where there is no course, and from an older answer */
 export type SiwesCourseSource = "SET" | "STRUCTURE" | "DEPARTMENT";
 
-/** V776: a SIWES course the programme's own structure carries outside the Second Semester of 300 Level — the semester the desk sets a
- *  course for and SIWES holds alone. V777: it carries the SIWES fee all the same; its students pay it when they register the course,
- *  on Course Registration. `semester`: FIRST, SECOND or BOTH, as registration.siwes_courses_elsewhere names it */
+/** V776: a SIWES course the programme's own structure carries where the desk does not bind — V802: in the First Semester, or below 300
+ *  Level (a Second Semester course of 400 or 500 Level is one the desk sets). V777: it carries the SIWES fee all the same; its students
+ *  pay it when they register the course, on Course Registration. `semester`: FIRST, SECOND or BOTH, as registration.siwes_courses_elsewhere
+ *  names it */
 export interface SiwesElsewhere { code: string; title?: string | null; level?: number | null; semester?: "FIRST" | "SECOND" | "BOTH" | string | null }
 
-/** V776: what a programme's 300 Level Second Semester is (registration.siwes_semester_load): `attachment`, the SIWES semester — the
- *  SIWES course alone, no other required course; otherwise `otherRequired`, the required courses (Core, GST) it carries besides SIWES,
- *  which students bound to SIWES could no longer register. Absent from an older answer (nothing is then said of the semester) */
-export interface SiwesSemesterLoad { attachment?: boolean | null; otherRequired?: { courses?: number | null; units?: number | null } | null }
+/** V776: what a programme's Second Semester is at the level it takes SIWES (registration.siwes_semester_load; V802: `level`, that level):
+ *  `attachment`, the SIWES semester — the SIWES course alone, no other required course; otherwise `otherRequired`, the required courses
+ *  (Core, GST) it carries besides SIWES, which students bound to SIWES could no longer register. Absent from an older answer (nothing is
+ *  then said of the semester) */
+export interface SiwesSemesterLoad { level?: number | null; attachment?: boolean | null; otherRequired?: { courses?: number | null; units?: number | null } | null }
 
 /** V776: what the catalogue offers where no SIWES course is set or written down yet (the API leaves a key with nothing in it out):
  *  `found`, the one course the catalogue now gives — setting it takes it — and `choices`, every candidate (several of equal standing
- *  and no `found`: the Academic Office says which); `elsewhere`, the SIWES courses the programme carries outside the Second Semester of
- *  300 Level (V777: charged all the same, its students pay when they register them on Course Registration). `found` also comes beside a course written down from the catalogue (source STRUCTURE) when the catalogue would now give
- *  another, or the course has ended; a course set on the desk never has one */
+ *  and no `found`: the Academic Office says which; V802: each with the level the programme takes it at); `elsewhere`, the SIWES courses
+ *  the programme carries in the First Semester or below 300 Level (V777: charged all the same, its students pay when they register them
+ *  on Course Registration). `found` also comes beside a course written down from the catalogue (source STRUCTURE) when the catalogue
+ *  would now give another, or the course has ended; a course set on the desk never has one */
 export interface SiwesCourseOffer { found?: SiwesCourse | null; choices?: SiwesCourse[] | null; elsewhere?: SiwesElsewhere[] | null }
 
-/** a curriculum of a programme taking SIWES (one its 300 Level students hold, or one a course is written down for; none: the row
- *  written down for every curriculum, which the API sends without the key) */
+/** a curriculum of a programme taking SIWES (one its students at the SIWES level hold, or one a course is written down for; none: the
+ *  row written down for every curriculum, which the API sends without the key) */
 export interface SiwesConfigCurriculum extends SiwesCourseOffer {
   curriculum?: string | null;
   /** a course is written down (set, or recognised) for this very curriculum: false where the course read is the one written down for
@@ -860,6 +936,9 @@ export interface SiwesConfigCurriculum extends SiwesCourseOffer {
   mapped?: boolean | null;
   course?: SiwesCourse | null;
   source?: SiwesCourseSource | string | null;
+  /** V802: the level the curriculum takes SIWES at, and what binding holds there */
+  level?: number | null;
+  load?: SiwesSemesterLoad | null;
 }
 
 export interface SiwesConfigProgramme extends SiwesCourseOffer, SiwesSemesterLoad {
@@ -885,7 +964,8 @@ export interface SiwesCatalogueCourse {
   /** on the SIWES courses (the catalogue's marker). False: listed only because it is set as a programme's SIWES course on the desk —
    *  it is not on the SIWES courses, and is not taken off them. Absent from an older answer, which listed marked courses alone */
   marked?: boolean | null;
-  /** 300 Level, Second Semester, not ended: a programme can come by it without it being set */
+  /** a Second Semester course not ended, of 300 Level or above (V802; 300 Level alone before): a programme can come by it without it
+   *  being set */
   recognised?: boolean | null;
   /** the programmes whose structure carries it, and the level each carries it at */
   programmes?: { code: string; name?: string | null; level?: number | null }[] | null;
@@ -897,23 +977,29 @@ export interface SiwesCatalogueCourse {
   attachmentFor?: SiwesAttachment[] | null;
 }
 
-export interface SiwesCourseSetFor { code: string; curriculum?: string | null; source?: SiwesCourseSource | string | null }
+/** V802: `level`, the level the programme takes the course at */
+export interface SiwesCourseSetFor { code: string; curriculum?: string | null; source?: SiwesCourseSource | string | null; level?: number | null }
 
 /** a programme's attachment semester: the level, and the semester by its number (1, 2) */
 export interface SiwesAttachment { code: string; name?: string | null; level?: number | null; semester?: number | string | null }
 
-/** V776: 300 Level students of a programme taking SIWES (of one curriculum) whom no live SIWES course reaches. `paid` of them have paid
- *  on the portal or registered: SIWES holds those still, and they cannot register until the course is set; the rest are not bound.
- *  `found` and `choices`: what the catalogue offers the cohort now (SiwesCourseOffer) */
+/** V776: students of a programme taking SIWES (of one curriculum), at the level it takes SIWES (V802: `level`; 300 Level before), whom
+ *  no live SIWES course reaches. `paid` of them have paid on the portal or registered: SIWES holds those still, and they cannot register
+ *  until the course is set; the rest are not bound. `found` and `choices`: what the catalogue offers the cohort now (SiwesCourseOffer) */
 export interface SiwesUnreached extends SiwesCourseOffer {
   programmeCode: string; programme?: string | null; curriculum?: string | null; students?: number | null; paid?: number | null;
+  level?: number | null;
 }
+
+/** a programme that could take SIWES in the session; V802: `levels`, the levels (300 or above) at which its structure carries a Second
+ *  Semester SIWES course, and `attachment`, whether that semester is the SIWES course alone at any of them */
+export interface SiwesCandidate { code: string; name: string; levels?: number[] | null; attachment?: boolean | null }
 
 export interface SiwesConfig {
   session: string;
   period: SiwesPeriod | null;
   programmes: SiwesConfigProgramme[];
-  candidates: { code: string; name: string }[];
+  candidates: SiwesCandidate[];
   fee: { amount: Money; state: string } | null;
   sessions: (string | { name: string })[];
   /** if the API reports the caller's access; otherwise the acting office decides what the screen offers */
@@ -939,14 +1025,15 @@ export function courseStateWord(c: Pick<SiwesCourse, "state"> | null | undefined
 }
 
 /** K25: the desk's warning on a mapped course that is not LIVE in the catalogue: one still before the Board or Senate is registrable but
- *  not yet approved (the 300 Level students registered a live course under V503: check it is the course they take); an ended one is not
- *  registered at all (SIWES_COURSE_MISSING). Null for a live course, or an answer that carries no state */
-export function courseStateWarning(c: Pick<SiwesCourse, "code" | "state"> | null | undefined): string | null {
+ *  not yet approved (the students registered a live course under V503: check it is the course they take); an ended one is not
+ *  registered at all (SIWES_COURSE_MISSING). Null for a live course, or an answer that carries no state. V802: the students are those at
+ *  the level the programme takes the course at, named where the answer carries it */
+export function courseStateWarning(c: Pick<SiwesCourse, "code" | "state" | "level"> | null | undefined): string | null {
   const st = c?.state;
   if (!c || !st || st === "LIVE") return null;
   if (st === "ENDED") return `${c.code} has ended in the catalogue: no student registers it (SIWES_COURSE_MISSING). Set another course.`;
   const where = st === "BOARD" ? "the Board" : st === "SENATE" ? "Senate" : null;
-  return `${c.code} is not yet live in the catalogue${where ? ` (still before ${where})` : ` (${st.toLowerCase()})`}. Check that it is the course the programme's 300 Level students take for SIWES, or set a live course.`;
+  return `${c.code} is not yet live in the catalogue${where ? ` (still before ${where})` : ` (${st.toLowerCase()})`}. Check that it is the course the programme's ${c.level != null ? `${c.level} Level ` : ""}students take for SIWES, or set a live course.`;
 }
 
 /** every mapped course of the session's programmes that is not LIVE, once each programme and curriculum: what the desk warns of */
@@ -975,19 +1062,20 @@ export const COURSE_SOURCE_WORD: Record<string, string> = {
 export const RECOGNISED_STANDS = "A course written down stands until the Academic Office sets another; the catalogue changing later does not move it.";
 
 /** the sentence under the programmes taking SIWES: that the fee is every SIWES course's whether or not its programme is listed here,
- *  what listing a programme does (its 300 Level Second Semester is the SIWES course alone, registered on the SIWES page), how a
- *  programme comes by its course, and that a course once written down stands. Saving the period and adding a programme do not take
- *  every course by themselves: the course is written down only where the programme's Second Semester is the SIWES semester, or when a
- *  course added to the SIWES courses gives a waiting programme its own structure's course; otherwise the row says what is found and
- *  the Academic Office takes it */
+ *  what listing a programme does (its Second Semester, at the level it takes SIWES — V802: 300, 400 or 500 Level, the level of its SIWES
+ *  course — is the SIWES course alone, registered on the SIWES page), how a programme comes by its course, and that a course once
+ *  written down stands. Saving the period and adding a programme do not take every course by themselves: the course is written down
+ *  only where the programme's Second Semester at that level is the SIWES semester, or when a course added to the SIWES courses gives a
+ *  waiting programme its own structure's course; otherwise the row says what is found and the Academic Office takes it */
 export const PROGRAMMES_HINT = "Every SIWES course carries the SIWES registration fee, whether or not its programme is listed here: a student who registers one pays it first, "
-  + "once a session, and registers the course on Course Registration. A programme listed here is also held to SIWES alone in its 300 Level Second Semester, "
-  + "registered on the SIWES page once the period is open; a programme not listed keeps its Second Semester as before. A programme's SIWES course is the one set here. "
-  + "A course its own 300 Level structure carries is written down as its course when the programme is added — only where its Second Semester is the SIWES semester, "
+  + "once a session, and registers the course on Course Registration. A programme listed here is also held to SIWES alone in its Second Semester at the level it takes SIWES "
+  + "(300, 400 or 500 Level, the level of its SIWES course), registered on the SIWES page once the period is open; a programme not listed keeps its Second Semester as before. "
+  + "A programme's SIWES course is the one set here. "
+  + "A course its own structure carries at 300 Level or above is written down as its course when the programme is added — only where its Second Semester at that level is the SIWES semester, "
   + "the SIWES course alone — or when a course is added to the SIWES courses that gives a waiting programme its own structure's course; "
   + "otherwise the row says what the catalogue offers and the Academic Office takes the course. "
   + `${RECOGNISED_STANDS} `
-  + "The course stands for every session, and the students it binds are the programme's 300 Level students of the session, once a SIWES course reaches them.";
+  + "The course stands for every session, and the students it binds are the programme's students at that level in the session, once a SIWES course reaches them.";
 
 /** the words of a course's source; nothing for an answer that carries none, or one not known here (never the code itself) */
 export function courseSourceWords(source: string | null | undefined): string {
@@ -1013,7 +1101,7 @@ export interface SiwesCourseLine {
 const aCourse = (c: SiwesCourse | null | undefined): c is SiwesCourse => !!c && !!c.code;
 
 /** what the catalogue offers, as the answer carries it. Beside no course: the course found, the choices, the SIWES courses carried
- *  outside the Second Semester of 300 Level. Beside a course written down from the catalogue (source other than SET): the course found
+ *  where the desk does not bind (V802: the First Semester, or below 300 Level). Beside a course written down from the catalogue (source other than SET): the course found
  *  when it is another's — a course set on the desk has no such offer, from an older answer too. Nothing from an older answer */
 function offerOf(o: SiwesCourseOffer & { course?: SiwesCourse | null; source?: string | null }): Pick<SiwesCourseLine, "found" | "choices" | "elsewhere"> {
   const found = o.found;
@@ -1032,6 +1120,32 @@ export function programmeCourseLines(p: Pick<SiwesConfigProgramme, "course" | "s
     : [{ curriculum: null, course: p.course ?? null, known: p.course ? courseSourceWords(p.source) : "", ...offerOf(p) }];
 }
 
+/** V802: the levels a programme takes SIWES at, once each and in order: its curricula's (those named), else the programme's own; none
+ *  from an older answer */
+export function programmeLevels(p: Pick<SiwesConfigProgramme, "level" | "curricula"> | null | undefined): number[] {
+  const named = (p?.curricula ?? []).filter((c) => c.curriculum && c.level != null).map((c) => c.level as number);
+  const all = named.length ? named : [p?.level, ...(p?.curricula ?? []).map((c) => c.level)].filter((l): l is number => typeof l === "number");
+  return [...new Set(all)].sort((a, b) => a - b);
+}
+
+/** V802: the level a programme's row shows — "400 Level"; where its curricula take SIWES at different levels, each: "300 Level (CCMAS);
+ *  400 Level (BMAS)"; empty where the answer does not say */
+export function programmeLevelWords(p: Pick<SiwesConfigProgramme, "level" | "curricula"> | null | undefined): string {
+  const levels = programmeLevels(p);
+  if (levels.length < 2) return levelsWords(levels);
+  return (p?.curricula ?? []).filter((c) => c.curriculum && c.level != null)
+    .sort((a, b) => (a.level as number) - (b.level as number) || String(a.curriculum).localeCompare(String(b.curriculum)))
+    .map((c) => `${c.level} Level (${c.curriculum})`).join("; ");
+}
+
+/** V802: what binding holds on a line of a programme's row: the curriculum's own (the answer's curricula[].load), else the programme's;
+ *  null for no programme */
+export function lineLoad(p: SiwesConfigProgramme | null | undefined, curriculum: string | null | undefined): SiwesSemesterLoad | null {
+  if (!p) return null;
+  const own = curriculum ? (p.curricula ?? []).find((c) => c.curriculum === curriculum)?.load : null;
+  return own ?? p;
+}
+
 /** what a row says where no SIWES course is found for the programme (or one of its curricula), and what is done about it: by the
  *  offices that set it, or by a reader who asks the Academic Office */
 export const NO_COURSE_FOUND = "No SIWES course found";
@@ -1047,38 +1161,44 @@ export function noCourseWords(maySet: boolean): string {
   return `${NO_COURSE_FOUND} — ${noCourseAction(maySet)}`;
 }
 
-/** "ZZK 397 SIWES II (6 units)": a course the catalogue offers, by its code, title and units */
-export function offeredCourseWords(c: Pick<SiwesCourse, "code" | "title" | "units">): string {
-  return `${c.code}${c.title ? ` ${c.title}` : ""}${c.units != null ? ` (${c.units} unit${c.units === 1 ? "" : "s"})` : ""}`;
+/** "ZZK 397 SIWES II (6 units)": a course the catalogue offers, by its code, title and units; V802: and the level the programme takes it
+ *  at, where the answer carries it — "PAA 499 Clinical Clerkship (6 units, 400 Level)" (two of several may be taken at two levels) */
+export function offeredCourseWords(c: Pick<SiwesCourse, "code" | "title" | "units" | "level">): string {
+  const bracket = [c.units != null ? `${c.units} unit${c.units === 1 ? "" : "s"}` : null, c.level != null ? `${c.level} Level` : null].filter(Boolean).join(", ");
+  return `${c.code}${c.title ? ` ${c.title}` : ""}${bracket ? ` (${bracket})` : ""}`;
 }
 
-/** the pill of a row whose SIWES course the programme carries outside the Second Semester of 300 Level (V777: not a dead end — its
- *  students pay the fee when they register the course, on Course Registration; nothing is set for it here) */
+/** the pill of a row whose SIWES course the programme carries only where the desk does not bind — V802: in the First Semester, or below
+ *  300 Level (V777: not a dead end — its students pay the fee when they register the course, on Course Registration; nothing is set for
+ *  it here) */
 export const ON_COURSE_REGISTRATION = "Registered on Course Registration";
 
 /** the First Semester (or another) in words where a course is not taught in the Second Semester; nothing for one that is (SECOND, BOTH) */
 const outsideSecond = (semester: string | null | undefined): string => (semester && semester !== "SECOND" && semester !== "BOTH" ? semesterWords(semester) : "");
 
-/** a SIWES course the programme carries outside the Second Semester of 300 Level, by where it stands: "a First Semester course (300
- *  Level)", "a 400 Level course" — a course of another level is that level's, whatever its semester */
+/** a SIWES course the programme carries where the desk does not bind, by where it stands — V802: below 300 Level, "a 200 Level course";
+ *  in the First Semester, "a First Semester course (400 Level)". An answer short of the semester says the level it has; an older answer
+ *  that listed a Second Semester course of another level (before V802 only 300 Level was bound) says that level */
 export function elsewhereWhere(e: Pick<SiwesElsewhere, "level" | "semester">): string {
   const semester = outsideSecond(e.semester);
-  if (e.level != null && e.level !== 300) return `a ${e.level} Level course`;
+  if (e.level != null && e.level < 300) return `a ${e.level} Level course`;
   if (semester) return `a ${semester} course${e.level != null ? ` (${e.level} Level)` : ""}`;
-  return "a course outside the Second Semester of 300 Level";
+  if (e.level != null && !e.semester) return `a course outside the Second Semester (${e.level} Level)`;
+  if (e.level != null) return `a ${e.level} Level course`;
+  return "a course of the First Semester, or below 300 Level";
 }
 
-/** the same inside brackets, for a list of several: "300 Level, First Semester", "400 Level" */
+/** the same inside brackets, for a list of several: "300 Level, First Semester", "200 Level" */
 function elsewhereShort(e: Pick<SiwesElsewhere, "level" | "semester">): string {
   const semester = outsideSecond(e.semester);
-  return [e.level != null ? `${e.level} Level` : null, semester || null].filter(Boolean).join(", ") || "outside the Second Semester of 300 Level";
+  return [e.level != null ? `${e.level} Level` : null, semester || null].filter(Boolean).join(", ") || "First Semester, or below 300 Level";
 }
 
-/** what a programme or cohort with no SIWES course in the Second Semester of 300 Level but one carried elsewhere is told: where that
- *  course stands, and (V777: the University has decided every SIWES course is charged) what happens to its students — they pay the
- *  SIWES fee when they register it, on Course Registration. Plain: no "set it" invitation the database would refuse — Set course is
- *  for the semester SIWES holds alone. `words` and `action` are two sentences, each without its full stop; null with nothing carried
- *  elsewhere */
+/** what a programme or cohort with no SIWES course the desk binds but one carried elsewhere (V802: in the First Semester, or below 300
+ *  Level) is told: where that course stands, and (V777: the University has decided every SIWES course is charged) what happens to its
+ *  students — they pay the SIWES fee when they register it, on Course Registration. Plain: no "set it" invitation the database would
+ *  refuse — Set course is for the semester SIWES holds alone. `words` and `action` are two sentences, each without its full stop; null
+ *  with nothing carried elsewhere */
 export function elsewhereWords(list: SiwesElsewhere[] | null | undefined, most = 3): { words: string; action: string } | null {
   const all = (list ?? []).filter((e) => !!e && !!e.code);
   if (!all.length) return null;
@@ -1094,10 +1214,10 @@ export function elsewhereWords(list: SiwesElsewhere[] | null | undefined, most =
 /** where no SIWES course is written down for a programme, a curriculum or a cohort: what the catalogue offers and what is done.
  *  FOUND, the one course the catalogue now gives (the row offers "Use it" to the offices that set; `action` is what the note under
  *  the table and a reader are told); CHOICES, several and no one of them at the head — never a guess, the Academic Office says
- *  which; ELSEWHERE, nothing at 300 Level in the Second Semester but a SIWES course the programme carries outside it (a First Semester
- *  or 400 Level course: where it stands, and that its students pay the SIWES fee when they register it, on Course Registration —
- *  nothing is invited that the database would refuse: Set course is for the semester SIWES holds alone); NONE, nothing: as before.
- *  An older answer, with none of the keys, is NONE */
+ *  which; ELSEWHERE, no Second Semester SIWES course of 300 Level or above but one the programme carries elsewhere (V802: a First
+ *  Semester course, or one below 300 Level: where it stands, and that its students pay the SIWES fee when they register it, on Course
+ *  Registration — nothing is invited that the database would refuse: Set course is for the semester SIWES holds alone); NONE, nothing:
+ *  as before. An older answer, with none of the keys, is NONE */
 export interface SiwesCourseHint { kind: "FOUND" | "CHOICES" | "ELSEWHERE" | "NONE"; found: SiwesCourse | null; words: string; action: string }
 
 export function courseHint(o: SiwesCourseOffer | null | undefined, maySet: boolean): SiwesCourseHint {
@@ -1118,61 +1238,76 @@ export function courseHint(o: SiwesCourseOffer | null | undefined, maySet: boole
 }
 
 /** a hint as one sentence without its full stop: "Found in the catalogue: … — set it as the programme's course above"; an ELSEWHERE
- *  hint is two sentences, "Its SIWES course … is a 400 Level course. Its students pay the SIWES fee when they register it, on Course Registration" */
+ *  hint is two sentences, "Its SIWES course … is a First Semester course (300 Level). Its students pay the SIWES fee when they register it, on Course Registration" */
 export function courseHintWords(h: Pick<SiwesCourseHint, "words" | "action"> & { kind?: SiwesCourseHint["kind"] }): string {
   return h.kind === "ELSEWHERE" ? `${h.words}. ${h.action}` : `${h.words} — ${h.action}`;
 }
 
-/** what a programme's 300 Level Second Semester is, said where a SIWES course is found and not yet taken: the SIWES semester — its
- *  students register the SIWES course alone — or a semester that also carries required courses, which students bound to SIWES could
- *  no longer register. A sentence without its full stop; empty from an older answer, and where the semester carries no other required
- *  course though it is not the SIWES semester */
-export function secondSemesterWords(p: SiwesSemesterLoad | null | undefined): string {
+/** what a programme's Second Semester is at the level it takes SIWES (V802: "Its 400 Level Second Semester", where the answer carries
+ *  the level), said where a SIWES course is found and not yet taken: the SIWES semester — its students register the SIWES course alone
+ *  — or a semester that also carries required courses, which students bound to SIWES could no longer register. A sentence without its
+ *  full stop; empty from an older answer, where the semester carries no other required course though it is not the SIWES semester, and
+ *  (`at`: the level the course found is taken at) where the course is taken at another level than the one the answer describes */
+export function secondSemesterWords(p: SiwesSemesterLoad | null | undefined, at?: number | null): string {
   if (!p) return "";
-  if (p.attachment === true) return "Its Second Semester is the SIWES semester: students register the SIWES course alone";
+  if (at != null && p.level != null && at !== p.level) return "";
+  const its = `Its ${p.level != null ? `${p.level} Level ` : ""}Second Semester`;
+  if (p.attachment === true) return `${its} is the SIWES semester: students register the SIWES course alone`;
   const n = num(p.otherRequired?.courses);
   if (p.attachment !== false || n <= 0) return "";
   const u = num(p.otherRequired?.units);
-  return `Its Second Semester also carries ${n} required course${n === 1 ? "" : "s"} (${u} unit${u === 1 ? "" : "s"}), which students bound to SIWES could no longer register`;
+  return `${its} also carries ${n} required course${n === 1 ? "" : "s"} (${u} unit${u === 1 ? "" : "s"}), which students bound to SIWES could no longer register`;
 }
 
 /** the amount the SIWES registration fee is, until the Bursary publishes another (Fee Setup) */
 export const SIWES_FEE_STANDARD = 4000;
 
-/** what "Use it" asks before it sets a course on a programme whose 300 Level Second Semester is not the SIWES semester, in the
- *  officer's words: what the Second Semester also carries, and that SIWES registration holds the 300 Level students to the SIWES
- *  course alone and asks them the fee (the published one when there is one) first. Null where the semester is the SIWES semester, and
- *  from an older answer that does not say (nothing is asked, as before) */
-export function confirmUseItWords(p: SiwesSemesterLoad | null | undefined, course: Pick<SiwesCourse, "code" | "title">, fee?: SiwesConfig["fee"]): string | null {
-  if (!p || p.attachment !== false) return null;
-  const n = num(p.otherRequired?.courses);
+/** what "Use it" asks before it sets a course on a programme whose Second Semester at the level it takes SIWES is not the SIWES
+ *  semester, in the officer's words: what that semester also carries, and that SIWES registration holds the programme's students at
+ *  that level (V802: the level the course is taken at, else the one the answer describes; none made up) to the SIWES course alone and
+ *  asks them the fee (the published one when there is one) first. Null where the semester is the SIWES semester, and from an older
+ *  answer that does not say (nothing is asked, as before). A course taken at another level than the one the answer describes is asked
+ *  about all the same, without what that semester carries (the answer does not say) */
+export function confirmUseItWords(p: SiwesSemesterLoad | null | undefined, course: Pick<SiwesCourse, "code" | "title" | "level">, fee?: SiwesConfig["fee"]): string | null {
+  if (!p) return null;
+  const level = course.level ?? p.level ?? null;
+  const described = p.level == null || course.level == null || p.level === course.level;
+  if (described && p.attachment !== false) return null;
+  const n = described ? num(p.otherRequired?.courses) : 0;
   const u = num(p.otherRequired?.units);
   const amount = fee && fee.state === "PUBLISHED" && num(fee.amount) > 0 ? naira(fee.amount) : naira(SIWES_FEE_STANDARD);
-  const carries = n > 0 ? `Its 300 Level Second Semester also carries ${n} required course${n === 1 ? "" : "s"} (${u} unit${u === 1 ? "" : "s"}). ` : "";
-  return `${carries}SIWES registration holds its 300 Level students to the SIWES course alone in that semester and asks them ${amount} first. `
+  const carries = n > 0 ? `Its ${level != null ? `${level} Level ` : ""}Second Semester also carries ${n} required course${n === 1 ? "" : "s"} (${u} unit${u === 1 ? "" : "s"}). ` : "";
+  return `${carries}SIWES registration holds its ${level != null ? `${level} Level students` : "students at the level it takes SIWES"} to the SIWES course alone in that semester and asks them ${amount} first. `
     + `Use ${course.code}${course.title ? ` ${course.title}` : ""} as the programme's SIWES course?`;
 }
 
 /** where a course written down from the catalogue stands beside what the catalogue now gives (the row's `found`): another course, or
  *  the course has ended — a sentence without its full stop, the row's "Use it" beside it */
-export function foundInsteadWords(course: Pick<SiwesCourse, "code" | "state">, found: Pick<SiwesCourse, "code" | "title" | "units">): string {
+export function foundInsteadWords(course: Pick<SiwesCourse, "code" | "state">, found: Pick<SiwesCourse, "code" | "title" | "units" | "level">): string {
   const instead = `catalogue now offers ${offeredCourseWords(found)} instead`;
   return course.state === "ENDED" ? `${course.code} has ended; the ${instead}` : `The ${instead}`;
 }
 
-/** the hint under the Set course form: the desk refuses a course the programme does not carry at 300 Level (SIWES_COURSE_LEVEL). V777:
- *  Set course names the course of the semester SIWES holds alone — a 300 Level, Second Semester course; a SIWES course at another
- *  level or in the First Semester is not set here, and carries the fee all the same: its students pay it when they register it */
-export const SIWES_COURSE_LEVEL_HINT = "Set course names the programme's course for the semester SIWES holds alone: a 300 Level course, taught in the Second Semester. "
-  + "A SIWES course at another level or in the First Semester is not set here; its students pay the SIWES fee when they register it, on Course Registration.";
+/** the hint under the Set course form: the desk refuses a course below 300 Level, or one the programme carries only below it
+ *  (SIWES_COURSE_LEVEL), and does not move the course to another level under students who have paid or registered on it
+ *  (SIWES_COURSE_LEVEL_IN_USE). V777: Set course names the course of the semester SIWES holds alone; V802: a Second Semester course the
+ *  programme takes at 300 Level or above, whose level is the one SIWES binds at. A SIWES course of the First Semester or below 300 Level
+ *  is not set here, and carries the fee all the same: its students pay it when they register it */
+export const SIWES_COURSE_LEVEL_HINT = "Set course names the programme's course for the semester SIWES holds alone: a Second Semester course the programme takes at 300 Level or above "
+  + "(300, 400 or 500 Level, as its structure carries it). SIWES then binds the programme's students at that level. "
+  + "A SIWES course of the First Semester, or below 300 Level, is not set here; its students pay the SIWES fee when they register it, on Course Registration. "
+  + "While students have paid or registered on the course set, it is not replaced by a course of another level.";
 
 const studentsWord = (n: number) => `${n.toLocaleString("en-NG")} student${n === 1 ? "" : "s"}`;
+
+/** V802: "at 400 Level", or — where the answer does not carry the level — at the programme's own SIWES level, never 300 made up */
+const atLevelWords = (level: number | null | undefined) => (level != null ? `at ${level} Level` : "at the programme's SIWES level");
 
 /** what SIWES does with a student no course reaches who has paid on the portal or registered */
 const HELD = "held to SIWES, and cannot register until the course is set";
 
 /** of a cohort no SIWES course reaches, those who have paid or registered — never said of them that they are not asked to pay.
- *  Never more than the cohort (the server counts the programme's and curriculum's payers; the cohort is its 300 Level students) */
+ *  Never more than the cohort (the server counts the programme's and curriculum's payers; the cohort is its students at the SIWES level) */
 export function paidHeldWords(paid: number | null | undefined, students: number | null | undefined): string {
   const all = num(students);
   const n = Math.min(num(paid), all);
@@ -1183,45 +1318,48 @@ export function paidHeldWords(paid: number | null | undefined, students: number 
 
 export interface SiwesUnreachedLine {
   key: string; name: string;
-  /** "2 students at 300 Level; 1 of them has paid or registered — held to SIWES, and cannot register until the course is set" */
+  /** "2 students at 400 Level; 1 of them has paid or registered — held to SIWES, and cannot register until the course is set" */
   words: string;
   /** what the catalogue offers the cohort and what is done: a hint's sentence */
   course: string;
-  /** what the programme's 300 Level Second Semester is (secondSemesterWords), said where a course is found or several are offered;
-   *  absent where the answer does not say, and where nothing is offered */
+  /** what the programme's Second Semester is at the level it takes SIWES (secondSemesterWords), said where a course is found or several
+   *  are offered; absent where the answer does not say, and where nothing is offered */
   semester?: string;
 }
 
-/** the cohorts no SIWES course reaches yet, as the desk's note names them: each programme (and curriculum) with its number of 300
- *  Level students, how many of them have paid or registered, and what the catalogue offers it — and, where a course is offered, what
- *  the programme's Second Semester is (read from the programme's row, `programmes`); the numbers in all, the note's title and what
- *  holds them. Empty from an older answer; one without the newer keys says of every cohort that no course is found */
+/** the cohorts no SIWES course reaches yet, as the desk's note names them: each programme (and curriculum) with its number of students
+ *  at the level it takes SIWES (V802: the row's `level`; with none, said without a number), how many of them have paid or registered,
+ *  and what the catalogue offers it — and, where a course is offered, what the programme's Second Semester is (read from the
+ *  programme's row, `programmes`: its curriculum's own where the answer carries it); the numbers in all, the note's title and what holds
+ *  them. Empty from an older answer; one without the newer keys says of every cohort that no course is found */
 export function unreachedLines(config: Pick<SiwesConfig, "unreached"> & { programmes?: SiwesConfigProgramme[] | null } | null | undefined, maySet = false): {
   lines: SiwesUnreachedLine[]; students: number; paid: number; title: string; words: string;
 } {
   const rows = (config?.unreached ?? []).filter((u) => !!u && num(u.students) > 0);
   const total = rows.reduce((n, u) => n + num(u.students), 0);
   const paid = rows.reduce((n, u) => n + Math.min(num(u.paid), num(u.students)), 0);
+  // the title's level: the rows' own where every row carries one, else none named
+  const levels = rows.every((u) => u.level != null) ? levelsWords(rows.map((u) => u.level)) : "";
   return {
     lines: rows.map((u) => {
       const held = paidHeldWords(u.paid, u.students);
       const hint = courseHint(u, maySet);
       const programme = (config?.programmes ?? []).find((p) => p.code === u.programmeCode);
-      const semester = hint.kind === "FOUND" || hint.kind === "CHOICES" ? secondSemesterWords(programme) : "";
+      const semester = hint.kind === "FOUND" || hint.kind === "CHOICES" ? secondSemesterWords(lineLoad(programme, u.curriculum), hint.found?.level) : "";
       // the course written down for the programme has ended: said first, so "no course found" is not read beside a course the row lists
       const own = programmeCourseLines(programme ?? { code: u.programmeCode } as SiwesConfigProgramme).find((l) => (l.curriculum ?? "") === (u.curriculum ?? "") || !l.curriculum);
       const ended = own?.course && own.course.state === "ENDED" ? `${own.course.code} has ended. ` : "";
       return {
         key: `${u.programmeCode}|${u.curriculum ?? ""}`,
         name: `${u.programme || u.programmeCode}${u.curriculum ? ` (${u.curriculum})` : ""}`,
-        words: `${studentsWord(num(u.students))} at 300 Level${held ? `; ${held}` : ""}`,
+        words: `${studentsWord(num(u.students))} ${atLevelWords(u.level)}${held ? `; ${held}` : ""}`,
         course: `${ended}${courseHintWords(hint)}`,
         ...(semester ? { semester } : {}),
       };
     }),
     students: total,
     paid,
-    title: total ? `No SIWES course reaches ${studentsWord(total)} at 300 Level yet` : "",
+    title: total ? `No SIWES course reaches ${studentsWord(total)} ${levels ? `at ${levels}` : "at their programme's SIWES level"} yet` : "",
     words: total ? unreachedWords(paid, total) : "",
   };
 }
@@ -1243,7 +1381,8 @@ export function unreachedWords(paid = 0, students = 0): string {
 /** what the desk says once a programme is added (POST /programmes answers the session's configuration): with no SIWES course written
  *  down for it, or for one of its curricula, so — a warning, never a bare success, saying what the catalogue offers (several: the one
  *  is set; one found: it is used on the row; nothing: as before); with one, the course. An answer that does not list the programme
- *  says only that it was added */
+ *  says only that it was added. V802: its students are those at the level it takes SIWES (programmeLevels), named where the answer
+ *  carries it */
 export function programmeAddedWords(config: { programmes?: SiwesConfigProgramme[] | null } | null | undefined, code: string, session: string): { words: string; tone: "ok" | "warn" } {
   const p = (config?.programmes ?? []).find((x) => x.code === code);
   const added = `${p?.name || code} takes SIWES in ${session}`;
@@ -1252,17 +1391,20 @@ export function programmeAddedWords(config: { programmes?: SiwesConfigProgramme[
   const none = lines.filter((l) => !l.course);
   if (none.length) {
     const which = none.filter((l) => l.curriculum).map((l) => l.curriculum).join(" and ");
-    const waits = "Its 300 Level students are not held to the SIWES course alone until one is set; they pay the SIWES fee when they register a SIWES course, on Course Registration.";
+    const lw = levelsWords(programmeLevels(p));
+    const waits = `Its ${lw ? `${lw} students` : "students at the level it takes SIWES"} are not held to the SIWES course alone until one is set; they pay the SIWES fee when they register a SIWES course, on Course Registration.`;
     const hints = none.map((l) => courseHint(l, true));
-    const offered = hints.find((h) => h.kind === "FOUND" || h.kind === "CHOICES");
+    const at = hints.findIndex((h) => h.kind === "FOUND" || h.kind === "CHOICES");
+    const offered = at >= 0 ? hints[at] : null;
     if (offered) {
-      // what the programme's Second Semester is, said where a course is offered: the officer takes it knowing what that binds
-      const semester = secondSemesterWords(p);
+      // what the programme's Second Semester is, said where a course is offered: the officer takes it knowing what that binds (the
+      // curriculum's own where the answer carries it)
+      const semester = secondSemesterWords(lineLoad(p, none[at].curriculum), offered.found?.level);
       return { tone: "warn", words: `${added}, but its SIWES course${which ? ` (${which})` : ""} is not set yet. ${offered.words} — `
         + `${offered.kind === "FOUND" ? "use it on the programme's row, or set another" : offered.action}. ${semester ? `${semester}. ` : ""}${waits}` };
     }
-    // its SIWES course is carried outside the Second Semester of 300 Level: nothing to set that the database would not refuse (V777: its
-    // students pay the fee when they register it, on Course Registration — said)
+    // its SIWES course is carried only in the First Semester or below 300 Level: nothing to set that the database would not refuse
+    // (V777: its students pay the fee when they register it, on Course Registration — said)
     const away = hints.find((h) => h.kind === "ELSEWHERE");
     if (away) return { tone: "warn", words: `${added}. ${courseHintWords(away)}.` };
     return { tone: "warn", words: `${added}, but no SIWES course is found for it${which ? ` (${which})` : ""} yet: set it, or add the course to the SIWES courses. ${waits}` };
@@ -1300,24 +1442,25 @@ export function siwesCourseKnownWords(c: Pick<SiwesCatalogueCourse, "byTitle" | 
   return c.byTitle ? "By its title" : "Added here";
 }
 
-/** why no programme comes by a SIWES course on its own, from the course's own fields (recognised false: not 300 Level, not taught in
- *  the Second Semester, or ended), and what it still counts for; null for a course a programme can come by, or an answer that does
- *  not say. V777: a course in force carries the SIWES fee whether or not a programme comes by it — said, so that "no programme comes
- *  by it" is never read as "not charged" */
+/** why no programme comes by a SIWES course on its own, from the course's own fields (recognised false: below 300 Level — V802: a
+ *  course of 400 or 500 Level is recognised — not taught in the Second Semester, or ended), and what it still counts for; null for a
+ *  course a programme can come by, or an answer that does not say. V777: a course in force carries the SIWES fee whether or not a
+ *  programme comes by it — said, so that "no programme comes by it" is never read as "not charged" */
 export function notRecognisedWords(c: Pick<SiwesCatalogueCourse, "recognised" | "state" | "level" | "semester">): string | null {
   if (c.recognised !== false) return null;
   const ended = c.state === "ENDED";
-  const level = c.level != null && c.level !== 300;
+  const below = c.level != null && c.level < 300;
   const semester = !!c.semester && c.semester !== "SECOND" && c.semester !== "BOTH";
   const why = [
     ended ? "it has ended in the catalogue" : null,
-    level ? `it is a ${c.level} Level course, not 300 Level` : null,
+    below ? `it is a ${c.level} Level course, below 300 Level` : null,
     semester ? `it is taught in the ${semesterWords(c.semester)}, not the Second` : null,
   ].filter(Boolean);
   const charged = ended ? "" : " Students who register it pay the SIWES fee all the same.";
-  if (!why.length) return `No programme comes by it on its own: it is not a 300 Level, Second Semester course in force.${charged}`;
-  // a Second Semester course in force at another level is still a programme's SIWES course where it is set for the programme
-  return `No programme comes by it on its own: ${why.join("; ")}.${!ended && !semester ? " It is a programme's SIWES course only where it is set for the programme." : ""}${charged}`;
+  if (!why.length) return `No programme comes by it on its own: it is not a Second Semester course of 300 Level or above in force.${charged}`;
+  // a Second Semester course in force below 300 Level is still a programme's SIWES course where its structure carries it at 300 Level or
+  // above (registration.siwes_course_level reads the structure's level) and it is set for the programme
+  return `No programme comes by it on its own: ${why.join("; ")}.${!ended && !semester ? " It is a programme's SIWES course only where the programme's structure carries it at 300 Level or above and it is set for the programme." : ""}${charged}`;
 }
 
 /** the names of the programmes the configuration knows (those taking SIWES, those that could, and those a SIWES course's structure
@@ -1330,8 +1473,9 @@ export function programmeNames(config: Pick<SiwesConfig, "programmes" | "candida
   return out;
 }
 
-/** the programmes whose structure carries a SIWES course, by name; one that carries it at another level than 300 says so (its
- *  students do not come by the course on their own); the first few named and the rest counted */
+/** the programmes whose structure carries a SIWES course, by name; one that carries it at another level than 300 says so (V802: the
+ *  level its students take it at — 400 or 500 Level is one SIWES binds at; below 300 Level, one it does not); the first few named and
+ *  the rest counted */
 export function carriedByWords(c: Pick<SiwesCatalogueCourse, "programmes">, most = 6): string {
   const all = (c.programmes ?? []).map((p) => `${p.name || p.code}${p.level != null && p.level !== 300 ? ` (at ${p.level} Level)` : ""}`);
   if (!all.length) return "";
@@ -1408,15 +1552,19 @@ export function siwesCourseSetHereWords(c: Pick<SiwesCatalogueCourse, "code" | "
 
 /** what "Not a SIWES course" does, asked before it is done (registration.siwes_mark_course's rules): the course stops charging the SIWES
  *  fee (V777: marking a course starts charging it, taking it off stops), the programmes it was only recognised for wait for a course
- *  again, and the attachment semesters that rest on it end — each named */
+ *  again (V802: their students at the level each takes it, named where every one of them carries it), and the attachment semesters
+ *  that rest on it end — each named */
 export function siwesCourseOffWords(c: Pick<SiwesCatalogueCourse, "code" | "title" | "setFor" | "attachmentFor" | "marked">, names: Record<string, string> = {}): string {
   const recognised = recognisedForWords(c, names);
-  const one = (c.setFor ?? []).filter(recognisedFor).length === 1;
+  const waiting = (c.setFor ?? []).filter(recognisedFor);
+  const one = waiting.length === 1;
+  const lw = waiting.every((s) => s.level != null) ? levelsWords(waiting.map((s) => s.level)) : "";
+  const students = lw ? `${lw} students` : `students at the level ${one ? "it takes" : "each takes"} SIWES`;
   const attachment = attachmentForWords(c, Infinity);
   return `Take ${c.code}${c.title ? ` — ${c.title}` : ""} off the SIWES courses?\n\n`
     + "The portal then reads it as an ordinary course: it stops charging the SIWES registration fee, and no programme comes by it as its SIWES course. "
     + (recognised ? `${one ? "The programme it was written down for" : "The programmes it was written down for"} (${recognised}) ${one ? "waits" : "wait"} for a SIWES course again: `
-      + `${one ? "its" : "their"} 300 Level students are not held to the SIWES course alone until one is set or written down. ` : "")
+      + `${one ? "its" : "their"} ${students} are not held to the SIWES course alone until one is set or written down. ` : "")
     + "It stays off while its title stands, until it is added here again.\n\n"
     + (attachment ? `Taking it off also ends the attachment semester — the semester that holds the SIWES course alone — of ${attachment}.\n\n` : "")
     + "It is refused while the course is set here as a programme's SIWES course, while a student holds it, in a session still to come or running, on a registration that stands on the SIWES fee, "
@@ -1435,11 +1583,35 @@ export function siwesCoursesHint(fee: SiwesConfig["fee"] | undefined): string {
     + "and an ended course is not charged while it stays ended. Adding a course here starts charging it; taking one off stops.";
 }
 
-/** what adding a course here does for the programmes taking SIWES: a programme still waiting whose own 300 Level structure carries it
- *  and whose Second Semester is the SIWES semester is given it as its course; every other is left as it is, the row saying what is
- *  found; nothing written down moves */
-export const SIWES_COURSE_ADD_HINT = "As a course is added here, a programme still waiting for a SIWES course whose own 300 Level structure carries it, and whose Second Semester is the SIWES semester, is given it as its course; "
+/** what adding a course here does for the programmes taking SIWES: a programme still waiting whose own structure carries it at 300 Level
+ *  or above (V802; 300 Level alone before) and whose Second Semester at that level is the SIWES semester is given it as its course;
+ *  every other is left as it is, the row saying what is found; nothing written down moves */
+export const SIWES_COURSE_ADD_HINT = "As a course is added here, a programme still waiting for a SIWES course whose own structure carries it at 300 Level or above, "
+  + "and whose Second Semester at that level is the SIWES semester, is given it as its course; "
   + "every other programme is left as it is, its row saying what is found. A course already set or written down for a programme is not moved.";
+
+/** V802: what the desk's Add a programme list says of a programme that could take SIWES — the level its structure carries a Second
+ *  Semester SIWES course at, and whether that semester is the SIWES course alone or carries other courses beside it (binding such a
+ *  semester leaves its students unable to register the others); the name and code alone where the answer says nothing */
+export function candidateWords(c: Pick<SiwesCandidate, "code" | "name" | "levels" | "attachment">): string {
+  const lw = levelsWords(c.levels);
+  const how = !lw ? "" : c.attachment === true ? ", the SIWES course alone" : c.attachment === false ? ", beside other courses" : "";
+  return `${c.name} (${c.code})${lw ? ` — SIWES at ${lw}${how}` : ""}`;
+}
+
+/** V802: the hint under the Add a programme list */
+export const ADD_PROGRAMME_HINT = "Undergraduate programmes not yet taking SIWES this session, each with the level its structure carries a Second Semester SIWES course at. "
+  + "A programme whose students are on SIWES is added whether or not its SIWES course is known yet. "
+  + "A programme whose SIWES semester also carries other required courses is better left out: its students pay the SIWES fee and register the course on Course Registration, with their other courses.";
+
+/** V802: the Statistics tile's line under Eligible — the level the programmes taking SIWES are held at (the period's `levels`): one
+ *  level named; several, each programme at its own */
+export function eligibleTileWords(levels: number[] | null | undefined): string {
+  const all = [...new Set(levels ?? [])];
+  if (all.length === 1) return `${all[0]} Level, a programme taking SIWES`;
+  const lw = levelsWords(all);
+  return `A programme taking SIWES, at the level it takes SIWES${lw ? ` (${lw})` : ""}`;
+}
 
 export function sessionNames(list: (string | { name: string })[] | null | undefined): string[] {
   return (list ?? []).map((s) => (typeof s === "string" ? s : s.name)).filter(Boolean);
@@ -1479,7 +1651,7 @@ export function emptyPeriodForm(p: SiwesPeriod | null | undefined): PeriodForm {
 }
 
 /** the desk's lists: ELIGIBLE (the default, sent when the address names none) and ALL (every student of the programmes taking SIWES at
- *  300 Level, the ineligible with their reasons: the API is sent no status) beside the API's own */
+ *  the level each takes it — V802 — the ineligible with their reasons: the API is sent no status) beside the API's own */
 export const STATUSES = ["ELIGIBLE", "PAID", "UNPAID", "REGISTERED", "NOT_REGISTERED", "ALL"] as const;
 export type SiwesStatus = (typeof STATUSES)[number];
 
@@ -1717,6 +1889,211 @@ export function historyLine(h: SiwesHistoryRow): [string, string, string] {
     p ? [p.reference ?? "No reference", naira(p.amount), paidAt ? dateWord(paidAt) : null, p.source === "OLD_PORTAL" ? "old portal" : null].filter(Boolean).join(" · ") : "Not paid",
     r ? [r.courseCode ?? "SIWES course", r.status ? capital(r.status) : null, (r.registeredAt ?? r.at) ? dateWord(r.registeredAt ?? r.at) : null].filter(Boolean).join(" · ") : "Not registered",
   ];
+}
+
+// ── V802: a student a session behind, included by the Academic Office ───────────────────────────────────────────────────────────
+
+/** a SIWES course as an inclusion names it: the level the student's programme takes it at, and its semester (by its number) */
+export interface SiwesAllowanceCourse {
+  code: string; title?: string | null; state?: string | null; marked?: boolean | null; level?: number | null; semester?: number | string | null;
+}
+
+/** a student the Academic Office included for a session's SIWES fee (registration.siwes_allowance_json): the course, why, who and when;
+ *  ended (never deleted) with why. `paid`: a SIWES payment of the student's settles the session's fee; `held`: the course is on a
+ *  registration of the session */
+export interface SiwesAllowance {
+  id: string; studentId: string; matricNo: string | null; name: string;
+  programmeCode?: string | null; programme?: string | null; departmentCode?: string | null; facultyCode?: string | null;
+  level?: number | null; curriculum?: string | null; session: string;
+  course: SiwesAllowanceCourse; reason: string;
+  setAt?: string | null; setOffice?: string | null; setBy?: string | null;
+  endedAt?: string | null; endedOffice?: string | null; endedBy?: string | null; endReason?: string | null;
+  paid?: boolean | null; held?: boolean | null;
+}
+
+/** a student the record suggests (registration.siwes_allowance_candidates): a deferment fee paid on the old portal (its sessions) or a
+ *  deferment on the portal (its references), a SIWES course of their programme below their level now (the one suggested), no SIWES course
+ *  on the portal's records; what the office weighs: the sessions SIWES was paid in (`siwesPaidSessions`: they may have taken it then) and
+ *  whether the portal holds any registration of theirs (`portalHistory`: the old portal's history is loaded only in part) */
+export interface SiwesAllowanceCandidate {
+  studentId: string; matricNo: string | null; name: string;
+  programmeCode?: string | null; programme?: string | null; departmentCode?: string | null; facultyCode?: string | null;
+  level?: number | null; curriculum?: string | null;
+  course: { code: string; title?: string | null; level?: number | null };
+  defermentFeeSessions?: string | null; deferments?: string | null; paid?: boolean | null;
+  siwesPaidSessions?: string | null; portalHistory?: boolean | null;
+}
+
+/** what GET /api/v1/siwes/admin/allowances answers: the session's inclusions (active first) and the students the record suggests, bound
+ *  to the acting office's unit; `access.set`, whether the office includes and ends */
+export interface SiwesAllowanceView {
+  session: string; allowances: SiwesAllowance[]; candidates: SiwesAllowanceCandidate[]; access?: { set?: boolean; read?: boolean } | null;
+  /** the University's current session: a student is included for the session that is theirs, so the desk includes in this one alone */
+  currentSession?: string | null;
+}
+
+/** a live SIWES course of a student's programme, as the desk includes them (registration.siwes_allow_options): the level the programme
+ *  takes it at, its semester, and whether it is in the student's reach already (`why`: how), passed, or included */
+export interface SiwesAllowOption {
+  code: string; title?: string | null; units?: number | null; level?: number | null; semester?: number | string | null; curriculum?: string | null;
+  inReach?: boolean | null; why?: string | null; passed?: boolean | null; included?: boolean | null;
+  /** what the database would refuse it for: NOT_BELOW (at or above the student's level), PASSED, INCLUDED, IN_REACH; null when it may be included */
+  refusal?: "NOT_BELOW" | "PASSED" | "INCLUDED" | "IN_REACH" | string | null;
+}
+
+/** one student as GET /api/v1/siwes/admin/allowances/student answers: who they are, the session that is theirs, whether the SIWES fee is
+ *  theirs at all (`subject`) and whether SIWES binds them (`bound`), and the SIWES courses of their programme */
+export interface SiwesAllowOptions {
+  studentId: string; matricNo: string | null; name: string;
+  programmeCode?: string | null; programme?: string | null; departmentCode?: string | null; facultyCode?: string | null;
+  level?: number | null; curriculum?: string | null; status?: string | null; session?: string | null;
+  subject?: boolean | null; bound?: boolean | null;
+  courses: SiwesAllowOption[];
+}
+
+/** the note over the desk's Students included tab: who is included, what it does, and what ending it does */
+export const INCLUDED_WORDS = "A student a session behind — a deferment on the old portal or the portal, or a step down — whose SIWES course lies below their level now "
+  + "can neither pay the SIWES fee for it nor add it. The Academic Office includes such a student here, for the session that is theirs: the course is then theirs to pay for "
+  + "on the SIWES page and to register on Course Registration. Ending an inclusion takes the course out of their reach; a payment made meanwhile stands.";
+
+/** the sentence over the students the record suggests */
+export const SUGGESTED_WORDS = "Students in study who paid a deferment fee on the old portal or hold a deferment on the portal, whose programme carries a SIWES course below their level now, "
+  + "with no SIWES course on the portal's records and none they can pay for already. The old portal's history is on the portal only in part: check each student "
+  + "(an earlier SIWES payment is shown) before including them. Nothing is done until a student is included.";
+
+/** what else the record holds of a suggested student that the office weighs: an earlier SIWES payment (they may have taken SIWES then), and a
+ *  student the portal holds no registration of (their history is the old portal's alone) */
+export function candidateFlags(c: Pick<SiwesAllowanceCandidate, "siwesPaidSessions" | "portalHistory">): string[] {
+  return [c.siwesPaidSessions ? `Paid SIWES in ${c.siwesPaidSessions}: they may have taken it then` : null,
+    c.portalHistory === false ? "No registration of theirs on the portal: their history is the old portal's" : null].filter((x): x is string => !!x);
+}
+
+/** the session the desk includes in: the University's current one (a student is included for the session that is theirs); a note for any other */
+export function includeSessionNote(view: Pick<SiwesAllowanceView, "session" | "currentSession"> | null | undefined): string | null {
+  if (!view || !view.currentSession || view.session === view.currentSession) return null;
+  return `A student is included for the session that is theirs: choose ${view.currentSession} to include or end. ${view.session} is shown as it stands.`;
+}
+
+/** "RAD 416 Clinical Posting": an included or suggested course by its code (no curriculum mark) and title */
+export function allowanceCourseWords(c: Pick<SiwesAllowanceCourse, "code" | "title">): string {
+  return `${shownCode(c.code)}${c.title ? ` ${c.title}` : ""}`;
+}
+
+/** where an included course is taken: "400 Level, Second Semester" (either half alone where the answer is short of the other) */
+export function allowanceCourseWhere(c: Pick<SiwesAllowanceCourse, "level" | "semester">): string {
+  return [c.level != null ? `${c.level} Level` : "", c.semester != null && c.semester !== "" ? semesterWords(String(c.semester)) : ""].filter(Boolean).join(", ");
+}
+
+/** an inclusion ended (it stays listed, after those in force) */
+export function allowanceEnded(a: Pick<SiwesAllowance, "endedAt">): boolean {
+  return !!a.endedAt;
+}
+
+/** when and by whom a student was included: "6 December 2026 · OKAFOR, Chidi (academic)" — never a person's id */
+export function allowanceSetWords(a: Pick<SiwesAllowance, "setAt" | "setBy" | "setOffice">): string {
+  return [a.setAt ? dateWord(a.setAt) : null, byWords(a.setBy, a.setOffice) || null].filter(Boolean).join(" · ");
+}
+
+/** an ended inclusion in words: "Ended 8 December 2026 by OKAFOR, Chidi (academic): included in error"; null while it is in force */
+export function allowanceEndedWords(a: Pick<SiwesAllowance, "endedAt" | "endedBy" | "endedOffice" | "endReason">): string | null {
+  if (!a.endedAt) return null;
+  const by = byWords(a.endedBy, a.endedOffice);
+  return `Ended ${dateWord(a.endedAt)}${by ? ` by ${by}` : ""}${a.endReason ? `: ${a.endReason}` : ""}`;
+}
+
+/** the pills of an inclusion: the fee paid or not, the course on a registration of the session or not; an ended one is said ended, with
+ *  only what still stands (a payment made meanwhile, a course already on a registration), greyed */
+export function allowancePills(a: Pick<SiwesAllowance, "endedAt" | "paid" | "held">): [string, "ok" | "warn" | "grey"][] {
+  if (a.endedAt) {
+    return [["Ended", "grey"], ...(a.paid ? [["Fee paid", "grey"] as [string, "grey"]] : []), ...(a.held ? [["On a registration", "grey"] as [string, "grey"]] : [])];
+  }
+  return [a.paid ? ["Fee paid", "ok"] : ["Fee not paid", "warn"], a.held ? ["On a registration", "ok"] : ["Not on a registration", "grey"]];
+}
+
+/** the count over the inclusions: "2 included · 1 ended" */
+export function allowanceSummary(list: Pick<SiwesAllowance, "endedAt">[] | null | undefined): string {
+  const all = list ?? [];
+  const ended = all.filter((a) => !!a.endedAt).length;
+  const active = all.length - ended;
+  return `${active.toLocaleString("en-NG")} included${ended ? ` · ${ended.toLocaleString("en-NG")} ended` : ""}`;
+}
+
+/** what the record says of a suggested student: "Deferment fee paid on the old portal (2023/2024); deferment on the portal (DEF-25-0001)" */
+export function candidateRecordWords(c: Pick<SiwesAllowanceCandidate, "defermentFeeSessions" | "deferments">): string {
+  const parts = [c.defermentFeeSessions ? `deferment fee paid on the old portal (${c.defermentFeeSessions})` : null,
+    c.deferments ? `deferment on the portal (${c.deferments})` : null].filter(Boolean);
+  return parts.length ? sentence(parts.join("; ")) : "—";
+}
+
+/** the reason the Include dialog offers for a suggested student, from the record — the officer may change it before including */
+export function candidateReason(c: Pick<SiwesAllowanceCandidate, "defermentFeeSessions" | "deferments">): string {
+  const parts = [c.defermentFeeSessions ? `deferment on the old portal (fee paid ${c.defermentFeeSessions})` : null,
+    c.deferments ? `deferment on the portal (${c.deferments})` : null].filter(Boolean);
+  return (parts.length ? sentence(parts.join("; ")) : "A session behind: the SIWES course lies below the student's level").slice(0, 600);
+}
+
+/** what the database refuses in a reason (SIWES_ALLOW_REASON; the API's 3 to 600 characters), said before it is sent; null when it passes */
+export function allowReasonProblem(reason: string | null | undefined): string | null {
+  const r = (reason ?? "").trim();
+  if (r.length < 3) return "Say why, in a few words (at least 3 characters).";
+  if (r.length > 600) return "Keep the reason to 600 characters.";
+  return null;
+}
+
+/** how a course is already in a student's reach, in the office's words (registration.siwes_reach's `why`) */
+const REACH_WHY: Record<string, string> = {
+  HELD: "on a registration of the session",
+  CARRYOVER: "owed as a carry-over",
+  STRUCTURE: "at the student's level in the programme's structure",
+  DEFERRED: "set aside by a deferment on the portal",
+  ALLOWED: "included",
+};
+
+/** whether a SIWES course of the student's programme may be chosen in the Include dialog — not one passed, included already, or in their
+ *  reach already (the database refuses each: SIWES_ALLOW_PASSED, SIWES_ALLOW_NOT_NEEDED) — and what is said beside one that may not */
+export function allowOptionState(o: Pick<SiwesAllowOption, "inReach" | "why" | "passed" | "included" | "refusal">): { selectable: boolean; word: string } {
+  if (o.refusal === "NOT_BELOW") return { selectable: false, word: "Not below the student's level: not one to include them for" };
+  if (o.passed) return { selectable: false, word: "Passed" };
+  if (o.included) return { selectable: false, word: "Included already" };
+  if (o.inReach) return { selectable: false, word: `In reach already${o.why && REACH_WHY[o.why] ? `: ${REACH_WHY[o.why]}` : ""}` };
+  return { selectable: true, word: "" };
+}
+
+/** the course the Include dialog starts on: the one asked for (a suggestion's) where it may be chosen, else the only one that may be;
+ *  none otherwise — never a guess among several */
+export function allowPick(o: Pick<SiwesAllowOptions, "courses"> | null | undefined, preferred?: string | null): string {
+  const open = (o?.courses ?? []).filter((c) => allowOptionState(c).selectable);
+  if (preferred && open.some((c) => c.code === preferred)) return preferred;
+  return open.length === 1 ? open[0].code : "";
+}
+
+/** what the Include dialog says of a student nobody includes, before anything is sent (the database refuses them: SIWES_ALLOW_STUDENT,
+ *  SIWES_ALLOW_NOT_NEEDED); or of one with no course left to include; null where a course may be chosen */
+export function allowOptionsNote(o: Pick<SiwesAllowOptions, "subject" | "bound" | "session" | "courses">): { tone: "info" | "bad"; title: string; words: string } | null {
+  const s = o.session ?? "the session";
+  if (o.subject === false) {
+    return { tone: "bad", title: "The SIWES fee is not theirs", words: "The student is not an undergraduate in study, or is of the Centre for Continuing Education: nobody includes them." };
+  }
+  if (o.bound === true) {
+    return { tone: "info", title: "SIWES binds this student", words: `SIWES binds the student's Second Semester of ${s}: their SIWES course is registered on their SIWES page, and nobody includes them.` };
+  }
+  if (!(o.courses ?? []).length) {
+    return { tone: "info", title: "No SIWES course in the programme", words: "The student's programme carries no live SIWES course to include them for." };
+  }
+  if (!o.courses.some((c) => allowOptionState(c).selectable)) {
+    return { tone: "info", title: "Nothing left to include", words: "Each SIWES course of the student's programme is in their reach already, passed, included, or not below their level." };
+  }
+  return null;
+}
+
+/** what ending an inclusion does, asked before it is done */
+export function allowEndWords(a: Pick<SiwesAllowance, "name" | "session" | "course" | "paid">): string {
+  if (a.paid) {
+    return `${a.name} has paid the SIWES fee for ${a.session}. The payment stands, and with it they can still register ${shownCode(a.course.code)} on Course Registration: `
+      + "ending the inclusion takes away nothing they have paid for. A course already on their registration is not taken off.";
+  }
+  return `${a.name} can then no longer pay the SIWES fee for ${shownCode(a.course.code)} in ${a.session}, nor add it on Course Registration, unless it comes into their reach another way. `
+    + "A course already on their registration is not taken off.";
 }
 
 // ── the Bursary ──────────────────────────────────────────────────────────────────────────────────────────────────────────────

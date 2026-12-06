@@ -33,12 +33,14 @@ async function unpaidRows(session: string): Promise<ApiResult<SiwesUnpaidEntry[]
  *  the Bursary the University — sees the students (eligible, paid, registered), each one's detail, the figures, and exports them. The API
  *  bounds every list to the acting office; a tab the API refuses is not shown.
  *  V777 (every SIWES course carries the SIWES fee): the session's SIWES courses held on a registration with no SIWES fee paid are a tab of
- *  their own (GET /siwes/admin/unpaid-entries) — those who registered one before the rule and are asked to pay it now. */
+ *  their own (GET /siwes/admin/unpaid-entries) — those who registered one before the rule and are asked to pay it now.
+ *  V802: SIWES binds at the level each programme takes it (300, 400 or 500 Level); the students a session behind whom the Academic Office
+ *  includes are a tab of their own, read by the desk itself as it is opened (GET /siwes/admin/allowances). */
 export default async function SiwesRegistrationPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
   const filters = readSiwesFilters(sp);
   const page = typeof sp.page === "string" && /^\d{1,5}$/.test(sp.page) ? Number(sp.page) : 0;
-  const tab = (["config", "students", "stats", "unpaid"] as const).find((t) => t === sp.tab) ?? null;
+  const tab = (["config", "students", "stats", "unpaid", "included"] as const).find((t) => t === sp.tab) ?? null;
   // the session the address names, else the API's own (the University's current session): read first, then the lists of that session
   const [me, config, structure] = await Promise.all([
     api<Me>("/api/v1/iam/me"),
@@ -59,7 +61,8 @@ export default async function SiwesRegistrationPage({ searchParams }: { searchPa
     return <Shell route="t/siwesreg" me={shell}><ProblemNotice problem={config.problem} /></Shell>;
   }
   return (
-    // V777: the desk covers every SIWES course, whatever the level and semester: the bound cohort's own "300 Level, Second Semester" is on its tabs
+    // V777: the desk covers every SIWES course, whatever the level and semester: the bound cohort's own level (V802: each programme's) and
+    // Second Semester are on its tabs
     <Shell route="t/siwesreg" me={shell} sub={session ?? undefined}>
       <SiwesDesk
         key={`${session ?? ""}|${tab ?? ""}`}
