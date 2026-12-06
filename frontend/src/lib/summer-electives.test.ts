@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   countsLine,
-  BASIS_WORD, DESK_VIEWS, ELECTIVE_GROUPS, ELECTIVE_PARAMS, OFFERED_WORD, REGISTRATION_CATEGORY_WORD, VIA_WORD,
+  BASIS_WORD, COURSE_REASON_WORD, DESK_VIEWS, ELECTIVE_GROUPS, ELECTIVE_PARAMS, OFFERED_WORD, REGISTRATION_CATEGORY_WORD, VIA_WORD,
   capLine, courseReasonWord, electiveReportRow, electiveReportTotal, electiveSections, failedInWord, filterElectives, isElective, pickFilters, ruleLevelWord, ruleScopeWord, selectionVerificationWord,
   splitPool, tceStatusWords, tceView, verificationWord,
   type SummerCourse, type SummerTce,
@@ -158,7 +158,8 @@ test("an elective is called an elective, never a carry-over or an outstanding co
 });
 
 test("the reasons an elective is not offered now are said in words", () => {
-  assert.equal(courseReasonWord("ELECTIVE_RESULT_AWAITED"), "You registered it before and its result is not published yet");
+  // V797: a course registered before whose result is not published is no reason: nothing is said (an unknown code falls through as itself)
+  assert.equal(COURSE_REASON_WORD.ELECTIVE_RESULT_AWAITED, undefined);
   assert.equal(courseReasonWord("ELECTIVE_PREREQUISITE"), "A prerequisite is not yet passed");
   assert.equal(courseReasonWord("PASSED"), "Passed");
 });

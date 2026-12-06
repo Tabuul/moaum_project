@@ -276,7 +276,7 @@ export const NOT_FINAL_OR_SPILLOVER_HINT = "The Academic Office may authorise a 
 
 /** why a course is not selectable now: one word for each reason registration.summer_selectable gives, and no other (a course of both
  *  semesters held in the First or Second Semester of the session is selectable: V735's once-a-session rule lets a Summer entry repeat it; nor is a course whose result of
- *  the session is awaited, since V787: that is the evidence's word, EVIDENCE_WORD, not a reason) */
+ *  the session is awaited, since V787, an elective included since V797: that is the evidence's word, EVIDENCE_WORD, not a reason) */
 export const COURSE_REASON_WORD: Record<string, string> = {
   COURSE_UNKNOWN: "Not in the course catalogue",
   COURSE_ENDED: "The course has ended; ask your department",
@@ -286,7 +286,6 @@ export const COURSE_REASON_WORD: Record<string, string> = {
   SIWES_OWN_PAGE: "SIWES is registered on its own page",
   DECIDED_NOT_OUTSTANDING: "Found not outstanding by the Academic Office",
   DECIDED_REJECTED: "Rejected by the Academic Office",
-  ELECTIVE_RESULT_AWAITED: "You registered it before and its result is not published yet",
   ELECTIVE_PREREQUISITE: "A prerequisite is not yet passed",
   ELECTIVE_TWIN_HELD: "Its twin code is already in your Summer selection",
 };

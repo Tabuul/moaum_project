@@ -50,7 +50,7 @@ export function AvailableElectives({ d, courses, total, picked, canSelect, onTog
   d: MySummer; courses: SummerCourse[]; total: number; picked: string[]; canSelect: boolean; onToggle: (c: SummerCourse) => void;
 }) {
   const { available } = electiveSections(courses);
-  // a course held back (passed, its result awaited, its twin held, a prerequisite) is shown with its reason and is not counted as open
+  // a course held back (passed, its twin held, a prerequisite) is shown with its reason and is not counted as open
   const openNow = available.filter((c) => c.selectable).length;
   const open = d.tce?.electivesOpen ?? true;
   return (

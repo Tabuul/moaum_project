@@ -83,9 +83,9 @@ test("the course's reasons carry the words V779 adds, and the old ones", () => {
   assert.equal(COURSE_REASON_WORD.DECIDED_NOT_OUTSTANDING, "Found not outstanding by the Academic Office");
   assert.equal(COURSE_REASON_WORD.DECIDED_REJECTED, "Rejected by the Academic Office");
   // exactly the reasons registration.summer_selectable gives (its why-chain), each with a word; none the database never gives (F10)
-  // V793 adds the two an elective is held for: its result of this session awaited, and a prerequisite not passed
+  // V793 adds the two an elective is held for: its twin code held, and a prerequisite not passed (V797 took its result awaited off: no reason, the evidence says it)
   const emitted = ["COURSE_UNKNOWN", "COURSE_ENDED", "ALREADY_REGISTERED", "ALREADY_SELECTED", "DECIDED_NOT_OUTSTANDING", "DECIDED_REJECTED", "SIWES_OWN_PAGE", "PASSED",
-    "ELECTIVE_RESULT_AWAITED", "ELECTIVE_PREREQUISITE", "ELECTIVE_TWIN_HELD"];
+    "ELECTIVE_PREREQUISITE", "ELECTIVE_TWIN_HELD"];
   for (const k of emitted) assert.ok(COURSE_REASON_WORD[k], k);
   assert.deepEqual(Object.keys(COURSE_REASON_WORD).sort(), [...emitted].sort());
   assert.equal(courseReasonWord(null), "");
