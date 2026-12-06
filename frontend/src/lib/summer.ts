@@ -16,7 +16,7 @@ export type VerifiedVia = "RESULTS" | "AUTHORISATION" | "OFFICER" | "ELECTIVE_PO
 /** V789: CLEARED_BY_TRANSFER, a failed course a transfer for academic underperformance cleared — not owed, and not "no result" either */
 export type Evidence = "RESULT_FAILED" | "RESULT_PASSED" | "RESULT_AWAITED" | "NO_RESULT" | "CLEARED_BY_TRANSFER";
 export type SummerBasis = "CARRY_OVER" | "AUTHORISED" | "STUDENT_SELECTED" | "ELECTIVE";
-export type ReviewFlag = "PASSED_ON_RECORD" | "EVIDENCE_CHANGED" | "ENTRY_REMOVED";
+export type ReviewFlag = "PASSED_ON_RECORD" | "EVIDENCE_CHANGED" | "ENTRY_REMOVED" | "PASSED_CLAIMED";
 
 export const VERIFICATIONS: Verification[] = ["PENDING_VERIFICATION", "CONFIRMED_OUTSTANDING", "NOT_OUTSTANDING", "REJECTED"];
 
@@ -55,6 +55,8 @@ export interface SummerCourse {
   status: "OUTSTANDING" | "SELECTED" | "REGISTERED" | "TAKEN_OFF";
   selection_id?: string | null; verification?: Verification | null; verified_via?: VerifiedVia | null; decision_reason?: string | null;
   clarification_open?: boolean; clarification_note?: string | null; student_note?: string | null;
+  /** V798: the student may say they passed this paid carry-over now (the server's registration.summer_claimable: paid, on the registration, nothing flagged or said yet) */
+  claimable?: boolean;
   selectable: boolean; reason: string | null; course_fee: Money;
 }
 
@@ -111,6 +113,12 @@ export interface SummerTce {
   cap?: number | null; unitsHeld: number; capRemaining?: number | null; periodMaxUnits?: number | null;
 }
 
+/** V798: what a student told the Academic Office about a paid carry-over they say they passed (registration.summer_claims): waiting for the Office, kept
+ *  registered with its reason, or decided (the selection's own decision reason is then the words) */
+export interface SummerClaim {
+  course_code: string; claimed_at: string | null; claim_note: string | null; state: "WAITING" | "KEPT" | "DECIDED"; kept_at: string | null; kept_reason: string | null;
+}
+
 export interface MySummer {
   session: string | null;
   period: SummerPeriod | null;
@@ -123,6 +131,8 @@ export interface MySummer {
   payments?: SummerPayment[];
   /** V793 */
   tce?: SummerTce | null;
+  /** V798 */
+  claims?: SummerClaim[];
 }
 
 /** V779: what GET /me/summer/card answers for the dashboard — the summary, the period, the eligibility and the fee, nothing else */
@@ -420,6 +430,7 @@ export const REVIEW_REASON_WORD: Record<ReviewFlag, string> = {
   PASSED_ON_RECORD: "A pass is on record: decide",
   EVIDENCE_CHANGED: "The result this rested on changed",
   ENTRY_REMOVED: "The course was taken off the registration: decide",
+  PASSED_CLAIMED: "The student says they passed it: keep it or decide",
 };
 /** a selection of the Office's authorisation is flagged EVIDENCE_CHANGED when the authorisation it rested on no longer stands (revoked,
  *  or the course no longer named): no result is involved, so the words say what changed */
@@ -922,6 +933,10 @@ export interface SummerSelectionRow {
   original_semester: number | null; original_source: "RESULTS" | "STUDENT" | null; basis: SummerBasis; state: Verification;
   verified_via: VerifiedVia | null; decision_reason: string | null; evidence: Evidence | null; evidence_at: string | null; needs_review: boolean;
   review_flag: ReviewFlag | null; clarification_open: boolean; clarification_note: string | null; student_note: string | null;
+  /** V798: the student says they passed it and the Academic Office has not answered (a claimed carry-over is Confirmed, so the Pending tab does not list it) */
+  claim_open?: boolean; passed_claim_at?: string | null; passed_claim_kept_at?: string | null; passed_claim_kept_reason?: string | null;
+  /** the claim's own words, from the write-once history (the student's note column is overwritten by a reply) */
+  passed_claim_note?: string | null;
   charge_state: string | null; entry_live: boolean | null; selected_at: string | null; decided_office: string | null; decided_at: string | null;
   /** the amount of the selection's own live COURSE charge (DUE or PAID); null when it has none — with the two below, the sum a decision holds */
   charge_amount?: Money;
@@ -934,7 +949,7 @@ export interface SummerFacet { code: string; name: string }
 export interface SummerSelectionsView {
   session: string; total: number; page: number; size: number; rows: SummerSelectionRow[];
   facets: { faculties: SummerFacet[]; departments: SummerFacet[]; programmes: SummerFacet[]; levels: number[] };
-  counts: { PENDING_VERIFICATION: number; CONFIRMED_OUTSTANDING: number; NOT_OUTSTANDING: number; REJECTED: number; review: number; clarification: number };
+  counts: { PENDING_VERIFICATION: number; CONFIRMED_OUTSTANDING: number; NOT_OUTSTANDING: number; REJECTED: number; review: number; clarification: number; claim?: number };
 }
 export interface SummerDecideAnswer { batch: string; decided: number; unchanged: number; credited: Money; /** V796: what of it paid courses the student had selected and not paid */ appliedFromCredit?: Money; withdrawn: number; refused: { id: string; code: string; message: string }[] }
 export interface SummerReconcileAnswer { read: number; left: number; confirmed: number; takenBack: number; flagged: number; reverted: number; unchanged: number; since?: string }
@@ -1019,12 +1034,15 @@ export const DECISION_WORD: Record<string, { label: string; done: string; needsR
   NOT_OUTSTANDING: { label: "Not outstanding", done: "found not outstanding", needsReason: true },
   REJECT: { label: "Reject", done: "rejected", needsReason: true },
   REOPEN: { label: "Reopen", done: "reopened", needsReason: false },
+  /** V798: the student says they passed a paid course; the Office keeps it registered, with a reason the student reads */
+  KEEP: { label: "Keep registered", done: "kept on the registration", needsReason: true },
 };
 
 /** the Summer's own words of a review row's action in the selection's history */
 export const REVIEW_ACTION_WORD: Record<string, string> = {
   CONFIRMED: "Confirmed", NOT_OUTSTANDING: "Found not outstanding", REJECTED: "Rejected", REOPENED: "Reopened", CLARIFICATION_ASKED: "Clarification asked",
   CLARIFICATION_ANSWERED: "Student answered", FLAGGED: "Flagged for review", FLAG_CLEARED: "Flag cleared",
+  PASSED_CLAIMED: "Student says they passed it", CLAIM_KEPT: "Kept on the registration",
 };
 
 /* ───────────────────────── the Summer's examination session on the examinations desk ───────────────────────── */
@@ -1198,4 +1216,37 @@ export function electiveReportRow(raw: Record<string, unknown>): SummerElectiveR
 /** the sum of a column of the elective report, for its totals line */
 export function electiveReportTotal(rows: SummerElectiveReportRow[], key: (typeof ELECTIVE_NUMBERS)[number] | "electiveFeesPaid" | "electiveFeesDue" | "otherFeesPaid" | "otherFeesDue"): number {
   return rows.reduce((s, r) => s + num(r[key] as Money), 0);
+}
+
+/* ───────────────────────── V798 · "I passed this course": a paid carry-over the student says they passed ───────────────────────── */
+
+/** what the student told the Office about a course, if anything */
+export function claimOf(claims: SummerClaim[] | undefined | null, code: string): SummerClaim | null {
+  return (claims ?? []).find((k) => k.course_code === code) ?? null;
+}
+
+/** whether the page offers "I passed this course" on a row: the server says the student may now (a PAID carry-over on the registration, still Pending or Confirmed,
+ *  nothing flagged, nothing said yet, no mark of the Summer class: `claimable`), no pass on record and nothing said yet. The database decides again at the claim.
+ *  An unpaid selection has Remove. */
+export function claimOffered(c: Pick<SummerCourse, "claimable" | "evidence" | "course_code">, claims: SummerClaim[] | undefined | null): boolean {
+  return c.claimable === true && c.evidence !== "RESULT_PASSED" && !claimOf(claims, c.course_code);
+}
+
+/** a refusal of a claim after which the page reads the server again: the claim was made elsewhere, the Office has answered or decided it, or the course is no
+ *  longer one the student may claim (the page's button was drawn from figures the server has since changed) */
+export function claimRefreshOn(problem: { code?: string | null }): boolean {
+  return /^SUMMER_(CLAIM_(WAITING|KEPT|FLAGGED|UNPAID|NOT_CARRY_OVER|NOT_REGISTERED|ON_RECORD|SAT)|DECIDED|NOT_SELECTED)$/.test(problem.code ?? "");
+}
+
+/** whether the Office may Keep a waiting claim registered from what the drawer shows: not over a pass on record and not once the course has been taken off the
+ *  registration (the database refuses both, SUMMER_PASSED_KEEP and SUMMER_ENTRY_REMOVED) */
+export function keepOffered(sel: { claim_open?: boolean; evidence?: Evidence | null; review_flag?: string | null }): boolean {
+  return sel.claim_open === true && sel.evidence !== "RESULT_PASSED" && sel.review_flag !== "ENTRY_REMOVED" && sel.review_flag !== "PASSED_ON_RECORD";
+}
+
+/** a claim in the student's own words, by where it stands */
+export function claimWords(k: SummerClaim): string {
+  if (k.state === "KEPT") return `The Academic Office kept it registered: ${k.kept_reason ?? ""}`.trim();
+  if (k.state === "DECIDED") return "You said you passed this course. The Academic Office decided it; its reason is above.";
+  return "Waiting for the Academic Office: you say you passed this course. It stays registered until the Academic Office decides; you will be told either way.";
 }

@@ -10,13 +10,14 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { useAct } from "../common";
 import {
   courseSemesterWord, evidenceWord, failedInWord, naira, num, originSourceWord, plural, registrationCategoryWord, registrationStatusWord, verificationTone,
-  selectionVerificationWord, viaWord, type MySummer, type SummerCourse,
+  selectionVerificationWord, viaWord, claimOf, claimOffered, claimRefreshOn, claimWords, type MySummer, type SummerClaim, type SummerCourse,
 } from "@/lib/summer";
 
 /** the reply to a question the Office asked about a selection, at most 500 characters (POST /me/summer/note) */
-function Reply({ session, c }: { session: string; c: SummerCourse }) {
+function Reply({ session, c, claimed }: { session: string; c: SummerCourse; claimed: boolean }) {
   const { act, busy, problem } = useAct();
-  const [text, setText] = useState(c.student_note ?? "");
+  // a student's claim is kept in the student's note column too: the reply to a question starts empty then, so it never overwrites the claim's words on the page
+  const [text, setText] = useState(claimed ? "" : c.student_note ?? "");
   return (
     <div className="mt-1">
       <label className="sub2 blk" htmlFor={`sn-${c.course_code}`}>Your reply</label>
@@ -28,6 +29,46 @@ function Reply({ session, c }: { session: string; c: SummerCourse }) {
       </div>
       {problem ? <ProblemNotice problem={problem} /> : null}
     </div>
+  );
+}
+
+/** V798 · "I passed this course": a paid carry-over stays registered, so it has no Remove; if the student has already passed it and its result is not on the
+ *  portal yet they say so (ten to five hundred characters, POST /me/summer/claim) and the Academic Office keeps it or takes it off */
+function Claim({ session, c }: { session: string; c: SummerCourse }) {
+  const { act, busy, problem } = useAct();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  if (!open) {
+    return (
+      <span className="blk" style={{ marginTop: "var(--s-1)" }}>
+        <span className="sub2 blk">Paid, so it stays registered and cannot be removed here. If you have already passed this carry-over and its result is not on the portal yet, tell the Academic Office.</span>
+        <Btn kind="ghost" size="sm" onClick={() => setOpen(true)}>I passed this course</Btn>
+      </span>
+    );
+  }
+  return (
+    <div className="mt-1">
+      <label className="sub2 blk" htmlFor={`cl-${c.course_code}`}>Tell the Academic Office when and where you passed {c.course_code}</label>
+      <textarea id={`cl-${c.course_code}`} className="ctl" rows={3} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} style={{ width: "100%" }} />
+      <div className="sub2">Ten to five hundred characters. The course stays registered until the Academic Office decides.</div>
+      <div className="row row--tight mt-1">
+        <Btn kind="primary" size="sm" busy={busy === "claim"} busyLabel="Sending…" disabled={busy !== null || text.trim().length < 10}
+             onClick={() => void act("claim", "POST", "/me/summer/claim", { session, course: c.course_code, note: text.trim() }, `Summer course ${c.course_code}: I passed it, its result is not on the portal yet`, "Sent to the Academic Office", { refreshOn: claimRefreshOn })}>Send to the Academic Office</Btn>
+        <Btn kind="ghost" size="sm" disabled={busy !== null} onClick={() => setOpen(false)}>Cancel</Btn>
+        <span className="sub2 tnum">{text.length}/500</span>
+      </div>
+      {problem ? <ProblemNotice problem={problem} /> : null}
+    </div>
+  );
+}
+
+function ClaimState({ k }: { k: SummerClaim }) {
+  return (
+    <span className="blk" style={{ marginTop: "var(--s-1)" }}>
+      {k.state === "WAITING" ? <Pil kind="warn">WAITING FOR THE ACADEMIC OFFICE</Pil> : null}
+      <span className="sub2 blk">{claimWords(k)}</span>
+      {k.claim_note ? <span className="sub2 blk">Your words: {k.claim_note}</span> : null}
+    </span>
   );
 }
 
@@ -52,6 +93,7 @@ export function Selections({ d, printHref }: { d: MySummer; printHref: string | 
         cols={["Code", "Title", "Units|num", "Owed in", "Registration category", "Registration status", "Verification", "Reason or question", "|mid"]}
         rows={rows.map((c) => {
           const asked = c.clarification_open && c.clarification_note;
+          const claim = claimOf(d.claims, c.course_code);
           return [
             <b key={`c${c.course_code}`} className="tnum">{c.course_code}</b>,
             <span key={`n${c.course_code}`}>{c.title ?? "—"}<span className="blk sub2">{courseSemesterWord(c)} semester</span></span>,
@@ -69,8 +111,11 @@ export function Selections({ d, printHref }: { d: MySummer; printHref: string | 
             <span key={`w${c.course_code}`}>
               {c.verification === "NOT_OUTSTANDING" || c.verification === "REJECTED" ? <span>{c.decision_reason}</span> : null}
               {asked ? <span><b>The Academic Office asks:</b> {c.clarification_note}</span> : null}
-              {!asked && c.student_note ? <span className="sub2">Your note: {c.student_note}</span> : null}
-              {asked ? <Reply session={session} c={c} /> : null}
+              {!asked && !claim && c.student_note ? <span className="sub2">Your note: {c.student_note}</span> : null}
+              {asked ? <Reply session={session} c={c} claimed={claim !== null} /> : null}
+              {claim ? <ClaimState k={claim} />
+                : claimOffered(c, d.claims) ? <Claim session={session} c={c} />
+                : c.status === "REGISTERED" ? <span className="sub2 blk">Paid, so it stays registered. Only the Academic Office can take it off.</span> : null}
             </span>,
             // V739: an unpaid selection is removed whether or not registration is open (after the close it can no longer be paid)
             c.status === "SELECTED" ? (

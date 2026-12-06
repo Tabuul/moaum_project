@@ -8,8 +8,8 @@ import {
   isOwed, lastSessions, maySetSummer, naira, nextStep, notEligibleRefusal, notEligibleWord, paymentStateWords, pickFilters, pageOf, periodForSentence, periodForWord, periodWords,
   plural, poolCounts, poolLevels, queryString, reasonOk, registrationCategoryWord, registrationStatusWord, reportRow, reportTotal, reviewReasonWord, scopeLine,
   selectionCost, selectionFormula, chargeLines, semesterWord, sessionPath, showSummerCard, verificationTone, verificationWord, verificationWords, viaWord,
-  AUTHORISATION_GONE_WORD, creditItemWord, creditReopenable, creditSourceWords, isProgrammeCredit, isSummerSitting, selectedToast, summerSittingEdit,
-  type MySummer, type SummerCourse, type SummerPeriod, type SummerSummary,
+  AUTHORISATION_GONE_WORD, REVIEW_ACTION_WORD, claimOf, claimOffered, claimRefreshOn, claimWords, keepOffered, creditItemWord, creditReopenable, creditSourceWords, isProgrammeCredit, isSummerSitting, selectedToast, summerSittingEdit,
+  type MySummer, type SummerClaim, type SummerCourse, type SummerPeriod, type SummerSummary,
 } from "./summer.ts";
 import { bffResponseHeaders } from "./bff-headers.ts";
 
@@ -618,4 +618,43 @@ test("selectedToast says what the Summer credit paid of the courses just chosen"
   assert.equal(selectedToast(["ZZV 101"], 5000, ["ZZV 402"], 5000), "1 course selected; your Summer credit paid ZZV 402 — ₦5,000 is still to pay to register the rest");
   // the account is not in the answer: no claim about what is owed
   assert.equal(selectedToast(["ZZV 101"], 5000, ["ZZV 101"]), "1 course selected and paid from your Summer credit — registered");
+});
+
+test("V798: \"I passed this course\" is offered where the server says the student may, once, and where no pass is on record", () => {
+  const paid = (o: Partial<SummerCourse> = {}) => course("ZZV 401", { status: "REGISTERED", basis: "CARRY_OVER", verification: "CONFIRMED_OUTSTANDING", evidence: "RESULT_FAILED", selectable: false, claimable: true, ...o });
+  const said: SummerClaim = { course_code: "ZZV 401", claimed_at: "2026-12-06T09:00:00Z", claim_note: "I passed it in the July resit", state: "WAITING", kept_at: null, kept_reason: null };
+  assert.equal(claimOffered(paid(), []), true);
+  assert.equal(claimOffered(paid({ verification: "PENDING_VERIFICATION" }), undefined), true);
+  // the server's word is the only one: an unpaid selection (Remove is theirs), a course whose entry is withdrawn, one already flagged, a student-selected or elective course
+  assert.equal(claimOffered(paid({ claimable: false }), []), false);
+  assert.equal(claimOffered(paid({ claimable: undefined }), []), false);
+  assert.equal(claimOffered(paid({ status: "SELECTED", claimable: false }), []), false);
+  assert.equal(claimOffered(paid({ evidence: "RESULT_PASSED" }), []), false);      // the portal already flags a pass on record
+  assert.equal(claimOffered(paid(), [said]), false);                                // once for the selection
+  assert.equal(claimOf([said], "ZZV 401")?.state, "WAITING");
+  assert.equal(claimOf([said], "ZZV 402"), null);
+  assert.equal(claimOf(undefined, "ZZV 401"), null);
+});
+
+test("V798: a refusal that says the page is stale reads the server again; the Office keeps a claim only where the database would take it", () => {
+  for (const code of ["SUMMER_CLAIM_WAITING", "SUMMER_CLAIM_KEPT", "SUMMER_CLAIM_FLAGGED", "SUMMER_CLAIM_NOT_REGISTERED", "SUMMER_DECIDED", "SUMMER_NOT_SELECTED"]) assert.equal(claimRefreshOn({ code }), true, code);
+  for (const code of ["SUMMER_CLAIM_NOTE", "VALIDATION", "", null, undefined]) assert.equal(claimRefreshOn({ code }), false, String(code));   // a note too short is the student's to lengthen
+  assert.equal(keepOffered({ claim_open: true, evidence: "RESULT_FAILED", review_flag: "PASSED_CLAIMED" }), true);
+  assert.equal(keepOffered({ claim_open: true, evidence: null, review_flag: "PASSED_CLAIMED" }), true);
+  assert.equal(keepOffered({ claim_open: false, evidence: "RESULT_FAILED" }), false);                                    // nothing to answer
+  assert.equal(keepOffered({ claim_open: true, evidence: "RESULT_PASSED", review_flag: "PASSED_ON_RECORD" }), false);    // a pass is on record: decide
+  assert.equal(keepOffered({ claim_open: true, evidence: "RESULT_FAILED", review_flag: "ENTRY_REMOVED" }), false);       // the course is off the registration
+});
+
+test("V798: a claim is read in the student's own words by where it stands, and the Academic Office's Keep is a decision with a reason", () => {
+  const k = (state: SummerClaim["state"], kept_reason: string | null = null): SummerClaim => ({ course_code: "ZZV 401", claimed_at: null, claim_note: null, state, kept_at: null, kept_reason });
+  assert.match(claimWords(k("WAITING")), /Waiting for the Academic Office/);
+  assert.equal(claimWords(k("KEPT", "The portal holds an F and no later pass")), "The Academic Office kept it registered: The portal holds an F and no later pass");
+  assert.match(claimWords(k("DECIDED")), /decided it/);
+  assert.equal(DECISION_WORD.KEEP.needsReason, true);
+  assert.equal(DECISION_WORD.CONFIRM.needsReason, false);
+  assert.equal(reviewReasonWord("PASSED_CLAIMED"), "The student says they passed it: keep it or decide");
+  assert.equal(reviewReasonWord("PASSED_ON_RECORD"), "A pass is on record: decide");
+  assert.equal(REVIEW_ACTION_WORD.PASSED_CLAIMED, "Student says they passed it");
+  assert.equal(REVIEW_ACTION_WORD.CLAIM_KEPT, "Kept on the registration");
 });

@@ -14,12 +14,12 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { notify, notifyProblem } from "@/components/proto/Toast";
 import { day } from "@/lib/format";
 import {
-  REVIEW_ACTION_WORD, categoryPill, chargeStateWord, evidenceTone, evidenceWord, failedInWord, naira, originSourceWord, registrationCategoryWord, reviewReasonWord, sessionPath,
+  REVIEW_ACTION_WORD, categoryPill, chargeStateWord, evidenceTone, evidenceWord, failedInWord, keepOffered, naira, originSourceWord, registrationCategoryWord, reviewReasonWord, sessionPath,
   selectionVerificationWord, verificationTone, viaWord, semesterWord, type SummerSelectionDetail, type SummerSelectionRow,
 } from "@/lib/summer";
 import { call, read, type DeskResult } from "./deskApi";
 
-type Decision = "CONFIRM" | "NOT_OUTSTANDING" | "REJECT" | "REOPEN";
+type Decision = "CONFIRM" | "NOT_OUTSTANDING" | "REJECT" | "REOPEN" | "KEEP";
 
 export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChanged }: {
   session: string; id: string; maySet: boolean; onClose: () => void; onDecide: (decision: Decision, row: SummerSelectionRow) => void; onChanged: () => void;
@@ -54,9 +54,10 @@ export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChan
   }
   const decided = sel?.state === "NOT_OUTSTANDING" || sel?.state === "REJECTED";
   const actions: [Decision, string, "primary" | "ghost" | "urgent"][] = sel ? ([
-    ["CONFIRM", "Confirm", "primary"], ["NOT_OUTSTANDING", "Not outstanding…", "ghost"], ["REJECT", "Reject…", "urgent"], ["REOPEN", "Reopen", "ghost"],
+    ["KEEP", "Keep registered…", "primary"], ["CONFIRM", "Confirm", "primary"], ["NOT_OUTSTANDING", "Not outstanding…", "ghost"], ["REJECT", "Reject…", "urgent"], ["REOPEN", "Reopen", "ghost"],
   ] as [Decision, string, "primary" | "ghost" | "urgent"][]).filter(([x]) =>
     !(x === "CONFIRM" && sel.state === "CONFIRMED_OUTSTANDING" && !sel.needs_review) && !(x === "REOPEN" && sel.state === "PENDING_VERIFICATION")
+    && !(x === "KEEP" && !keepOffered(sel)) && !((x === "CONFIRM" || x === "REOPEN") && sel.claim_open)   // V798: a waiting claim is kept with a reason or decided
     && !(x === "NOT_OUTSTANDING" && sel.state === "NOT_OUTSTANDING") && !(x === "REJECT" && sel.state === "REJECTED")) : [];
   return (
     <Modal wide title={sel ? `${sel.course_code} · ${sel.name}` : "Selection"} sub={sel?.matric_no ?? undefined} onClose={onClose}
@@ -84,7 +85,9 @@ export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChan
             ]} />
           </div>
           {decided && sel.decision_reason ? <Note kind="info" title={`Reason the student reads${sel.decided_office ? ` (${sel.decided_office}${sel.decided_at ? `, ${day(sel.decided_at)}` : ""})` : ""}`}>{sel.decision_reason}</Note> : null}
-          {sel.student_note ? <Note kind="info" title="The student wrote">{sel.student_note}</Note> : null}
+          {sel.claim_open ? <Note kind="info" title="The student says they passed this course">{sel.passed_claim_note}{sel.passed_claim_at ? <span className="blk sub2">Sent {day(sel.passed_claim_at)}. The course stays registered and paid until you keep it (with a reason the student reads) or decide it.</span> : null}</Note> : null}
+          {sel.passed_claim_kept_at ? <Note kind="info" title={`Kept on the registration (${day(sel.passed_claim_kept_at)})`}>{sel.passed_claim_kept_reason}</Note> : null}
+          {sel.student_note && !sel.claim_open && sel.student_note !== sel.passed_claim_note ? <Note kind="info" title="The student wrote">{sel.student_note}</Note> : null}
           {sel.clarification_open && sel.clarification_note ? <Note kind="info" title="Asked of the student, not answered yet">{sel.clarification_note}</Note> : null}
 
           <div className="eyebrow mt-3 mb-1">Results of this course on record</div>

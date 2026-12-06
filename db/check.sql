@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1077
+\set EXPECTED 1089
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -53853,6 +53853,306 @@ BEGIN
     PERFORM pg_temp.assert('V795 (26b): an approved Old Fees upload leaves a session''s reload marker standing — only the Bursar''s "Reload complete" (finance.legacy_reload_done) clears it',
         coalesce(appr NOT LIKE '%legacy_reload_pending%' AND done LIKE '%legacy_reload_pending%' AND done LIKE '%cleared_at = now()%', false),
         'legacy_upload_approve does not touch the marker; legacy_reload_done clears it');
+END $$;
+
+-- ── V798: a Summer student says a paid carry-over was passed (its result is not on the portal yet); the Academic Office keeps it or decides ──
+-- The Summer page registers nothing by itself and a student may take back what they have not paid for; a PAID carry-over stays registered. A student who wrote it
+-- and passed it, the result not yet uploaded, now says so on the selection (registration.summer_claim_passed): the course stays registered, charged and paid, nothing
+-- of the record moves (registration.carryovers still lists it), and the selection is flagged PASSED_CLAIMED for the Academic Office, which keeps it with a reason
+-- (summer_verify KEEP) or decides it Not outstanding or Rejected as before (the entry withdrawn, the fee held as a Summer credit). Three blocks, each with its own
+-- made-up calendar (9843/9844 to 9847/9848), programmes (C97992 to C97994) and students (9844xx to 9848xx), each undoing its writes.
+-- the record as a claim must leave it: the carry-overs, the graduation reader, the Summer entries and charges, the credits, the money
+CREATE OR REPLACE FUNCTION pg_temp.v798_snap(p uuid) RETURNS text LANGUAGE sql AS $$
+ SELECT 'carry ' || coalesce((SELECT string_agg(c.course_code, ',' ORDER BY c.course_code) FROM registration.carryovers(p) c), '-')
+   || ' | life ' || coalesce((SELECT l.completion || '/' || l.registered || '/' || l.awaiting || '/' || l.outstanding FROM people.lifecycle_completion_rows(ARRAY[p]) l), '-')
+   || ' | entries ' || coalesce((SELECT string_agg(o.course_code || '=' || e.status || '/' || e.entry_type, ',' ORDER BY o.course_code) FROM registration.course_registration r JOIN registration.entry e ON e.registration_id = r.id JOIN catalogue.offering o ON o.id = e.offering_id WHERE r.student_id = p AND r.semester = 3), '-')
+   || ' | ' || pg_temp.v796_words(p) || ' | money ' || pg_temp.v796_money(p)
+$$;
+-- a claim by the student (the session is the selection's), in one word: claimed, or the code that refused it
+CREATE OR REPLACE FUNCTION pg_temp.v798_claim(p_student uuid, p_course text, p_note text DEFAULT 'I passed it in the 2023/2024 second semester resit') RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM registration.summer_claim_passed(p_student, (SELECT x.session FROM registration.summer_selection x WHERE x.student_id = p_student AND x.course_code = upper(p_course) LIMIT 1), p_course, p_note);
+    RETURN 'claimed';
+EXCEPTION WHEN check_violation THEN RETURN split_part(SQLERRM, ':', 1);
+END $$;
+-- the Academic Office's call, in words: what was decided and what was refused (code and all)
+CREATE OR REPLACE FUNCTION pg_temp.v798_words_of(j jsonb) RETURNS text LANGUAGE sql AS $$
+ SELECT 'decided ' || coalesce(j ->> 'decided', '?') || ' unchanged ' || coalesce(j ->> 'unchanged', '?') || ' refused ' || coalesce((SELECT string_agg(x ->> 'code', ',') FROM jsonb_array_elements(j -> 'refused') x), '-')
+$$;
+
+DO $$
+DECLARE SP text := '9843/9844'; S text := '9844/9845'; who uuid := gen_random_uuid(); prog text := 'C97992'; dept text; v_err text := NULL;
+        a uuid; b uuid; c uuid; d4 uuid; d5 uuid; j5 jsonb; cl_d5 text; ref text; sel401 uuid; sel301 uuid; s0 text; s1 text; n0 int; n1 int;
+        r_claim text; r_row text; r_hist text; r_reader text; r_queue text; r_refuse text; r_cp text; cl_before text; cl_after text; cl_b text; cl_c text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V798', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    -- A owes ZZV 401 and ZZV 402 (published Fs of SP's first semester), and selects ZZV 301 (no result) beside them; all three are paid
+    a := pg_temp.v779_student('984401', prog, SP, 400);
+    PERFORM pg_temp.v779_result(a, 'ZZV 401', SP, 1, 10, 15);
+    PERFORM pg_temp.v779_result(a, 'ZZV 402', SP, 1, 10, 15);
+    ref := pg_temp.v796_pay(a, S, ARRAY['ZZV 401', 'ZZV 402', 'ZZV 301'], who);
+    SELECT id INTO sel401 FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 401';
+    SELECT id INTO sel301 FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 301';
+    -- D owes ZZV 401 and pays it; a pass of it is then published and no reconcile has read it yet
+    d4 := pg_temp.v779_student('984404', prog, SP, 400);
+    PERFORM pg_temp.v779_result(d4, 'ZZV 401', SP, 1, 10, 15);
+    ref := pg_temp.v796_pay(d4, S, ARRAY['ZZV 401'], who);
+    PERFORM pg_temp.v779_result(d4, 'ZZV 401', SP, 2, 30, 40);
+    -- E is the same and a reconcile has read the pass: the selection stands flagged PASSED_ON_RECORD
+    d5 := pg_temp.v779_student('984405', prog, SP, 400);
+    PERFORM pg_temp.v779_result(d5, 'ZZV 401', SP, 1, 10, 15);
+    ref := pg_temp.v796_pay(d5, S, ARRAY['ZZV 401'], who);
+    PERFORM pg_temp.v779_result(d5, 'ZZV 401', SP, 2, 30, 40);
+    j5 := registration.summer_reconcile_core(S, ARRAY[d5]);
+    s0 := pg_temp.v798_snap(a); n0 := registration.summer_unverified(S);
+    cl_before := (SELECT string_agg(x, ',' ORDER BY x) FROM registration.summer_claimable(a, S) x);
+    -- B owes ZZV 401 and selects it without paying; C pays it and its entry is then withdrawn
+    b := pg_temp.v779_student('984402', prog, SP, 400);
+    PERFORM pg_temp.v779_result(b, 'ZZV 401', SP, 1, 10, 15);
+    PERFORM pg_temp.v793_as('student', b);
+    PERFORM registration.summer_select(b, S, ARRAY['ZZV 401']);
+    PERFORM pg_temp.v793_as('academic', who);
+    c := pg_temp.v779_student('984403', prog, SP, 400);
+    PERFORM pg_temp.v779_result(c, 'ZZV 401', SP, 1, 10, 15);
+    ref := pg_temp.v796_pay(c, S, ARRAY['ZZV 401'], who);
+    UPDATE registration.entry e SET status = 'WITHDRAWN' FROM registration.course_registration r, catalogue.offering o
+     WHERE e.registration_id = r.id AND o.id = e.offering_id AND r.student_id = c AND r.semester = 3 AND o.course_code = 'ZZV 401';
+
+    cl_b := coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM registration.summer_claimable(b, S) x), '-');
+    cl_c := coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM registration.summer_claimable(c, S) x), '-');
+    cl_d5 := coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM registration.summer_claimable(d5, S) x), '-');
+
+    -- the claim: A says they passed ZZV 401
+    PERFORM pg_temp.v793_as('student', a);
+    r_claim := pg_temp.v798_claim(a, 'ZZV 401');
+    r_row := (SELECT x.state || '/' || x.verified_via || '/' || x.needs_review || '/' || coalesce(x.review_flag, '-') || '/' || (x.passed_claim_at IS NOT NULL) || '/' || x.student_note FROM registration.summer_selection x WHERE x.id = sel401);
+    r_hist := (SELECT string_agg(h.action || ':' || h.via, ' ; ' ORDER BY h.at) FROM registration.summer_selection_review h WHERE h.selection_id = sel401);
+    r_reader := (SELECT string_agg(k.course_code || '/' || k.state, ';') FROM registration.summer_claims(a, S) k);
+    r_queue := (SELECT q.review_flag || '/' || q.needs_review FROM registration.summer_queue(S, NULL, NULL, NULL, NULL, 'ANY', NULL, 'REVIEW', NULL, NULL, NULL, 50, 0) q WHERE q.selection_id = sel401);
+    s1 := pg_temp.v798_snap(a); n1 := registration.summer_unverified(S);
+    cl_after := (SELECT string_agg(x, ',' ORDER BY x) FROM registration.summer_claimable(a, S) x);
+    -- what refuses a claim, in order: twice, a short note, a course never selected, another student's course (actor B, selection A's), a course B never selected, unpaid, not a carry-over, not registered
+    r_refuse := pg_temp.v798_claim(a, 'ZZV 401') || ',' || pg_temp.v798_claim(a, 'ZZV 402', 'too short') || ',' || pg_temp.v798_claim(a, 'ZZV 101');
+    PERFORM pg_temp.v793_as('student', b);
+    BEGIN PERFORM registration.summer_claim_passed(a, S, 'ZZV 402', 'I passed it in the 2023/2024 resit'); r_refuse := r_refuse || ',allowed';
+    EXCEPTION WHEN check_violation THEN r_refuse := r_refuse || ',' || split_part(SQLERRM, ':', 1); END;
+    BEGIN PERFORM registration.summer_claim_passed(b, S, 'ZZV 402', 'I passed it in the 2023/2024 resit'); r_refuse := r_refuse || ',allowed';
+    EXCEPTION WHEN check_violation THEN r_refuse := r_refuse || ',' || split_part(SQLERRM, ':', 1); END;
+    r_refuse := r_refuse || ',' || pg_temp.v798_claim(b, 'ZZV 401');
+    PERFORM pg_temp.v793_as('student', a);
+    r_refuse := r_refuse || ',' || pg_temp.v798_claim(a, 'ZZV 301');
+    PERFORM pg_temp.v793_as('student', c);
+    r_refuse := r_refuse || ',' || pg_temp.v798_claim(c, 'ZZV 401');
+    PERFORM pg_temp.v793_as('student', d4);
+    r_refuse := r_refuse || ',' || pg_temp.v798_claim(d4, 'ZZV 401');
+    PERFORM pg_temp.v793_as('student', d5);
+    r_refuse := r_refuse || ',' || pg_temp.v798_claim(d5, 'ZZV 401');
+    PERFORM pg_temp.v793_as('student', a);
+    r_cp := pg_temp.v798_claim(a, 'ZZV 402', repeat('x', 9)) || ',' || pg_temp.v798_claim(a, 'ZZV 402', repeat('x', 501));
+    RAISE EXCEPTION 'the V798 (1) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err = 'the V798 (1) check undoes its writes' THEN v_err := NULL; END IF;
+  END;
+  PERFORM pg_temp.assert('V798: a Summer student says a paid carry-over was passed: the selection stays confirmed by its results, flagged PASSED_CLAIMED for the Academic Office, with their words in the write-once history, the claim read back as waiting, the queue showing it, and the examination gate NOT counting it (one student''s say-so never holds the examinations for everyone)',
+      coalesce(v_err IS NULL AND r_claim = 'claimed' AND r_row = 'CONFIRMED_OUTSTANDING/RESULTS/true/PASSED_CLAIMED/true/I passed it in the 2023/2024 second semester resit'
+               AND r_hist = 'CONFIRMED:RESULTS ; PASSED_CLAIMED:STUDENT' AND r_reader = 'ZZV 401/WAITING' AND r_queue = 'PASSED_CLAIMED/true' AND n1 = n0, false),
+      format('err=%s | %s | %s | %s | %s | %s | gate %s -> %s', v_err, r_claim, r_row, r_hist, r_reader, r_queue, n0, n1));
+  PERFORM pg_temp.assert('V798: the page is offered the claim only for the courses the database will take it for — a paid carry-over on the registration, nothing flagged or said yet: a student-selected course, an unpaid selection and a course whose entry was taken off are not offered, and a course already claimed is offered no more',
+      coalesce(v_err IS NULL AND cl_before = 'ZZV 401,ZZV 402' AND cl_after = 'ZZV 402' AND cl_b = '-' AND cl_c = '-' AND cl_d5 = '-', false),
+      format('err=%s | before %s | after %s | unpaid %s | withdrawn %s | flagged %s', v_err, cl_before, cl_after, cl_b, cl_c, cl_d5));
+  PERFORM pg_temp.assert('V798: a claim moves nothing of the record — the carry-over is still owed (registration.carryovers), the graduation reader reads the same, the entries, the charges and the money are as they were and no credit is made',
+      coalesce(v_err IS NULL AND s0 IS NOT NULL AND s0 = s1 AND s0 LIKE '%credits -%' AND s0 LIKE '%money true', false), coalesce(s0, '-') || ' || ' || coalesce(s1, '-'));
+  PERFORM pg_temp.assert('V798: a claim is refused where it is not the student''s own to make — said twice, in fewer than ten or more than five hundred characters, for a course never selected, for another student''s selection or a course the claimant never selected, for one not paid for (Remove is theirs), one that is not a carry-over, one whose entry has been taken off, one whose pass is already published, and one already flagged for the Office',
+      coalesce(v_err IS NULL AND r_refuse = 'SUMMER_CLAIM_WAITING,SUMMER_CLAIM_NOTE,SUMMER_NOT_YOURS,SUMMER_NOT_YOURS,SUMMER_NOT_YOURS,SUMMER_CLAIM_UNPAID,SUMMER_CLAIM_NOT_CARRY_OVER,SUMMER_CLAIM_NOT_REGISTERED,SUMMER_CLAIM_ON_RECORD,SUMMER_CLAIM_FLAGGED'
+               AND r_cp = 'SUMMER_CLAIM_NOTE,SUMMER_CLAIM_NOTE', false), coalesce(v_err, '') || ' | ' || coalesce(r_refuse, '-') || ' | ' || coalesce(r_cp, '-'));
+END $$;
+
+DO $$
+DECLARE SP text := '9845/9846'; S text := '9846/9847'; who uuid := gen_random_uuid(); prog text := 'C97993'; dept text; v_err text := NULL;
+        a uuid; ref text; sel401 uuid; sel402 uuid; sel301 uuid; j jsonb; s0 text;
+        k_clar0 boolean; k_clar1 boolean; k_cl text; k_short text; k_confirm text; k_reopen text; k_keep text; k_row text; k_notice text; k_again text; k_claim_again text; k_reader text; k_hist text; k_same boolean; k_gate text;
+        d_dec text; d_row text; d_entry text; d_words text; d_reader text; d_carry text; d_select text; d_reclaim text; d_hist text; d_none text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V798', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    a := pg_temp.v779_student('984501', prog, SP, 400);
+    PERFORM pg_temp.v779_result(a, 'ZZV 401', SP, 1, 10, 15);
+    PERFORM pg_temp.v779_result(a, 'ZZV 402', SP, 1, 10, 15);
+    ref := pg_temp.v796_pay(a, S, ARRAY['ZZV 401', 'ZZV 402', 'ZZV 301'], who);
+    SELECT id INTO sel401 FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 401';
+    SELECT id INTO sel402 FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 402';
+    SELECT id INTO sel301 FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 301';
+    s0 := pg_temp.v798_snap(a);
+    PERFORM pg_temp.v793_as('student', a);
+    PERFORM pg_temp.v798_claim(a, 'ZZV 401', 'I passed ZZV 401 in the July 2026 resit; the result is not up');
+    PERFORM pg_temp.v798_claim(a, 'ZZV 402', 'I passed ZZV 402 in the July 2026 resit; the result is not up');
+    -- the Academic Office: it may keep a claimed course (with a reason), never confirm or reopen over a waiting claim
+    PERFORM pg_temp.v793_as('academic', who);
+    BEGIN PERFORM registration.summer_verify(ARRAY[sel401], 'KEEP', 'too short', NULL); k_short := 'allowed'; EXCEPTION WHEN check_violation THEN k_short := split_part(SQLERRM, ':', 1); END;
+    k_confirm := pg_temp.v798_words_of(registration.summer_verify(ARRAY[sel401], 'CONFIRM', 'Confirmed over a claim, with a reason', NULL));
+    k_reopen := pg_temp.v798_words_of(registration.summer_verify(ARRAY[sel401], 'REOPEN', NULL, NULL));
+    k_gate := (SELECT 'unverified ' || registration.summer_unverified(S));
+    PERFORM registration.summer_clarify(sel401, 'Which centre did you write it at, and in which month?');
+    k_clar0 := (SELECT x.clarification_open FROM registration.summer_selection x WHERE x.id = sel401);
+    k_keep := pg_temp.v798_words_of(registration.summer_verify(ARRAY[sel401], 'KEEP', 'The portal holds an F and no later pass of it', 'staff only'));
+    k_clar1 := (SELECT x.clarification_open FROM registration.summer_selection x WHERE x.id = sel401);
+    k_row := (SELECT x.state || '/' || x.verified_via || '/' || x.needs_review || '/' || coalesce(x.review_flag, '-') || '/' || (x.passed_claim_kept_at IS NOT NULL) || '/' || x.passed_claim_kept_reason || '/' || coalesce(x.decision_reason, '-') FROM registration.summer_selection x WHERE x.id = sel401);
+    k_notice := (SELECT n.body FROM platform.notice n WHERE n.about_id = a AND n.template_key = 'SUMMER_COURSE_REVIEWED' AND n.channel = 'PORTAL' AND n.body LIKE '%kept on your registration%' ORDER BY n.created_at DESC LIMIT 1);
+    k_again := pg_temp.v798_words_of(registration.summer_verify(ARRAY[sel401], 'KEEP', 'The portal holds an F and no later pass of it', NULL));
+    k_hist := (SELECT string_agg(h.action || ':' || h.via, ' ; ' ORDER BY h.at) FROM registration.summer_selection_review h WHERE h.selection_id = sel401);
+    k_same := (SELECT regexp_replace(pg_temp.v798_snap(a), 'ZZV 402', '', 'g') = regexp_replace(s0, 'ZZV 402', '', 'g'));
+    PERFORM pg_temp.v793_as('student', a);
+    k_claim_again := pg_temp.v798_claim(a, 'ZZV 401');
+    k_cl := coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM registration.summer_claimable(a, S) x), '-');   -- 401 kept, 402 waiting (flagged), 301 chosen: none is offered again
+    k_reader := (SELECT string_agg(k.course_code || '/' || k.state || '/' || coalesce(k.kept_reason, '-'), ';' ORDER BY k.course_code) FROM registration.summer_claims(a, S) k);
+    -- not a claim: a KEEP of a course nobody claimed
+    PERFORM pg_temp.v793_as('academic', who);
+    d_none := pg_temp.v798_words_of(registration.summer_verify(ARRAY[sel301], 'KEEP', 'There is nothing to keep here at all', NULL));
+    -- Not outstanding on the other claim: the entry withdrawn, the fee held as an open Summer credit, the student told; the record still owes the course
+    j := registration.summer_verify(ARRAY[sel402], 'NOT_OUTSTANDING', 'The Office saw the pass on the old portal', NULL);
+    d_dec := 'decided ' || (j ->> 'decided') || ' credited ' || (j ->> 'credited') || ' withdrawn ' || (j ->> 'withdrawn');
+    d_row := (SELECT x.state || '/' || x.needs_review || '/' || coalesce(x.review_flag, '-') || '/' || x.decision_reason FROM registration.summer_selection x WHERE x.id = sel402);
+    d_entry := (SELECT e.status FROM registration.course_registration r JOIN registration.entry e ON e.registration_id = r.id JOIN catalogue.offering o ON o.id = e.offering_id WHERE r.student_id = a AND r.semester = 3 AND o.course_code = 'ZZV 402');
+    d_words := pg_temp.v796_words(a) || ' | money ' || pg_temp.v796_money(a);
+    d_reader := (SELECT string_agg(k.course_code || '/' || k.state, ';' ORDER BY k.course_code) FROM registration.summer_claims(a, S) k);
+    d_carry := (SELECT string_agg(c.course_code, ',' ORDER BY c.course_code) FROM registration.carryovers(a) c);
+    PERFORM pg_temp.v793_as('student', a);
+    BEGIN PERFORM registration.summer_select(a, S, ARRAY['ZZV 402']); d_select := 'selected'; EXCEPTION WHEN check_violation THEN d_select := split_part(SQLERRM, ':', 1); END;
+    d_reclaim := pg_temp.v798_claim(a, 'ZZV 402');
+    d_hist := (SELECT string_agg(h.action || ':' || h.via, ' ; ' ORDER BY h.at) FROM registration.summer_selection_review h WHERE h.selection_id = sel402);
+    RAISE EXCEPTION 'the V798 (2) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err = 'the V798 (2) check undoes its writes' THEN v_err := NULL; END IF;
+  END;
+  PERFORM pg_temp.assert('V798: the Academic Office keeps a claimed course with a reason of ten characters or more — the course stays registered and confirmed, the flag goes, the claim is answered, the question the Office had asked is answered by it, the student reads the reason in the notice and on the page, and the student cannot say it again; the record is as it was',
+      coalesce(v_err IS NULL AND k_short = 'SUMMER_REASON' AND k_keep = 'decided 1 unchanged 0 refused -'
+               AND k_row = 'CONFIRMED_OUTSTANDING/RESULTS/false/-/true/The portal holds an F and no later pass of it/-'
+               AND k_notice LIKE '%ZZV 401: kept on your registration, The portal holds an F and no later pass of it%'
+               AND k_hist = 'CONFIRMED:RESULTS ; PASSED_CLAIMED:STUDENT ; CLARIFICATION_ASKED:OFFICER ; CLAIM_KEPT:OFFICER' AND k_same
+               AND k_clar0 AND NOT k_clar1 AND k_cl = '-'
+               AND k_claim_again = 'SUMMER_CLAIM_KEPT' AND k_reader = 'ZZV 401/KEPT/The portal holds an F and no later pass of it;ZZV 402/WAITING/-', false),
+      format('err=%s | %s | %s | %s | %s | %s | %s | %s | %s', v_err, k_short, k_keep, k_row, left(coalesce(k_notice, '-'), 90), k_hist, k_same, k_claim_again, k_reader));
+  PERFORM pg_temp.assert('V798: a Confirm or a Reopen over a waiting claim is refused for that selection (the claim is never lost unanswered), a second Keep and a Keep of a course nobody claimed are refused, and the gate does not count the claims that wait (the Pending course beside them is the one it counts)',
+      coalesce(v_err IS NULL AND k_confirm = 'decided 0 unchanged 0 refused SUMMER_CLAIM_OPEN' AND k_reopen = 'decided 0 unchanged 0 refused SUMMER_CLAIM_OPEN'
+               AND k_again = 'decided 0 unchanged 0 refused SUMMER_NO_CLAIM' AND d_none = 'decided 0 unchanged 0 refused SUMMER_NO_CLAIM' AND k_gate = 'unverified 1', false),
+      format('err=%s | %s | %s | %s | %s | %s', v_err, k_confirm, k_reopen, k_again, d_none, k_gate));
+  PERFORM pg_temp.assert('V798: a decision against a claimed paid course is the Office''s alone and takes the V779 and V796 road — the entry is withdrawn, an open Summer credit holds the fee, the student reads the reason, the claim reads decided; the course is STILL owed on the record, the student cannot take it again in that Summer, and the money adds up',
+      coalesce(v_err IS NULL AND d_dec = 'decided 1 credited 5000.00 withdrawn 1' AND d_row = 'NOT_OUTSTANDING/false/-/The Office saw the pass on the old portal' AND d_entry = 'WITHDRAWN'
+               AND d_words LIKE '%ZZV 402:CANCELLED:false%' AND d_words LIKE '%credits DECISION/5000.00/OPEN%' AND d_words LIKE '% | money true' AND d_reader LIKE '%ZZV 402/DECIDED%'
+               AND d_carry = 'ZZV 401,ZZV 402' AND d_select = 'SUMMER_COURSE_REFUSED' AND d_reclaim = 'SUMMER_DECIDED'
+               AND d_hist = 'CONFIRMED:RESULTS ; PASSED_CLAIMED:STUDENT ; NOT_OUTSTANDING:OFFICER', false),
+      format('err=%s | %s | %s | %s | %s | %s | %s | %s | %s | %s', v_err, d_dec, d_row, d_entry, d_words, d_reader, d_carry, d_select, d_reclaim, d_hist));
+END $$;
+
+DO $$
+DECLARE SP text := '9847/9848'; S text := '9848/9849'; who uuid := gen_random_uuid(); prog text := 'C97994'; dept text; v_err text := NULL;
+        a uuid; b uuid; c3 uuid; sel_c uuid; g_ev int; ref text; sel401 uuid; sel402 uuid; sel301 uuid; j jsonb; n0 int; n1 int; n2 int;
+        p_flag1 text; p_flag2 text; p_hist text; p_row3 text; g_pre int; g_flag int; g_back int; k_pre text; k_flagged text; k_row402 text; z1 text; z2 text; z3 text;
+        c_kept text; c_reason text; c_nocl text; c_flag text; c_src text;
+        r_queue text; r_other text; r_hist text; r_ctr text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason', 'check V798', true);
+    dept := pg_temp.v779_world(SP, S, prog);
+    a := pg_temp.v779_student('984701', prog, SP, 400);
+    PERFORM pg_temp.v779_result(a, 'ZZV 401', SP, 1, 10, 15);
+    PERFORM pg_temp.v779_result(a, 'ZZV 402', SP, 1, 10, 15);
+    ref := pg_temp.v796_pay(a, S, ARRAY['ZZV 401', 'ZZV 402', 'ZZV 301'], who);
+    SELECT id INTO sel401 FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 401';
+    SELECT id INTO sel402 FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 402';
+    SELECT id INTO sel301 FROM registration.summer_selection WHERE student_id = a AND course_code = 'ZZV 301';
+    b := pg_temp.v779_student('984702', prog, SP, 400);
+    PERFORM pg_temp.v779_result(b, 'ZZV 401', SP, 1, 10, 15);
+    ref := pg_temp.v796_pay(b, S, ARRAY['ZZV 401'], who);
+    -- C owes ZZV 401 too, pays it and claims nothing
+    c3 := pg_temp.v779_student('984703', prog, SP, 400);
+    PERFORM pg_temp.v779_result(c3, 'ZZV 401', SP, 1, 10, 15);
+    ref := pg_temp.v796_pay(c3, S, ARRAY['ZZV 401'], who);
+    SELECT id INTO sel_c FROM registration.summer_selection WHERE student_id = c3 AND course_code = 'ZZV 401';
+    n0 := registration.summer_unverified(S);
+    PERFORM pg_temp.v793_as('student', a);
+    PERFORM pg_temp.v798_claim(a, 'ZZV 401', 'I passed ZZV 401 in the July 2026 resit; the result is not up');
+    PERFORM pg_temp.v798_claim(a, 'ZZV 402', 'I passed ZZV 402 in the July 2026 resit; the result is not up');
+    PERFORM pg_temp.v793_as('student', b);
+    PERFORM pg_temp.v798_claim(b, 'ZZV 401', 'B passed ZZV 401 in the July 2026 resit; not uploaded');
+    PERFORM pg_temp.v793_as('academic', who);
+    n1 := registration.summer_unverified(S);
+    -- the readers: the queue lists the claims under Needs review; a student's claims are their own, of the asked Summer
+    r_queue := (SELECT string_agg(q.course_code || ':' || q.review_flag, ',' ORDER BY q.course_code, q.student_id::text) FROM registration.summer_queue(S, NULL, NULL, NULL, NULL, 'ANY', NULL, 'REVIEW', NULL, NULL, NULL, 50, 0) q);
+    r_other := (SELECT string_agg(k.course_code, ',' ORDER BY k.course_code) FROM registration.summer_claims(b, S) k) || ' | ' || coalesce((SELECT string_agg(k.course_code, ',') FROM registration.summer_claims(a, SP) k), '-');
+    -- a pass published for ZZV 402 while the claim waits: the stronger flag shows, the claim still waits; the pass taken back, the claim's flag returns
+    PERFORM pg_temp.v779_result(a, 'ZZV 402', SP, 2, 30, 40);
+    -- the pass is published and no reconcile has read it: the gate reads it live and counts the course, and a Keep is refused (as a Confirm is)
+    g_pre := registration.summer_unverified(S);
+    k_pre := pg_temp.v798_words_of(registration.summer_verify(ARRAY[sel402], 'KEEP', 'Keeping it for the Summer examination', NULL));
+    j := registration.summer_reconcile_core(S, ARRAY[a]);
+    g_flag := registration.summer_unverified(S);
+    k_flagged := pg_temp.v798_words_of(registration.summer_verify(ARRAY[sel402], 'KEEP', 'Keeping it for the Summer examination', NULL));
+    k_row402 := (SELECT x.state || '/' || coalesce(x.review_flag, '-') || '/' || (x.passed_claim_kept_at IS NOT NULL) FROM registration.summer_selection x WHERE x.id = sel402);
+    p_flag1 := (SELECT coalesce(x.review_flag, '-') || '/' || (x.passed_claim_at IS NOT NULL AND x.passed_claim_kept_at IS NULL) FROM registration.summer_selection x WHERE x.id = sel402);
+    PERFORM set_config('moaum.maintenance', 'on', true);
+    DELETE FROM assessment.score WHERE student_id = a AND sheet_id IN (SELECT sh.id FROM assessment.score_sheet sh JOIN catalogue.offering o ON o.id = sh.offering_id WHERE o.course_code = 'ZZV 402' AND o.session = SP AND o.semester = 2);
+    PERFORM set_config('moaum.maintenance', '', true);
+    j := registration.summer_reconcile_core(S, ARRAY[a]);
+    p_flag2 := (SELECT coalesce(x.review_flag, '-') || '/' || x.needs_review FROM registration.summer_selection x WHERE x.id = sel402);
+    g_back := registration.summer_unverified(S);
+    p_hist := (SELECT string_agg(h.action || ':' || h.via, ' ; ' ORDER BY h.at) FROM registration.summer_selection_review h WHERE h.selection_id = sel402);
+    -- the Office keeps every claim of the Summer in one call: the gate count falls by exactly the claims it answers
+    j := registration.summer_verify(ARRAY[sel401, (SELECT x.id FROM registration.summer_selection x WHERE x.student_id = b AND x.course_code = 'ZZV 401')], 'KEEP', 'Neither is on the records of the Examinations Office', NULL);
+    n2 := registration.summer_unverified(S);
+    -- a flag of any other cause is counted: C's confirmed selection flagged EVIDENCE_CHANGED adds one (the claim's own flag, which only a claim can raise, adds none: n1 = n0 above)
+    UPDATE registration.summer_selection SET needs_review = true, review_flag = 'EVIDENCE_CHANGED' WHERE id = sel_c;
+    g_ev := registration.summer_unverified(S);
+    UPDATE registration.summer_selection SET needs_review = false, review_flag = NULL WHERE id = sel_c;
+    -- a claim and the answer to it are never taken back by a write
+    BEGIN UPDATE registration.summer_selection SET passed_claim_at = NULL WHERE id = sel402; z1 := 'allowed'; EXCEPTION WHEN check_violation THEN z1 := split_part(SQLERRM, ':', 1); END;
+    BEGIN UPDATE registration.summer_selection SET passed_claim_kept_at = NULL, passed_claim_kept_reason = NULL WHERE id = sel401; z2 := 'allowed'; EXCEPTION WHEN check_violation THEN z2 := split_part(SQLERRM, ':', 1); END;
+    BEGIN UPDATE registration.summer_selection SET passed_claim_at = now() - interval '1 day' WHERE id = sel401; z3 := 'allowed'; EXCEPTION WHEN check_violation THEN z3 := split_part(SQLERRM, ':', 1); END;
+    c_kept := (SELECT string_agg(a2.course_code || ':' || (x.passed_claim_kept_at IS NOT NULL), ',' ORDER BY a2.course_code) FROM registration.summer_selection x JOIN registration.summer_selection a2 ON a2.id = x.id WHERE x.student_id IN (a, b) AND x.passed_claim_at IS NOT NULL);
+    -- under any writer: a keep without its reason, with a short one, and a keep of a selection never claimed are refused by the table; a stray PASSED_CLAIMED flag is cleared
+    BEGIN UPDATE registration.summer_selection SET passed_claim_kept_at = now() WHERE id = sel402; c_reason := 'allowed';
+    EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS c_reason = CONSTRAINT_NAME; END;
+    BEGIN UPDATE registration.summer_selection SET passed_claim_kept_at = now(), passed_claim_kept_reason = 'short' WHERE id = sel402; c_nocl := 'allowed';
+    EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS c_nocl = CONSTRAINT_NAME; END;
+    BEGIN UPDATE registration.summer_selection SET passed_claim_kept_at = now(), passed_claim_kept_reason = 'Kept although nobody claimed it' WHERE id = sel301; c_flag := 'allowed';
+    EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS c_flag = CONSTRAINT_NAME; END;
+    UPDATE registration.summer_selection SET needs_review = true, review_flag = 'PASSED_CLAIMED' WHERE id = sel301;
+    c_src := (SELECT coalesce(x.review_flag, '-') || '/' || x.needs_review FROM registration.summer_selection x WHERE x.id = sel301);
+    -- the history of the new actions is as write-once as the rest
+    BEGIN UPDATE registration.summer_selection_review SET note = 'changed' WHERE selection_id = sel401 AND action = 'PASSED_CLAIMED'; r_hist := 'allowed';
+    EXCEPTION WHEN OTHERS THEN r_hist := split_part(SQLERRM, ':', 1); END;
+    r_ctr := (SELECT (position('SUMMER_CLAIM_OPEN' in pg_get_functiondef('registration.summer_verify(uuid[],text,text,text)'::regprocedure)) > 0)
+                 || '/' || (position('say so on My selections' in pg_get_functiondef('registration.summer_unselect(uuid,text,text)'::regprocedure)) > 0)
+                 || '/' || EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgname = 'trg_summer_claim_flag' AND t.tgrelid = 'registration.summer_selection'::regclass));
+    RAISE EXCEPTION 'the V798 (3) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err = 'the V798 (3) check undoes its writes' THEN v_err := NULL; END IF;
+  END;
+  PERFORM pg_temp.assert('V798: the claims that wait are not counted by the examination gate (the count is as it was with three of them waiting and with two kept), are listed in the queue under Needs review and read back as the student''s own of the asked Summer only',
+      coalesce(v_err IS NULL AND n1 = n0 AND r_queue = 'ZZV 401:PASSED_CLAIMED,ZZV 401:PASSED_CLAIMED,ZZV 402:PASSED_CLAIMED' AND r_other = 'ZZV 401 | -' AND n2 = n0 AND g_ev = n0 + 1 AND c_kept = 'ZZV 401:true,ZZV 401:true,ZZV 402:false', false),
+      format('err=%s | gate %s -> %s -> %s (flagged by another cause %s) | %s | %s | %s', v_err, n0, n1, n2, g_ev, r_queue, r_other, c_kept));
+  PERFORM pg_temp.assert('V798: Keep is refused over a pass on record — read live before any reconcile has flagged the course, and once PASSED_ON_RECORD stands — and the claim stays waiting; the gate counts the course while the pass stands, and not again once the pass is taken back and only the claim remains',
+      coalesce(v_err IS NULL AND k_pre = 'decided 0 unchanged 0 refused SUMMER_PASSED_KEEP' AND k_flagged = 'decided 0 unchanged 0 refused SUMMER_PASSED_KEEP'
+               AND k_row402 = 'CONFIRMED_OUTSTANDING/PASSED_ON_RECORD/false' AND g_pre = n0 + 1 AND g_flag = n0 + 1 AND g_back = n0, false),
+      format('err=%s | %s | %s | %s | gate %s -> %s -> %s -> %s', v_err, k_pre, k_flagged, k_row402, n0, g_pre, g_flag, g_back));
+  PERFORM pg_temp.assert('V798: a claim and the Academic Office''s answer to it are never taken back by a write of any kind (SUMMER_CLAIM_IMMUTABLE), whoever writes the selection',
+      coalesce(v_err IS NULL AND z1 = 'SUMMER_CLAIM_IMMUTABLE' AND z2 = 'SUMMER_CLAIM_IMMUTABLE' AND z3 = 'SUMMER_CLAIM_IMMUTABLE', false),
+      format('err=%s | %s | %s | %s', v_err, z1, z2, z3));
+  PERFORM pg_temp.assert('V798: a flag of another cause replaces the claim''s and the claim still waits — a pass published makes PASSED_ON_RECORD while the claim stays open; the pass taken back, the claim''s flag returns',
+      coalesce(v_err IS NULL AND p_flag1 = 'PASSED_ON_RECORD/true' AND p_flag2 = 'PASSED_CLAIMED/true' AND p_hist = 'CONFIRMED:RESULTS ; PASSED_CLAIMED:STUDENT ; FLAGGED:SYSTEM ; FLAG_CLEARED:SYSTEM', false),
+      format('err=%s | %s | %s | %s', v_err, p_flag1, p_flag2, p_hist));
+  PERFORM pg_temp.assert('V798: the table refuses a keep without a reason, one under ten characters and one for a selection that was never claimed (ck_sel_claim), a stray PASSED_CLAIMED flag on a selection with no claim is cleared whoever writes it, the history of a claim is write-once, and the migration''s pieces are in place',
+      coalesce(v_err IS NULL AND c_reason = 'ck_sel_claim' AND c_nocl = 'ck_sel_claim' AND c_flag = 'ck_sel_claim' AND c_src = '-/false' AND r_hist = 'SUMMER_REVIEW_KEPT' AND r_ctr = 'true/true/true', false),
+      format('err=%s | %s | %s | %s | %s | %s | %s', v_err, c_reason, c_nocl, c_flag, c_src, r_hist, r_ctr));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

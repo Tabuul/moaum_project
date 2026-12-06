@@ -9,9 +9,11 @@ import java.math.BigDecimal;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -156,6 +158,11 @@ class SummerController {
     public record StudentNote(@NotBlank @Pattern(regexp = SESSION) String session, @NotBlank @Size(max = 20) String course, @NotNull @Size(max = 2000) String note) {
     }
 
+    /** V798: the student's word that they passed a paid carry-over of theirs and its result is not on the portal yet (the database holds it to ten to five
+     *  hundred characters: SUMMER_CLAIM_NOTE); loose here, so that the database, not a bare 400, says so */
+    public record PassedClaim(@NotBlank @Pattern(regexp = SESSION) String session, @NotBlank @Size(max = 20) String course, @NotNull @Size(max = 2000) String note) {
+    }
+
     /** the student's Summer: the period, whether they may take it and why, the courses of the programme and the ones they owe (each
      *  with its own semester, the evidence on record, where they say they owe it, what the Academic Office found, selectable or why
      *  not, the fee), the fees published, what is owed and paid, the summary, the open reference, and the registration's courses.
@@ -177,11 +184,22 @@ class SummerController {
         out.put("period", period);
         out.put("eligibility", jdbc.sql("SELECT * FROM registration.summer_eligibility(:st, :s)").param("st", student).param("s", s).query().singleRow());
         // no Summer set: nothing is offered (the page says so by the eligibility's reason)
-        out.put("courses", period == null ? List.of()
-                : jdbc.sql("SELECT * FROM registration.summer_selectable(:st, :s)").param("st", student).param("s", s).query().listOfRows());
+        // V798: each course says whether the student may claim it passed (registration.summer_claimable: the tests the claim itself makes), so the page offers the button only where it is taken
+        List<Map<String, Object>> courses = period == null ? List.of()
+                : jdbc.sql("SELECT * FROM registration.summer_selectable(:st, :s)").param("st", student).param("s", s).query().listOfRows();
+        Set<String> claimable = period == null ? Set.of()
+                : new HashSet<>(jdbc.sql("SELECT registration.summer_claimable(:st, :s)").param("st", student).param("s", s).query(String.class).list());
+        out.put("courses", courses.stream().map(c -> {
+            Map<String, Object> row = new LinkedHashMap<>(c);
+            row.put("claimable", claimable.contains(String.valueOf(c.get("course_code"))));
+            return row;
+        }).toList());
         out.put("fee", jdbc.sql("SELECT * FROM finance.summer_fee_for(:st, :s)").param("st", student).param("s", s).query().listOfRows().stream().findFirst().orElse(null));
         out.put("account", json(jdbc.sql("SELECT registration.summer_account(:st, :s)::text").param("st", student).param("s", s).query(String.class).single()));
         out.put("summary", json(jdbc.sql("SELECT registration.summer_summary(:st, :s)::text").param("st", student).param("s", s).query(String.class).single()));
+        // V798: what the student has told the Academic Office about courses they say they passed (waiting, kept with its reason, or decided); a plain read
+        out.put("claims", jdbc.sql("SELECT course_code, claimed_at, claim_note, state, kept_at, kept_reason FROM registration.summer_claims(:st, :s)")
+                .param("st", student).param("s", s).query().listOfRows());
         // V793: the Total Credit Earned the portal calculates, the programme's requirement as the Academic Office recorded it (none when none
         // is), what the Summer holds and the projection, and the credit-unit cap with what is left of it
         out.put("tce", period == null ? null : json(jdbc.sql("SELECT registration.summer_tce(:st, :s)::text").param("st", student).param("s", s).query(String.class).single()));
@@ -316,6 +334,18 @@ class SummerController {
     @Transactional
     Map<String, Object> note(Authentication auth, @Valid @RequestBody StudentNote body) {
         jdbc.sql("SELECT registration.summer_student_note(:st, :s, :c, :n)").param("st", me(auth)).param("s", body.session())
+                .param("c", code(body.course())).param("n", body.note().trim()).query().listOfRows();
+        return Map.of("ok", true);
+    }
+
+    /** V798: the student says a paid carry-over of theirs was passed and its result is not on the portal yet. The course stays registered and paid; it waits
+     *  in the Academic Office's queue, which keeps it with a reason or decides it (the database holds every rule: identity, the paid and registered state,
+     *  once for the selection). ICT Support's read-only view is refused by the filter, as for every POST */
+    @PostMapping("/api/v1/me/summer/claim")
+    @PreAuthorize("hasAuthority('OFFICE_student')")
+    @Transactional
+    Map<String, Object> claim(Authentication auth, @Valid @RequestBody PassedClaim body) {
+        jdbc.sql("SELECT registration.summer_claim_passed(:st, :s, :c, :n)").param("st", me(auth)).param("s", body.session())
                 .param("c", code(body.course())).param("n", body.note().trim()).query().listOfRows();
         return Map.of("ok", true);
     }

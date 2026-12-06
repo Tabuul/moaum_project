@@ -27,7 +27,7 @@ import { OrgFilters } from "./OrgFilters";
 import { orgFromFacets } from "@/lib/summer-org";
 import { SelectionDetail } from "./SelectionDetail";
 
-type Decision = "CONFIRM" | "NOT_OUTSTANDING" | "REJECT" | "REOPEN";
+type Decision = "CONFIRM" | "NOT_OUTSTANDING" | "REJECT" | "REOPEN" | "KEEP";
 interface Pending { decision: Decision; ids: string[]; rows: SummerSelectionRow[]; all: boolean }
 interface Outcome { decision: Decision; decided: number; unchanged: number; credited: number; applied: number; withdrawn: number; batches: string[]; refused: { id: string; code: string; message: string }[]; of: number }
 
@@ -49,6 +49,7 @@ function DecideDialog({ session, pending, onClose, onDone }: { session: string; 
   const [done, setDone] = useState(0);
   const [problem, setProblem] = useState<Problem | null>(null);
   const money = pending.decision === "NOT_OUTSTANDING" || pending.decision === "REJECT";
+  const reasoned = money || pending.decision === "KEEP";   // V798: keeping a claimed course needs a reason the student reads
   const preview = decisionPreview(pending.rows);
   const ok = !word.needsReason || reasonOk(reason);
   async function run() {
@@ -72,15 +73,17 @@ function DecideDialog({ session, pending, onClose, onDone }: { session: string; 
     }
   }
   return (
-    <Modal title={`${word.label}${money ? "…" : ""}`} sub={plural(pending.ids.length, "selection")} onClose={onClose}
+    <Modal title={`${word.label}${reasoned ? "…" : ""}`} sub={plural(pending.ids.length, "selection")} onClose={onClose}
       foot={<>
         <Btn kind="ghost" size="md" disabled={busy} onClick={onClose}>Cancel</Btn>
         <Btn kind={pending.decision === "REJECT" ? "urgent" : "primary"} size="md" busy={busy} busyLabel="Deciding…" disabled={busy || !ok} onClick={() => void run()}>{word.label}</Btn>
       </>}>
-      {money ? (
+      {reasoned ? (
         <>
           <p className="sub2" style={{ marginTop: 0 }}>
-            {pending.decision === "NOT_OUTSTANDING"
+            {pending.decision === "KEEP"
+              ? "The student says they passed this course and the portal has no result to show it. Keeping it registered tells the student why. Use this when the Academic Office has looked and the course is still owed."
+              : pending.decision === "NOT_OUTSTANDING"
               ? "Use this when a published result shows the student does not owe the course. The student is told the reason."
               : "Use this when the course is not one the student may take in the Summer (for example it is not theirs to owe). The student is told the reason."}
           </p>
@@ -100,8 +103,10 @@ function DecideDialog({ session, pending, onClose, onDone }: { session: string; 
               ? `${preview.sentence} The credit pays any course the student had selected and not paid, and the next course they select, when its fee is the same; the Bursary settles what is never used. Nothing is refunded automatically.`
               : preview.sentence}
         </Note>
+      ) : pending.decision === "KEEP" ? (
+        <div className="sub2">The course stays registered and paid. The student cannot say it again; you may still decide it Not outstanding later.</div>
       ) : pending.decision === "CONFIRM" ? (
-        <div className="sub2">The selection is confirmed outstanding against the record. A course with a pass on record cannot be confirmed.</div>
+        <div className="sub2">The selection is confirmed outstanding against the record. A course with a pass on record cannot be confirmed. A course the student says they passed is kept registered, not confirmed.</div>
       ) : (
         <div className="sub2">The selection goes back to pending verification. A course already decided and paid cannot be reopened.</div>
       )}
@@ -259,6 +264,13 @@ export function SummerQueue({ session, view, filters, page, maySet }: { session:
         </div>
       </form>
 
+      {(c.claim ?? 0) > 0 ? (
+        <Note kind="info" title={`${plural(c.claim ?? 0, "selection")} where the student says they passed the course`}>
+          These are paid carry-overs that stay registered{maySet ? " until you keep them (with a reason) or decide them Not outstanding or Rejected" : " until the Academic Office keeps them or decides them"}. A carry-over is confirmed by its results, so the Pending tab does not list it: the selections that need review do, with these among them.{" "}
+          <Btn kind="ghost" size="sm" onClick={() => nav({ flag: "REVIEW", state: "ANY" })}>Show what needs review</Btn>
+        </Note>
+      ) : null}
+
       <Tabs label="Verification status" value={(filters.state || "ANY") as string} onChange={(s) => nav({ state: s })}
         items={[
           ...VERIFICATIONS.map((v) => ({ id: v as string, label: STATE_FILTER_WORD[v], count: String(c[v]) })),
@@ -304,6 +316,7 @@ export function SummerQueue({ session, view, filters, page, maySet }: { session:
               <div className="row mt-2" role="region" aria-label="Decide the selections ticked" style={{ flexWrap: "wrap", gap: "var(--s-2)" }}>
                 <b>{pickedAll ? `All ${checked.size.toLocaleString()}${pickedAll.total > checked.size ? ` of ${pickedAll.total.toLocaleString()} (the first ${checked.size.toLocaleString()})` : ""} matching selected` : `${checked.size.toLocaleString()} selected`}</b>
                 <Btn kind="primary" size="sm" disabled={busy !== null} onClick={() => decide("CONFIRM")}>Confirm</Btn>
+                <Btn kind="ghost" size="sm" disabled={busy !== null} onClick={() => decide("KEEP")}>Keep registered…</Btn>
                 <Btn kind="ghost" size="sm" disabled={busy !== null} onClick={() => decide("NOT_OUTSTANDING")}>Not outstanding…</Btn>
                 <Btn kind="urgent" size="sm" disabled={busy !== null} onClick={() => decide("REJECT")}>Reject…</Btn>
                 <Btn kind="ghost" size="sm" disabled={busy !== null} onClick={() => decide("REOPEN")}>Reopen</Btn>
@@ -336,6 +349,7 @@ export function SummerQueue({ session, view, filters, page, maySet }: { session:
                   <PaymentPill r={r} />
                   {flagged ? <span className="blk"><Pil kind="warn" title={reviewReasonWord(r.review_flag, r.basis)}>NEEDS REVIEW</Pil><span className="blk sub2">{reviewReasonWord(r.review_flag, r.basis)}</span></span> : null}
                   {r.clarification_open ? <span className="blk"><Pil kind="info">CLARIFICATION ASKED</Pil></span> : null}
+                  {r.claim_open ? <span className="blk"><Pil kind="warn">STUDENT SAYS PASSED</Pil></span> : null}
                 </span>,
                 <Btn key={`d${id}`} kind="ghost" size="sm" onClick={() => setDetail(id)}>Details</Btn>,
               ];

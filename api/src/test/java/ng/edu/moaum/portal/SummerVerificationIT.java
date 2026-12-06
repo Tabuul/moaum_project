@@ -923,4 +923,163 @@ class SummerVerificationIT {
             s.close();
         }
     }
+
+    /* ── 13: V798, a student says a paid carry-over was passed ── */
+
+    ResponseEntity<Map> claim(String token, Scene s, String course, String note) {
+        return it.call(token, HttpMethod.POST, "/api/v1/me/summer/claim", Map.of("session", s.session, "course", course, "note", note));
+    }
+
+    /** the old portal's results of the session before, as the Academic Office would have them loaded: each matric failed the first-semester course c1
+     *  and the second-semester course c2 (so the Summer reads each as a carry-over the results confirm) */
+    void failedLastSession(Scene s, String... matrics) {
+        StringBuilder first = new StringBuilder("["), second = new StringBuilder("[");
+        for (String m : matrics) {
+            if (first.length() > 1) {
+                first.append(',');
+                second.append(',');
+            }
+            first.append("{\"matric\":\"").append(m).append("\",\"course\":\"").append(s.c1).append("\",\"total\":\"30\",\"level\":\"400\"}");
+            second.append("{\"matric\":\"").append(m).append("\",\"course\":\"").append(s.c2).append("\",\"total\":\"35\",\"level\":\"400\"}");
+        }
+        it.db(() -> {
+            jdbc.sql("SELECT set_config('moaum.actor_office', 'ict', true)").query().listOfRows();
+            jdbc.sql("SELECT assessment.import_legacy_semester(:s, 1, CAST(:rows AS jsonb), true)").param("s", s.before).param("rows", first.append(']').toString()).query().listOfRows();
+            jdbc.sql("SELECT assessment.import_legacy_semester(:s, 2, CAST(:rows AS jsonb), true)").param("s", s.before).param("rows", second.append(']').toString()).query().listOfRows();
+            return null;
+        });
+    }
+
+    @Test
+    void aStudentSaysAPaidCarryOverWasPassedAndTheAcademicOfficeKeepsItOrDecidesItWhileNothingOfTheRecordMoves() {
+        Scene s = new Scene(9000, 9600);
+        try {
+            UUID a = s.student("A", 0, 400);
+            UUID b = s.student("B", 1, 400);
+            UUID c = s.student("E", 2, 400);
+            UUID f = s.student("F", 3, 400);
+            String ta = student(a), tb = student(b), tc = student(c);
+            String academic = ItSupport.token("academic");
+            failedLastSession(s, s.matric(0), s.matric(1));
+            String note = "I wrote it in the July 2026 resit and passed; the result is not on the portal yet";
+
+            // A owes both courses and pays for them; B selects one and does not pay; C pays a course nobody owes (own choice, pending the Office)
+            assertThat(select(ta, s, s.c1, s.c2).getStatusCode().value()).isEqualTo(200);
+            pay(ta, s);
+            assertThat(select(tb, s, s.c1).getStatusCode().value()).isEqualTo(200);
+            assertThat(select(tc, s, s.c3).getStatusCode().value()).isEqualTo(200);
+            pay(tc, s);
+            assertThat(row(mine(ta, s), s.c1)).containsEntry("basis", "CARRY_OVER").containsEntry("verification", "CONFIRMED_OUTSTANDING");
+            assertThat((List<?>) mine(ta, s).get("claims")).isEmpty();
+            // the page is told which courses it may offer the claim for: A's paid carry-overs; not B's unpaid one, nor the course C chose for themselves
+            assertThat(row(mine(ta, s), s.c1)).containsEntry("claimable", true);
+            assertThat(row(mine(ta, s), s.c2)).containsEntry("claimable", true);
+            assertThat(row(mine(tb, s), s.c1)).containsEntry("claimable", false);
+            assertThat(row(mine(tc, s), s.c3)).containsEntry("claimable", false);
+            int carryBefore = jdbc.sql("SELECT count(*) FROM registration.carryovers(:s) WHERE course_code IN (:a, :b)").param("s", a).param("a", s.c1).param("b", s.c2).query(Integer.class).single();
+
+            // what the database refuses is said in its own words: too few characters, an unpaid course, a course nobody owes, a course never selected
+            assertThat(claim(ta, s, s.c1, "short").getBody()).containsEntry("code", "SUMMER_CLAIM_NOTE");
+            assertThat(claim(tb, s, s.c1, note).getBody()).containsEntry("code", "SUMMER_CLAIM_UNPAID");
+            assertThat(claim(tc, s, s.c3, note).getBody()).containsEntry("code", "SUMMER_CLAIM_NOT_CARRY_OVER");
+            assertThat(claim(tc, s, s.c1, note).getBody()).containsEntry("code", "SUMMER_NOT_YOURS");
+            assertThat(claim(tb, s, s.c1, note).getStatusCode().value()).isEqualTo(422);
+
+            // ICT Support's read-only view cannot say it for the student
+            assertThat(it.call(ItSupport.token("registrar"), HttpMethod.PUT, "/api/v1/student-auth/accounts/" + f, Map.of("password", "first password 7798")).getStatusCode().value()).isEqualTo(200);
+            String tag = UUID.randomUUID().toString().substring(0, 4).toUpperCase().replaceAll("[^A-Z0-9]", "Q");
+            String agent = TestTokens.token(agent("S" + tag), List.of("ictagent"));
+            ResponseEntity<Map> opened = it.call(agent, HttpMethod.POST, "/api/v1/helpdesk/support/students/" + f + "/portal-view", Map.of("reason", "The student says a carry-over was passed"));
+            assertThat(opened.getStatusCode().value()).as(String.valueOf(opened.getBody())).isEqualTo(200);
+            ResponseEntity<Map> viewClaim = claim(String.valueOf(opened.getBody().get("token")), s, s.c1, note);
+            assertThat(viewClaim.getStatusCode().value()).isEqualTo(403);
+            assertThat(viewClaim.getBody()).containsEntry("code", "SUPPORT_VIEW_READ_ONLY");
+
+            // the gate's count before any claim is made
+            long claimsFreeGate = jdbc.sql("SELECT registration.summer_unverified(:s)").param("s", s.session).query(Long.class).single();
+            assertThat(claimsFreeGate).isEqualTo(1);
+
+            // A says they passed the first course: it stays registered and paid, confirmed by its results, and waits for the Academic Office
+            ResponseEntity<Map> said = claim(ta, s, s.c1, note);
+            assertThat(said.getStatusCode().value()).as(String.valueOf(said.getBody())).isEqualTo(200);
+            Map<String, Object> page = mine(ta, s);
+            assertThat((List<Map<String, Object>>) page.get("claims")).singleElement()
+                    .satisfies(x -> assertThat(x).containsEntry("course_code", s.c1).containsEntry("state", "WAITING").containsEntry("claim_note", note));
+            assertThat(row(page, s.c1)).containsEntry("verification", "CONFIRMED_OUTSTANDING").containsEntry("claimable", false);
+            assertThat(row(page, s.c2)).containsEntry("claimable", true);
+            assertThat(entry(a, s, s.c1, "status")).isIn("APPROVED", "REGISTERED");
+            assertThat(jdbc.sql("SELECT state FROM registration.summer_charge WHERE student_id = :st AND session = :s AND course_code = :c AND kind = 'COURSE'")
+                    .param("st", a).param("s", s.session).param("c", s.c1).query(String.class).single()).isEqualTo("PAID");
+            assertThat(jdbc.sql("SELECT count(*) FROM registration.carryovers(:s) WHERE course_code IN (:a, :b)").param("s", a).param("a", s.c1).param("b", s.c2).query(Integer.class).single()).isEqualTo(carryBefore);
+            // once for the selection: the same claim again is refused as waiting
+            assertThat(claim(ta, s, s.c1, note).getBody()).containsEntry("code", "SUMMER_CLAIM_WAITING");
+
+            // the Office sees it under Needs review: the row says the student says they passed, the counts and the drawer too
+            UUID selC1 = selection(page, s.c1);
+            Map<String, Object> flagged = it.get(academic, s.path + "/selections?flag=REVIEW&state=ANY&size=200").getBody();
+            assertThat(queueRow(flagged, selC1)).containsEntry("review_flag", "PASSED_CLAIMED").containsEntry("needs_review", true).containsEntry("claim_open", true);
+            assertThat(((Number) ((Map<String, Object>) flagged.get("counts")).get("claim")).intValue()).isGreaterThanOrEqualTo(1);
+            Map<String, Object> detail = (Map<String, Object>) it.get(academic, s.path + "/selections/" + selC1).getBody().get("selection");
+            assertThat(detail).containsEntry("claim_open", true).containsEntry("review_flag", "PASSED_CLAIMED").containsEntry("passed_claim_note", note);
+            assertThat(detail.get("passed_claim_at")).isNotNull();
+            // the claim's own words are the write-once history's: a later reply or a blanked note on the student's own column does not change what the Office reads
+            assertThat(it.call(ta, HttpMethod.POST, "/api/v1/me/summer/note", Map.of("session", s.session, "course", s.c1, "note", "At the Idah centre, on 12 July")).getStatusCode().value()).isEqualTo(200);
+            assertThat((Map<String, Object>) it.get(academic, s.path + "/selections/" + selC1).getBody().get("selection")).containsEntry("passed_claim_note", note).containsEntry("claim_open", true);
+            // the export words the flag and says the claim waits (never the raw code)
+            String waitingCsv = new String(it.getBytes(academic, s.path + "/selections/export?state=ANY").getBody(), StandardCharsets.UTF_8);
+            assertThat(waitingCsv).contains("Student says passed").contains("Yes: The student says they passed it").contains("Yes: waiting for the Academic Office").doesNotContain("PASSED_CLAIMED");
+            // an unclaimed course carries no claim
+            assertThat(queueRow(it.get(academic, s.path + "/selections?state=ANY&size=200").getBody(), selection(mine(ta, s), s.c2))).containsEntry("claim_open", false);
+
+            // the Office cannot Confirm over a waiting claim (it would lose it unanswered), and a Keep needs its reason
+            ResponseEntity<Map> confirm = decide(s, academic, List.of(selC1), "CONFIRM", null);
+            assertThat(((List<Map<String, Object>>) confirm.getBody().get("refused")).stream().map(r -> r.get("code")).toList()).containsExactly("SUMMER_CLAIM_OPEN");
+            assertThat(decide(s, academic, List.of(selC1), "KEEP", "short").getBody()).containsEntry("code", "SUMMER_REASON");
+            assertThat(((List<Map<String, Object>>) decide(s, academic, List.of(selection(mine(tc, s), s.c3)), "KEEP", "Nobody claimed this course at all").getBody().get("refused")).stream().map(r -> r.get("code")).toList())
+                    .containsExactly("SUMMER_NO_CLAIM");
+            // the examination gate does not count a claim alone: one student's say-so never holds the examinations for everyone (C's pending course is the one it counts)
+            long openBefore = jdbc.sql("SELECT registration.summer_unverified(:s)").param("s", s.session).query(Long.class).single();
+            assertThat(openBefore).as("C's paid, pending course is counted; A's claim is not").isEqualTo(claimsFreeGate);
+
+            // Keep registered, with a reason: the course stays on A's registration and the student reads why
+            ResponseEntity<Map> kept = decide(s, academic, List.of(selC1), "KEEP", "The result is in the lecturer's sheet for the July resit; the course stands");
+            assertThat(kept.getStatusCode().value()).as(String.valueOf(kept.getBody())).isEqualTo(200);
+            assertThat(kept.getBody()).containsEntry("decided", 1);
+            Map<String, Object> afterKeep = mine(ta, s);
+            assertThat((List<Map<String, Object>>) afterKeep.get("claims")).singleElement()
+                    .satisfies(x -> assertThat(x).containsEntry("state", "KEPT").containsEntry("kept_reason", "The result is in the lecturer's sheet for the July resit; the course stands"));
+            assertThat(row(afterKeep, s.c1)).containsEntry("verification", "CONFIRMED_OUTSTANDING");
+            assertThat(entry(a, s, s.c1, "status")).isIn("APPROVED", "REGISTERED");
+            assertThat(queueRow(it.get(academic, s.path + "/selections?state=ANY&size=200").getBody(), selC1)).containsEntry("claim_open", false).containsEntry("needs_review", false);
+            assertThat(jdbc.sql("SELECT registration.summer_unverified(:s)").param("s", s.session).query(Long.class).single()).isEqualTo(openBefore);
+            // a second Keep, and a claim over the answer, are refused; the write-once history holds the words of both
+            assertThat(((List<Map<String, Object>>) decide(s, academic, List.of(selC1), "KEEP", "Kept again with another reason of length").getBody().get("refused")).stream().map(r -> r.get("code")).toList())
+                    .containsExactly("SUMMER_NO_CLAIM");
+            assertThat(claim(ta, s, s.c1, note).getBody()).containsEntry("code", "SUMMER_CLAIM_KEPT");
+            assertThat(new String(it.getBytes(academic, s.path + "/selections/export?state=ANY").getBody(), StandardCharsets.UTF_8)).contains("Yes: kept registered");
+            assertThat(jdbc.sql("SELECT string_agg(h.action, ',' ORDER BY h.at) FROM registration.summer_selection_review h WHERE h.selection_id = :id AND h.action IN ('PASSED_CLAIMED', 'CLAIM_KEPT')")
+                    .param("id", selC1).query(String.class).single()).isEqualTo("PASSED_CLAIMED,CLAIM_KEPT");
+            assertThat(jdbc.sql("SELECT count(*) FROM registration.carryovers(:s) WHERE course_code IN (:a, :b)").param("s", a).param("a", s.c1).param("b", s.c2).query(Integer.class).single()).isEqualTo(carryBefore);
+
+            // A says the same of the second course; this time the Office decides it Not outstanding: the entry is withdrawn and the fee held as a Summer credit
+            assertThat(claim(ta, s, s.c2, note).getStatusCode().value()).isEqualTo(200);
+            UUID selC2 = selection(mine(ta, s), s.c2);
+            ResponseEntity<Map> decided = decide(s, academic, List.of(selC2), "NOT_OUTSTANDING", "A pass is on the lecturer's sheet; the course is not owed");
+            assertThat(decided.getStatusCode().value()).as(String.valueOf(decided.getBody())).isEqualTo(200);
+            assertThat(decided.getBody()).containsEntry("decided", 1).containsEntry("withdrawn", 1);
+            assertThat(money(decided.getBody().get("credited"))).isEqualByComparingTo("5000");
+            assertThat(entry(a, s, s.c2, "status")).isEqualTo("WITHDRAWN");
+            Map<String, Object> afterDecision = mine(ta, s);
+            assertThat((List<Map<String, Object>>) afterDecision.get("claims")).extracting(x -> x.get("course_code"), x -> x.get("state"))
+                    .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple(s.c1, "KEPT"), org.assertj.core.groups.Tuple.tuple(s.c2, "DECIDED"));
+            // a decided course takes no more claims
+            assertThat(claim(ta, s, s.c2, note).getBody()).containsEntry("code", "SUMMER_DECIDED");
+            // B, who never paid, takes the course back with Remove, as before: nothing owed and no claim
+            ResponseEntity<Map> removed = it.call(tb, HttpMethod.POST, "/api/v1/me/summer/unselect", Map.of("session", s.session, "course", s.c1));
+            assertThat(removed.getStatusCode().value()).as(String.valueOf(removed.getBody())).isEqualTo(200);
+            assertThat((List<?>) mine(tb, s).get("claims")).isEmpty();
+        } finally {
+            s.close();
+        }
+    }
 }

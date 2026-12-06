@@ -104,6 +104,17 @@ class SummerReviewController {
                    WHERE cr.source = 'DECISION' AND c.kind = 'COURSE' AND c.student_id = q.student_id AND c.session = :s AND c.course_code = q.course_code
                    ORDER BY (cr.state = 'OPEN') DESC, (cr.state = 'APPLIED') DESC, cr.created_at DESC LIMIT 1) END""";
 
+    /** V798: whether the student's claim that they passed the course waits for the Academic Office (said, not answered, not decided) */
+    private static final String CLAIM_OPEN = """
+            (SELECT (cl.passed_claim_at IS NOT NULL AND cl.passed_claim_kept_at IS NULL AND cl.state IN ('PENDING_VERIFICATION', 'CONFIRMED_OUTSTANDING'))
+               FROM registration.summer_selection cl WHERE cl.id = q.selection_id)""";
+
+    /** V798: where the student's claim stands, for the export: WAITING for the Academic Office, KEPT registered, or DECIDED against the course (null: no claim) */
+    private static final String CLAIM_STATE = """
+            (SELECT CASE WHEN cs.passed_claim_at IS NULL THEN NULL WHEN cs.state IN ('NOT_OUTSTANDING', 'REJECTED') THEN 'DECIDED'
+                         WHEN cs.passed_claim_kept_at IS NOT NULL THEN 'KEPT' ELSE 'WAITING' END
+               FROM registration.summer_selection cs WHERE cs.id = q.selection_id)""";
+
     private static final String QUEUE_ARGS = ":s, :fac, :dept, :prog, :level, :state, :evidence, :flag, :basis, :paid, :q";
 
     /**
@@ -116,10 +127,10 @@ class SummerReviewController {
     private JdbcClient.StatementSpec queueSql(String s, Query f, int limit, int offset) {
         boolean paid = "PAID".equals(f.paid());
         String sql = paid
-                ? "WITH q0 AS (SELECT q.*, " + CREDIT_STATE + " AS credit_state FROM registration.summer_queue(" + QUEUE_ARGS + ", " + Integer.MAX_VALUE
+                ? "WITH q0 AS (SELECT q.*, " + CREDIT_STATE + " AS credit_state, " + CLAIM_OPEN + " AS claim_open, " + CLAIM_STATE + " AS claim_state FROM registration.summer_queue(" + QUEUE_ARGS + ", " + Integer.MAX_VALUE
                   + ", 0) WITH ORDINALITY AS q) SELECT count(*) OVER () AS paid_total, q0.* FROM q0 WHERE q0.charge_state = 'PAID' OR q0.credit_state IS NOT NULL"
                   + " ORDER BY q0.ordinality LIMIT :limit OFFSET :offset"
-                : "SELECT q.*, " + CREDIT_STATE + " AS credit_state FROM registration.summer_queue(" + QUEUE_ARGS + ", :limit, :offset) WITH ORDINALITY AS q"
+                : "SELECT q.*, " + CREDIT_STATE + " AS credit_state, " + CLAIM_OPEN + " AS claim_open, " + CLAIM_STATE + " AS claim_state FROM registration.summer_queue(" + QUEUE_ARGS + ", :limit, :offset) WITH ORDINALITY AS q"
                   + " ORDER BY q.ordinality";
         return jdbc.sql(sql)
                 .param("s", s).param("fac", f.b().fac(), Types.VARCHAR).param("dept", f.b().dept(), Types.VARCHAR).param("prog", f.b().prog(), Types.VARCHAR)
@@ -238,7 +249,8 @@ class SummerReviewController {
                        count(*) FILTER (WHERE x.state = 'NOT_OUTSTANDING') AS not_outstanding,
                        count(*) FILTER (WHERE x.state = 'REJECTED') AS rejected,
                        count(*) FILTER (WHERE x.needs_review) AS review,
-                       count(*) FILTER (WHERE x.clarification_open) AS clarification
+                       count(*) FILTER (WHERE x.clarification_open) AS clarification,
+                       count(*) FILTER (WHERE x.passed_claim_at IS NOT NULL AND x.passed_claim_kept_at IS NULL AND x.state IN ('PENDING_VERIFICATION', 'CONFIRMED_OUTSTANDING')) AS claim
                   FROM registration.summer_selection x
                   JOIN people.student st ON st.id = x.student_id
                   LEFT JOIN ref.programme p ON p.code = st.programme_code
@@ -257,6 +269,7 @@ class SummerReviewController {
         out.put("REJECTED", num(r.get("rejected")));
         out.put("review", num(r.get("review")));
         out.put("clarification", num(r.get("clarification")));
+        out.put("claim", num(r.get("claim")));   // V798: claims waiting for the Academic Office
         return out;
     }
 
@@ -315,6 +328,9 @@ class SummerReviewController {
                        x.course_code, k.title, x.units, k.semester AS course_semester, x.original_session, x.original_semester, x.original_source,
                        x.basis, x.state, x.verified_via, x.decision_reason, ev.evidence, ev.evidence_at, x.needs_review, x.review_flag,
                        x.clarification_open, x.clarification_note, x.student_note, ch.state AS charge_state,
+                       x.passed_claim_at, x.passed_claim_kept_at, x.passed_claim_kept_reason,
+                       (SELECT v.note FROM registration.summer_selection_review v WHERE v.selection_id = x.id AND v.action = 'PASSED_CLAIMED' ORDER BY v.at DESC LIMIT 1) AS passed_claim_note,
+                       (x.passed_claim_at IS NOT NULL AND x.passed_claim_kept_at IS NULL AND x.state IN ('PENDING_VERIFICATION', 'CONFIRMED_OUTSTANDING')) AS claim_open,
                        EXISTS (SELECT 1 FROM registration.course_registration r
                                  JOIN registration.entry e ON e.registration_id = r.id AND e.status NOT IN ('DROPPED', 'WITHDRAWN')
                                  JOIN catalogue.offering o ON o.id = e.offering_id
@@ -462,6 +478,20 @@ class SummerReviewController {
             "RESULT_AWAITED", "Result awaited",
             "NO_RESULT", "No result on record",
             "CLEARED_BY_TRANSFER", "Cleared by a transfer: not owed");
+    /** the Needs review column's words for each flag, as the queue screen gives them (lib/summer.ts REVIEW_REASON_WORD); V798: PASSED_CLAIMED, a student's
+     *  claim that they passed the course, is worded like the others, never printed as its code */
+    private static final Map<String, String> FLAG = Map.of(
+            "PASSED_ON_RECORD", "A pass is on record",
+            "EVIDENCE_CHANGED", "The result this rested on changed",
+            "ENTRY_REMOVED", "The course was taken off the registration",
+            "PASSED_CLAIMED", "The student says they passed it");
+
+    /** the Student says passed column's words (V798) */
+    private static final Map<String, String> CLAIM = Map.of(
+            "WAITING", "Yes: waiting for the Academic Office",
+            "KEPT", "Yes: kept registered",
+            "DECIDED", "Yes: decided");
+
     private static final Map<String, String> BASIS = Map.of(
             "CARRY_OVER", "Carry-over",
             "AUTHORISED", "Authorised course",
@@ -485,7 +515,7 @@ class SummerReviewController {
         Map<String, String> departments = names("ref.department");
         SummerAccess.Csv csv = new SummerAccess.Csv("Matriculation number", "Name", "Faculty", "Department", "Programme", "Level", "Category", "Course", "Title",
                 "Units", "Course semester", "Original session", "Original semester", "Registration category", "Verification status", "Verified by",
-                "Result evidence", "Needs review", "Clarification", "Payment", "Reason", "Decided on");
+                "Result evidence", "Needs review", "Student says passed", "Clarification", "Payment", "Reason", "Decided on");
         queueSql(s, f, EXPORT_ROWS, 0)
                 .query((RowCallbackHandler) rs -> {
                     String note = rs.getString("clarification_note");
@@ -496,7 +526,8 @@ class SummerReviewController {
                             VERIFICATION.getOrDefault(rs.getString("state"), rs.getString("state")),
                             SummerAccess.verifiedByWord(rs.getString("verified_via")),
                             EVIDENCE.getOrDefault(rs.getString("evidence"), rs.getString("evidence")),
-                            rs.getBoolean("needs_review") ? "Yes" + (rs.getString("review_flag") == null ? "" : ": " + rs.getString("review_flag")) : "No",
+                            rs.getBoolean("needs_review") ? "Yes" + (rs.getString("review_flag") == null ? "" : ": " + FLAG.getOrDefault(rs.getString("review_flag"), rs.getString("review_flag"))) : "No",
+                            rs.getString("claim_state") == null ? "No" : CLAIM.getOrDefault(rs.getString("claim_state"), "No"),   // Map.of refuses a null key
                             rs.getBoolean("clarification_open") ? "Asked" + (note == null ? "" : ": " + note) : "No",
                             SummerAccess.paymentWord(rs.getString("charge_state"), rs.getBoolean("entry_live"), rs.getString("credit_state")),
                             rs.getString("decision_reason"), rs.getObject("decided_at"));
