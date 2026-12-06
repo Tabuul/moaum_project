@@ -77,6 +77,20 @@ Programme code, Programme, Level, PG stage, Fresh or returning, Entry mode, Seme
 Kind, Item, Amount. Uploaded back unchanged every line reads the same; change an amount or a stage and the preview shows just that.
 The Postgraduate School's list of students with no fee stated (`finance.pg_unstated_by_stage`) names each student's stage.
 
+## How long a big upload takes (V801)
+
+An upload is one database transaction, and the database stops a statement that runs longer than its limit (30 s on the live portal; the
+Slow statements page shows it). The Bursary's PG workbook of 6 December 2026 (4,216 rows, 278 programmes) was stopped: read on a copy of
+the live data its preview took 24 to 28 s and its upload 25 s. The time went to the second pass of `finance.import_fee_structure`, which
+looked up each row's faculty, programme and fee group and inserted it one statement at a time, so a statement-level trigger of
+`finance.fee_schedule` (V795's, the wallet's) ran once a row. From V801 the lines go in as ONE `INSERT … SELECT` in the file's order, with
+the same readings and the same counts (proved row by row against the old function on the 4,216-row workbook and on 1,285 varied rows, both
+scopes: identical lines, identical counts). The workbook's preview then takes about 55% of the time (18 to 20 s on the same copy, the
+upload 15 s). What stays per line, on purpose: the table's row triggers — the audit of each line, the programme alias and the PG guard —
+about 10 s of those 15 s for 4,216 lines. A file much larger than this one can still meet the limit: upload it in parts ("Replace only
+what the file names", every row of a programme in the same part), or ask the Directorate of ICT to raise the `statement_timeout` of the
+portal's database role (a setting of the database, not of the portal).
+
 ## The layouts read
 
 All sheets of the workbook are read (`lib/fee-matrix.ts`, tested):

@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1106
+\set EXPECTED 1108
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -54544,6 +54544,43 @@ BEGIN
                AND u_w2 = 'PENDING_VERIFICATION/-/over=false/flag=-/ev=RESULT_PASSED | charge CANCELLED | entry -' AND u_rec2 = u_w2 || ' | taken back 0' AND u_pool = 'true/-' AND u_w3 = 'ok'
                AND u_w4 = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED,DUE | entry -', false),
       format('err=%s | %s | %s | %s | %s | %s | %s | %s', v_err, u_w1, u_re, u_w2, u_rec2, u_pool, u_w3, u_w4));
+END $$;
+
+-- ── V801: a fee structure upload inserts its lines in ONE statement. The Bursary's 4,216-row PG workbook (6 December 2026) took 24 to 28 s to preview against the database's 30 s: its
+--          second pass inserted a row at a time, so a statement-level trigger of the table (V795's, the wallet's) ran once a row. A trigger of the check counts the statements that insert
+--          into finance.fee_schedule: the 48 lines of a file go in as ONE, the counts the function returns are those of the lines, and a second upload of the file ends the first's lines
+--          and states its own, once again as one statement. ──
+DO $$
+DECLARE
+    S text := '9815/9816'; who uuid := gen_random_uuid(); r record; r2 record; v_rows jsonb; v_err text; m_a text; m_b text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    PERFORM set_config('moaum.reason', 'check V801', true);
+    CREATE TABLE public.zz_v801_calls (n int);
+    CREATE FUNCTION public.zz_v801_count() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO public.zz_v801_calls VALUES (1); RETURN NULL; END $f$;
+    CREATE TRIGGER zz_v801_count AFTER INSERT ON finance.fee_schedule FOR EACH STATEMENT EXECUTE FUNCTION public.zz_v801_count();
+    SELECT jsonb_agg(jsonb_build_object('faculty', 'SC', 'level', (100 + 100 * (i % 4))::text, 'semester', (1 + i % 2)::text,
+                                        'indigene', CASE WHEN i % 2 = 0 THEN 'Indigene' ELSE 'Non-indigene' END,
+                                        'entryMode', CASE WHEN i % 3 = 0 THEN 'UTME' ELSE 'Direct Entry' END,
+                                        'amount', (50000 + i)::text, 'item', 'V801 line ' || i)) INTO v_rows FROM generate_series(1, 48) i;
+    SELECT * INTO r FROM finance.import_fee_structure(S, v_rows, 'LISTED', true);
+    m_a := 'rows ' || r.rows || ' lines ' || r.lines || ' faculties ' || r.faculties || ' no faculty ' || r.no_faculty || ' | insert statements ' || (SELECT count(*) FROM public.zz_v801_calls)
+        || ' | in force ' || (SELECT count(*) FROM finance.fee_schedule WHERE session = S AND ended_at IS NULL) || ' for ' || (SELECT sum(amount) FROM finance.fee_schedule WHERE session = S AND ended_at IS NULL);
+    DELETE FROM public.zz_v801_calls;
+    SELECT * INTO r2 FROM finance.import_fee_structure(S, v_rows, 'LISTED', true);
+    m_b := 'again: lines ' || r2.lines || ' | insert statements ' || (SELECT count(*) FROM public.zz_v801_calls)
+        || ' | in force ' || (SELECT count(*) FROM finance.fee_schedule WHERE session = S AND ended_at IS NULL) || ' ended ' || (SELECT count(*) FROM finance.fee_schedule WHERE session = S AND ended_at IS NOT NULL);
+    RAISE EXCEPTION 'the V801 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V801 check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V801: the 48 lines of a fee structure upload go into finance.fee_schedule as ONE statement (a statement-level trigger runs once, not once a row), with the counts of the lines',
+      coalesce(m_a = 'rows 48 lines 48 faculties 1 no faculty 0 | insert statements 1 | in force 48 for 2401176.00', false), m_a);
+  PERFORM pg_temp.assert('V801: the same file uploaded again ends the first lines and states its own, once more as one statement',
+      coalesce(m_b = 'again: lines 48 | insert statements 1 | in force 48 ended 48', false), m_b);
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────
