@@ -185,6 +185,8 @@ export function Screening({ fallback }: { fallback?: React.ReactNode }) {
               </div>
             </PBody>
           </Panel>
+          {/* the programme eligibility is read after the screening, whichever way it went (6 December 2026): never on the overview */}
+          <Eligibility />
         </>
       ) : null}
       {f.state === "UNSUCCESSFUL" ? (

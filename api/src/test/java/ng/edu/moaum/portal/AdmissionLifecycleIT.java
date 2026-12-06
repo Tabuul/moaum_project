@@ -384,6 +384,12 @@ class AdmissionLifecycleIT {
         if ("SCHOOL_FEES_PENDING".equals(afterThrough.get("status"))) assertThat(afterThrough.get("label")).isEqualTo("Student portal opened by the Bursary");
         assertThat(it.db(() -> { try { jdbc.sql("SELECT finance.new_reference(:s, :ses, 1000, 'test')").param("s", sa).param("ses", SESSION).query(String.class).single(); return "opened"; } catch (org.springframework.dao.DataAccessException e) { return e.getMostSpecificCause().getMessage(); } })).doesNotContain("SCHOOL FEES UNAVAILABLE");
         assertThat(jdbc.sql("SELECT count(*) FROM platform.notice WHERE about_kind = 'application' AND about_id = :a AND subject ILIKE '%successfully screened%'").param("a", a.app()).query(Long.class).single()).isGreaterThanOrEqualTo(1);
+        // 6 Dec 2026: the applicant reads the programme eligibility on the Screening page once the screening is decided, whichever way it went (never on the
+        // overview): a successfully screened applicant has the verdict and its reasons to read, and no request to make now that the screening is passed
+        Map<String, Object> elA = m(it.get(a.token(), "/api/v1/applicant/me/eligibility").getBody());
+        assertThat(elA.get("available")).as(String.valueOf(elA)).isEqualTo(true);
+        assertThat(elA.get("run")).isNotNull();
+        assertThat(elA.get("canRequestChange")).isEqualTo(false);
         // V287 · a planned semester takes no registration until the calendar opens it — or dates the early window for the session's fresh students
         it.db(() -> jdbc.sql("INSERT INTO policy.semester (id, session, number, state) VALUES (gen_random_uuid(), :s, 1, 'NOT_YET_OPEN') ON CONFLICT (session, number) DO UPDATE SET state = 'NOT_YET_OPEN', fresh_registration_from = NULL").param("s", SESSION).update());
         ResponseEntity<Map> shut = it.call(studentToken, HttpMethod.PUT, "/api/v1/me/registration", Map.of("session", SESSION, "semester", 1, "offerings", List.of()));

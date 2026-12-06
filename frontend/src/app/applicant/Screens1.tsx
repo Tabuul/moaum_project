@@ -58,7 +58,7 @@ export function Dashboard({ a }: { a: Application }) {
         action={<LinkBtn href={nx[2]} kind={a.stage === 5 ? "urgent" : "primary"}>{nx[3]}</LinkBtn>}>
         {nx[1]}
       </Note>
-      {/* no programme eligibility card on the overview (6 December 2026): the applicant is never shown the verdict here; it is read only on the screening page after an unsuccessful online screening, where the change of programme is asked */}
+      {/* no programme eligibility card on the overview (6 December 2026): the applicant is never shown the verdict here; it is read on the screening page once the online screening is decided, whichever way it went */}
       {/* the Admission Status section is always there (V295): checking closed, open and not paid for, paid for, the admission under way */}
       <AdmissionProgress />
       <TwoCol>

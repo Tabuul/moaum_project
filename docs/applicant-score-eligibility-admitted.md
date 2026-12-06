@@ -39,8 +39,9 @@ score. The release, the count and who is told (every seated or scored applicatio
   decision there is no tile and nothing is said of a score; once a decision is read with no result — a programme screened without the
   examination, or none released — nothing either. The progress rail's "Screening score released" now reads "To the Admissions Board;
   shown to you with the admission decision". **Programme eligibility** is no longer mounted on the Overview (6 December 2026, "remove
-  programme eligibility from applicant dashboard.. let them not see it at all"); it had been mounted when the offer was read
-  (`admitted(a)`: `decision === "OFFERED"`).
+  programme eligibility from applicant dashboard"; the user: "i only wanted them not to see the eligibility programme calculation on their
+  dashboard, but they can see it after they are screened"); it had been mounted when the offer was read (`admitted(a)`:
+  `decision === "OFFERED"`). It is read on the Screening page, below.
 - **Applicant → Screening result** (`/applicant/score`): held until the admission is decided (`screeningResultOpen(a)` in
   `lib/applicant-score`: the API gives the decision only when it is the applicant's to read). Until then the menu item is not shown
   (`"when": "decided"` in `lib/menus.ts`, the flag set by `app/applicant/load.ts`) and the page, reached by its address, says "Your
@@ -49,8 +50,9 @@ score. The release, the count and who is told (every seated or scored applicatio
   "Scores are released when every batch has been screened" until the result is given, with the words that a programme screened
   without the examination has no score to show; the full result as before.
 - **Applicant → Admission Status**: the eligibility panel is no longer mounted there (every branch of that page is before the offer, or
-  not offered); it stays on the Screening page after an unsuccessful online screening, where the admitted applicant may still ask
-  for a listed programme (the Request Change button appears there, since `canRequestChange` follows the engine's rule).
+  not offered); it is on the Screening page once the online screening is decided (6 December 2026, "they can see it after they are screened" —
+  after a successful screening as the verdict and its reasons, after an unsuccessful one where the admitted applicant may still ask
+  for a listed programme: the Request Change button appears only then, since `canRequestChange` follows the engine's rule).
 
 ## 3. Consequences to know
 
