@@ -343,6 +343,7 @@ export const TITLES: Record<string, string> = {
   "a/mypassword": "Change password",
   "t/applicantpw": "Applicant password reset",
   "t/pgapplicantpw": "Postgraduate applicant password reset",
+  "t/pgofferletter": "Offer letter signatory",
   "a/screening": "Screening slip",
   "a/score": "Screening result",
   "a/status": "Admission status",

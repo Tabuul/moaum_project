@@ -373,8 +373,8 @@ Every row of every dossier's implementation-status table (A–G), de-duplicated 
 | Acceptance by fee or by desk; admit → student record and account | IMPLEMENTED | V223 `pg_confirm_fee`, V255 `pg_admit` | |
 | Application trail and applicant notices | IMPLEMENTED | V255 `pg_application_trail` | |
 | Application summary PDF | IMPLEMENTED | `pg/summary/pdf/route.ts` | |
-| Offer letter PDF | IMPLEMENTED | `pg/offer/pdf/route.ts` | Signatory name hard-coded |
-| Verification of the offer letter's QR | NOT IMPLEMENTED | QR encodes "MOAUM PG {number}"; no verifier endpoint | |
+| Offer letter PDF | IMPLEMENTED | `pg/offer/pdf/route.ts`, `lib/pg-offer-letter.ts` | V800: its template (`PG_ADMISSION_LETTER`) and the signatory's uploaded signature, set on `/admissions/postgraduate/offer-letter` |
+| Verification of the offer letter's QR | IMPLEMENTED | `verify/VerifyController.java` (`/pg-offer/{applicationNo}`), `app/verify/pg-offer` | The QR opens the public verifier with the API's signed code (V286, V360) |
 | Merged documents PDF for the desk | IMPLEMENTED | `mergedDocuments` line 517 | |
 | Applications Excel | IMPLEMENTED | `PgAdmissions.tsx:75` | |
 | PG calendar | IMPLEMENTED | `PgCalendarController.java`, `PgCalendar.tsx` | Windows are informational; `registration_opens/closes` are not enforced by PG registration |
@@ -939,7 +939,7 @@ Every row of every dossier's implementation-status table (A–G), de-duplicated 
 | Ticket tracking | IMPLEMENTED | `HelpdeskController.java:722-748` | Throttled |
 | Identity card verification | NOT IMPLEMENTED | — | See §3.48 |
 | Deferment letter verification | NOT IMPLEMENTED | — | See §3.21 |
-| PG offer letter verification | NOT IMPLEMENTED | — | See §3.14 |
+| PG offer letter verification | IMPLEMENTED | `verify/VerifyController.java` (`/pg-offer/{applicationNo}`) | See §3.14 |
 
 ---
 
@@ -1181,7 +1181,6 @@ Texts that describe the portal as it was, or values that should come from config
 | Cash ceiling ₦1,000 tile | `Exceptions.tsx:54` |
 | Leave entitlement 30 days | `me/Self.tsx` |
 | DR objectives (RPO ≤ 15 min, RTO ≤ 4 h, …) | `DisasterRecovery.tsx:62-68` |
-| PG offer letter signatory name | `pg/offer/pdf/route.ts` |
 | Login brand stats "12 faculties · 1 college · 1992 established" | `Login.tsx:74-76` |
 | Registrar dashboard NDPA-return note "due on 31 March" | `Registrar.tsx:35` |
 | **Wrong letterhead** `UNI = "Moshood Abiola University of Science and Technology, Abeokuta"` on the College score-sheet template and marked sheet | `app/college/scoresheets/ScoreSheets.tsx:18` |

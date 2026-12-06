@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1108
+\set EXPECTED 1112
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -54544,6 +54544,138 @@ BEGIN
                AND u_w2 = 'PENDING_VERIFICATION/-/over=false/flag=-/ev=RESULT_PASSED | charge CANCELLED | entry -' AND u_rec2 = u_w2 || ' | taken back 0' AND u_pool = 'true/-' AND u_w3 = 'ok'
                AND u_w4 = 'PENDING_VERIFICATION/-/over=true/flag=-/ev=RESULT_PASSED | charge CANCELLED,DUE | entry -', false),
       format('err=%s | %s | %s | %s | %s | %s | %s | %s', v_err, u_w1, u_re, u_w2, u_rec2, u_pool, u_w3, u_w4));
+END $$;
+
+-- ── V800. The postgraduate offer letter signed by the Secretary of the Postgraduate School, the name and the signature as settings.
+--          The migration states the letter's template (PG_ADMISSION_LETTER, version 1: the Secretary, Ajuma Isaac Ugbabe, and the
+--          wording the letter has always printed); the School's offices (pgschool, pgsecretary) keep the signature of a signatory their
+--          letter names and no other document names, the offices that keep the templates keep every one, nobody else any. The Secretary
+--          names a made-up signatory (a new version, the wording carried over; the same again changes nothing; a blank name or title,
+--          one over 120 characters, the Bursar and a School office naming the undergraduate letter's signatory refused), uploads that
+--          signatory's signature, the Dean replaces it, and the letter's lookup by its template in force finds it; the School may not
+--          touch the undergraduate letter's signature; the Dean removes theirs; the Registry may name the undergraduate letter's
+--          signatory on the postgraduate letter, which then prints that one signature and the School no longer changes it; a School
+--          office keeps the signature of a former signatory of its own letter. The block undoes its writes ──
+DO $$
+DECLARE
+    who uuid := gen_random_uuid(); ug text; ug_key text; pg_key text; v_err text;
+    tpl1 text; tpl_notes int; pol text; offices text; wired text;
+    t2 credentials.document_template; t_same credentials.document_template; n_versions int; n_after int; carried text; log_row text;
+    r_bursar text; r_blank text; r_title text; r_long text; r_taken text;
+    s1 credentials.signatory_signature; s2 credentials.signatory_signature; s3 credentials.signatory_signature;
+    found_now text; listed text; r_ug_set text; r_ug_remove text; found_removed int; r_pre text; r_pre_ok text;
+    t_reg credentials.document_template; shared_found text; school_on_shared text; former_ok text;
+    kind_rule text; t_retitle credentials.document_template; t_same2 credentials.document_template;
+BEGIN
+  BEGIN
+    ug := (SELECT t.signatory_name FROM credentials.document_template t WHERE t.kind = 'ADMISSION_LETTER' AND t.active ORDER BY t.version DESC LIMIT 1);
+    ug_key := credentials.signatory_key(ug);
+    -- what the migration states
+    tpl1 := (SELECT t.version || '|' || t.active || '|' || t.title || '|' || t.subtitle || '|' || t.signatory_name || '|' || t.signatory_title
+               FROM credentials.pg_letter_template() t);
+    tpl_notes := (SELECT array_length(string_to_array(t.remarks, E'\n'), 1) FROM credentials.pg_letter_template() t);
+    pol := (SELECT p.label || '|' || p.billable || '|' || p.self_service || '|' || p.number_prefix FROM credentials.document_policy p WHERE p.kind = 'PG_ADMISSION_LETTER');
+    pg_key := credentials.signatory_key('Ajuma Isaac Ugbabe');
+    offices := (SELECT string_agg(o || '=' || credentials.signature_office_for(o, pg_key) || '/' || credentials.signature_office_for(o, ug_key), ' ' ORDER BY o)
+                  FROM unnest(ARRAY['academic', 'bursar', 'ict', 'pgschool', 'pgsecretary', 'registrar', 'student']) o);
+    wired := (position('credentials.signature_office_for(office, v_key)' in pg_get_functiondef('credentials.set_signatory_signature(text,bytea,uuid,text,bytea,uuid,integer,integer)'::regprocedure)) > 0)
+             || '/' || (position('credentials.signature_office_for(office, credentials.signatory_key(p_name))' in pg_get_functiondef('credentials.remove_signatory_signature(text)'::regprocedure)) > 0);
+
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.reason', 'CHECK V800', true);
+    PERFORM set_config('moaum.actor_office', 'registrar', true);
+    INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (who, 'ZZ-CHK-V800', 'ZZCHKV800', 'Invented Officer');
+    n_versions := (SELECT count(*) FROM credentials.document_template WHERE kind = 'PG_ADMISSION_LETTER');
+    -- who may not, and what is not a signatory
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    BEGIN PERFORM credentials.set_pg_letter_signatory('ZZ PG Signatory V800', 'Acting Secretary, Postgraduate School');
+    EXCEPTION WHEN insufficient_privilege THEN r_bursar := split_part(SQLERRM, ':', 1); END;
+    PERFORM set_config('moaum.actor_office', 'pgsecretary', true);
+    BEGIN PERFORM credentials.set_pg_letter_signatory('   ', 'Acting Secretary, Postgraduate School');
+    EXCEPTION WHEN check_violation THEN r_blank := split_part(SQLERRM, ':', 1); END;
+    BEGIN PERFORM credentials.set_pg_letter_signatory('ZZ PG Signatory V800', ' ');
+    EXCEPTION WHEN check_violation THEN r_title := split_part(SQLERRM, ':', 1); END;
+    BEGIN PERFORM credentials.set_pg_letter_signatory(repeat('Z', 121), 'Acting Secretary, Postgraduate School');
+    EXCEPTION WHEN check_violation THEN r_long := split_part(SQLERRM, ':', 1); END;
+    -- the undergraduate letter's signatory, typed loosely: that signature is the Registry's
+    BEGIN PERFORM credentials.set_pg_letter_signatory(upper(ug), 'Secretary, Postgraduate School');
+    EXCEPTION WHEN check_violation THEN r_taken := split_part(SQLERRM, ':', 1); END;
+    -- the Secretary names a made-up signatory: a new version in force, the wording carried over; the same again changes nothing
+    t2 := credentials.set_pg_letter_signatory('  ZZ  PG Signatory V800 ', 'Acting Secretary, Postgraduate School');
+    t_same := credentials.set_pg_letter_signatory('ZZ PG Signatory V800', 'Acting Secretary, Postgraduate School');
+    n_after := (SELECT count(*) FROM credentials.document_template WHERE kind = 'PG_ADMISSION_LETTER');
+    carried := (SELECT (t.title = v1.title AND t.subtitle = v1.subtitle AND t.remarks = v1.remarks) || '|' || v1.active || '|' || t.active
+                  FROM credentials.document_template t, credentials.document_template v1
+                 WHERE t.id = t2.id AND v1.kind = 'PG_ADMISSION_LETTER' AND v1.version = t2.version - 1);
+    log_row := (SELECT e.action || '|' || e.to_state || '|' || e.actor_office FROM credentials.event e
+                 WHERE e.actor_id = who AND e.action = 'TEMPLATE_VERSION' ORDER BY e.at DESC LIMIT 1);
+    -- the Secretary uploads that signatory's signature, the Dean replaces it; the letter finds it by its template in force
+    s1 := credentials.set_signatory_signature('ZZ PG Signatory V800', '\x89504e470d0a1a0a'::bytea, NULL, 'image/png', '\xffd8ffe0'::bytea, NULL, 600, 199);
+    PERFORM set_config('moaum.actor_office', 'pgschool', true);
+    s2 := credentials.set_signatory_signature('zz pg signatory v800', '\xffd8ffe1'::bytea, NULL, 'image/jpeg', '\xffd8ffdb'::bytea, NULL, 800, 265);
+    found_now := (SELECT s.version || ':' || s.jpeg_width || 'x' || s.jpeg_height || ':' || s.set_office
+                    FROM credentials.signatory_signature_of((SELECT t.signatory_name FROM credentials.pg_letter_template() t)) s);
+    listed := (SELECT l.name || ':' || array_to_string(l.kinds, ',') || ':' || l.in_use || ':' || l.has_signature
+                 FROM credentials.signatory_signatures() l WHERE l.name_key = s1.name_key);
+    -- a signature the School uploaded prints on its own letter only: another letter naming the same person prints none
+    kind_rule := (SELECT count(*) FROM credentials.letter_signature_of('ZZ PG Signatory V800', 'ADMISSION_LETTER')) || '/'
+                 || (SELECT count(*) FROM credentials.letter_signature_of('ZZ PG Signatory V800', 'PG_ADMISSION_LETTER'));
+    -- the School may not touch the undergraduate letter's signature — asked before any file is stored too (require_signature_office)
+    BEGIN PERFORM credentials.require_signature_office(ug); r_pre := 'allowed';
+    EXCEPTION WHEN insufficient_privilege THEN r_pre := split_part(SQLERRM, ':', 1); END;
+    PERFORM credentials.require_signature_office('zz pg signatory v800'); r_pre_ok := 'ok';
+    BEGIN PERFORM credentials.set_signatory_signature(ug, '\x89504e470d0a1a0a'::bytea, NULL, 'image/png', '\xffd8ffe0'::bytea, NULL, 600, 199);
+    EXCEPTION WHEN insufficient_privilege THEN r_ug_set := split_part(SQLERRM, ':', 1); END;
+    PERFORM set_config('moaum.actor_office', 'registrar', true);
+    PERFORM credentials.set_signatory_signature(ug, '\x89504e470d0a1a0a'::bytea, NULL, 'image/png', '\xffd8ffe0'::bytea, NULL, 600, 199);
+    kind_rule := kind_rule || '/' || (SELECT count(*) FROM credentials.letter_signature_of(ug, 'ADMISSION_LETTER'));
+    PERFORM set_config('moaum.actor_office', 'pgsecretary', true);
+    BEGIN PERFORM credentials.remove_signatory_signature(ug);
+    EXCEPTION WHEN insufficient_privilege THEN r_ug_remove := split_part(SQLERRM, ':', 1); END;
+    -- the Dean removes theirs: the row kept, the version rising, the letter finding none
+    PERFORM set_config('moaum.actor_office', 'pgschool', true);
+    s3 := credentials.remove_signatory_signature('ZZ PG Signatory V800');
+    found_removed := (SELECT count(*) FROM credentials.signatory_signature_of('ZZ PG Signatory V800'));
+    -- a former signatory of the School's own letter (the Secretary of version 1) stays the School's to keep
+    former_ok := credentials.signature_office_for('pgsecretary', pg_key) || '/' || credentials.signature_office_for('pgsecretary', s1.name_key);
+    -- the Registry names the undergraduate letter's signatory on the postgraduate letter: one signature prints on both, the Registry's
+    PERFORM set_config('moaum.actor_office', 'registrar', true);
+    t_reg := credentials.set_pg_letter_signatory(ug, 'Deputy Registrar');
+    shared_found := (SELECT count(*) || ':' || min(s.set_office) FROM credentials.signatory_signature_of((SELECT t.signatory_name FROM credentials.pg_letter_template() t)) s);
+    school_on_shared := credentials.signature_office_for('pgsecretary', ug_key)::text;
+    -- the signatory in force, though the Registry placed them and another document names them, stays the School's to retitle
+    PERFORM set_config('moaum.actor_office', 'pgsecretary', true);
+    t_retitle := credentials.set_pg_letter_signatory(ug, 'Deputy Registrar, for the Postgraduate School');
+    t_same2 := credentials.set_pg_letter_signatory(upper(ug), 'Deputy Registrar, for the Postgraduate School');
+    RAISE EXCEPTION 'the V800 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err = 'the V800 check undoes its writes' THEN v_err := NULL; END IF;
+  END;
+  PERFORM pg_temp.assert('V800: the postgraduate offer letter has its own template in force — the Secretary, Ajuma Isaac Ugbabe, under the wording the letter has always printed (six notes) — on a policy never charged or requested, and the upload and removal of a signature read the School''s rule',
+      coalesce(v_err IS NULL AND tpl1 = '1|true|CONFIRMATION OF OFFER OF ADMISSION:|{session} ACADEMIC SESSION|Ajuma Isaac Ugbabe|Secretary, Postgraduate School'
+               AND tpl_notes = 6 AND pol = 'Postgraduate offer of admission|false|false|PGA' AND wired = 'true/true', false),
+      format('err=%s | %s | notes %s | %s | %s', v_err, tpl1, tpl_notes, pol, wired));
+  PERFORM pg_temp.assert('V800: the School''s offices keep the signature of their letter''s signatory and not the undergraduate letter''s; the offices that keep the templates keep both; the Bursar, ICT and a student neither',
+      coalesce(offices = 'academic=true/true bursar=false/false ict=false/false pgschool=true/false pgsecretary=true/false registrar=true/true student=false/false', false),
+      offices);
+  PERFORM pg_temp.assert('V800: the Secretary names the letter''s signatory as a new version in force with the wording carried over and a trail, the same name and title again change nothing; the Bursar, a blank name or title, one over 120 characters and a School office naming the undergraduate letter''s signatory are refused',
+      coalesce(v_err IS NULL AND r_bursar = 'PG_LETTER_SIGNATORY_OFFICE' AND r_blank = 'PG_LETTER_SIGNATORY_NAME' AND r_title = 'PG_LETTER_SIGNATORY_TITLE'
+               AND r_long = 'PG_LETTER_SIGNATORY_TOO_LONG' AND r_taken = 'PG_LETTER_SIGNATORY_TAKEN'
+               AND t2.signatory_name = 'ZZ PG Signatory V800' AND t2.version = n_versions + 1 AND t_same.id = t2.id AND n_after = n_versions + 1
+               AND carried = 'true|false|true' AND log_row = 'TEMPLATE_VERSION|PG_ADMISSION_LETTER v' || t2.version || '|pgsecretary', false),
+      format('err=%s | %s %s %s %s %s | v%s (same %s) %s->%s | %s | %s', v_err, r_bursar, r_blank, r_title, r_long, r_taken, t2.version, t_same.version, n_versions, n_after, carried, log_row));
+  PERFORM pg_temp.assert('V800: the Secretary uploads the signatory''s signature, the Dean replaces it and the letter''s lookup by its template in force finds it; the School may neither set nor remove the undergraduate letter''s (refused before any file is stored too); the Dean''s removal keeps the row with the version risen; a former signatory of the School''s letter stays the School''s; named by the Registry, the undergraduate letter''s signatory prints the one signature on the postgraduate letter and the School no longer changes it, though it may retitle that signatory in force (spelt otherwise too); a signature the School uploaded prints on its own letter only, never on the admission letter (letter_signature_of)',
+      coalesce(v_err IS NULL AND s1.version = 1 AND s1.set_office = 'pgsecretary' AND s2.version = 2 AND found_now = '2:800x265:pgschool'
+               AND listed = 'ZZ PG Signatory V800:PG_ADMISSION_LETTER:true:true'
+               AND r_ug_set = 'SIGNATORY_SIGNATURE_OFFICE' AND r_ug_remove = 'SIGNATORY_SIGNATURE_OFFICE' AND r_pre = 'SIGNATORY_SIGNATURE_OFFICE' AND r_pre_ok = 'ok'
+               AND s3.version = 3 AND s3.signature_type IS NULL AND found_removed = 0 AND former_ok = 'true/true'
+               AND t_reg.signatory_name = ug AND shared_found = '1:registrar' AND school_on_shared = 'false'
+               AND kind_rule = '0/1/1' AND t_retitle.version = t_reg.version + 1 AND t_retitle.signatory_title = 'Deputy Registrar, for the Postgraduate School'
+               AND t_same2.version = t_retitle.version + 1, false),
+      format('err=%s | s1 v%s %s s2 v%s | %s | %s | %s %s | s3 v%s %s | %s | %s | %s | %s', v_err, s1.version, s1.set_office, s2.version, found_now, listed,
+             r_ug_set || '/' || r_pre || '/' || r_pre_ok, r_ug_remove, s3.version, found_removed, former_ok, t_reg.signatory_name, shared_found,
+             school_on_shared || ' kinds ' || kind_rule || ' retitle v' || t_retitle.version || ' then v' || t_same2.version));
 END $$;
 
 -- ── V801: a fee structure upload inserts its lines in ONE statement. The Bursary's 4,216-row PG workbook (6 December 2026) took 24 to 28 s to preview against the database's 30 s: its

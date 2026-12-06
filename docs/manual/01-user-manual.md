@@ -1524,6 +1524,7 @@ Each entry gives the message you see, the real cause and what to do.
 | Hostel letter: "The letter is issued once the accommodation fee is confirmed." | Fee unconfirmed or the allocation lapsed/declined. | Pay / ask the desk. |
 | Transcript request stuck at "Payment pending" / "Held at clearance" | Fee unpaid; or a unit (Bursary, Library, department) holds you on the TRANSCRIPT clearance. | Pay the reference; clear the unit named on your clearance screen. |
 | PG offer letter: "Offer letter not available yet" | The acceptance fee is not confirmed (even if the desk recorded acceptance). | Pay the acceptance fee. |
+| PG offer letter printed without a signature | No signature is uploaded for the signatory the letter names. | The Postgraduate School uploads it on **Offer Letter Signatory** (V800); the letter, opened again, prints it. |
 | Admission letter: "Accept your offer first" | Undertaking or acceptance fee outstanding. | Complete both. |
 | Secure link "expired" / "used the permitted number of times" | Seven days or the use limit passed. | Make a new secure link from My Documents; the document still verifies by its code. |
 

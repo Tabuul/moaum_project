@@ -2858,7 +2858,8 @@ export const MENUS: Record<string, Menu> = {
         "items": [
           { "id": "t/pgadmissions", "icon": "cap", "label": "Admissions" },
           { "id": "t/pgmigration", "icon": "box", "label": "Legacy Migration" },
-          { "id": "t/pgapplicantpw", "icon": "shield", "label": "Applicant Password Reset" }
+          { "id": "t/pgapplicantpw", "icon": "shield", "label": "Applicant Password Reset" },
+          { "id": "t/pgofferletter", "icon": "doc", "label": "Offer Letter Signatory" }
         ]
       },
       {
@@ -3120,7 +3121,8 @@ export const MENUS: Record<string, Menu> = {
         "items": [
           { "id": "t/pgadmissions", "icon": "cap", "label": "Admissions" },
           { "id": "t/pgmigration", "icon": "box", "label": "Legacy Migration" },
-          { "id": "t/pgapplicantpw", "icon": "shield", "label": "Applicant Password Reset" }
+          { "id": "t/pgapplicantpw", "icon": "shield", "label": "Applicant Password Reset" },
+          { "id": "t/pgofferletter", "icon": "doc", "label": "Offer Letter Signatory" }
         ]
       },
       {

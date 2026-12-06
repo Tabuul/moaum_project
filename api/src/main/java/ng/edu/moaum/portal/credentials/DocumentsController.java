@@ -51,8 +51,10 @@ class DocumentsController {
     private static final Set<String> KINDS = Set.of("DEGREE_CERTIFICATE", "TRANSCRIPT", "SESSIONAL_TRANSCRIPT", "MINI_TRANSCRIPT", "ACADEMIC_STATEMENT");
     // V759: the kinds a new template version is put in force for — the requested kinds and the admission letter, whose wording,
     // signatory and notes are its template (V283; the letter is never requested, so KINDS stays as the students' requests read it)
+    // V800: and the postgraduate offer letter, drawn from its own template (its signatory is set by the Postgraduate School too, on its
+    // Offer letter signatory page: PgOfferLetterController)
     private static final Set<String> TEMPLATE_KINDS = Set.of("DEGREE_CERTIFICATE", "TRANSCRIPT", "SESSIONAL_TRANSCRIPT", "MINI_TRANSCRIPT", "ACADEMIC_STATEMENT",
-            "ADMISSION_LETTER");
+            "ADMISSION_LETTER", "PG_ADMISSION_LETTER");
     private static final int VERIFY_LIMIT = 40;
     private static final long VERIFY_WINDOW_MS = 15 * 60_000L;
 
@@ -617,6 +619,8 @@ class DocumentsController {
     Map<String, Object> template(@Valid @RequestBody TemplateIn body) {
         String k = body.kind().trim().toUpperCase();
         if (!TEMPLATE_KINDS.contains(k)) throw new NotFound("document kind", k);
+        // V800: one new version of a kind at a time (credentials.set_pg_letter_signatory locks the same rows)
+        jdbc.sql("SELECT 1 FROM credentials.document_template WHERE kind = :k FOR UPDATE").param("k", k).query().listOfRows();
         int v = jdbc.sql("SELECT coalesce(max(version), 0) + 1 FROM credentials.document_template WHERE kind = :k").param("k", k).query(Integer.class).single();
         jdbc.sql("UPDATE credentials.document_template SET active = false WHERE kind = :k").param("k", k).update();
         UUID id = jdbc.sql("INSERT INTO credentials.document_template (kind, version, title, subtitle, signatory_name, signatory_title, second_name, second_title, footer, remarks) VALUES (:k, :v, :t, :s, :sn, :st, :n2, :t2, :f, :r) RETURNING id")

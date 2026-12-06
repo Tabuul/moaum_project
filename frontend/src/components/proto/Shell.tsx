@@ -424,6 +424,7 @@ export const ROUTES: Record<string, string> = {
   "a/mypassword": "/applicant/password",   // V687
   "t/applicantpw": "/admissions/applicant-passwords",   // V687
   "t/pgapplicantpw": "/admissions/postgraduate/applicant-passwords",   // V706
+  "t/pgofferletter": "/admissions/postgraduate/offer-letter",   // V800
   "a/screening": "/applicant/screening",
   "a/score": "/applicant/score",
   "a/status": "/applicant/status",

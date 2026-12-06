@@ -179,7 +179,8 @@ public class AdmissionDocuments {
      *  A signature the file store cannot give back (an object gone, the store out of reach) never stops the letter: it prints with
      *  the space for a hand signature, as it did before the signature was a setting */
     private Optional<Map<String, Object>> signature(String signatory) {
-        return jdbc.sql("SELECT signature_jpeg, signature_jpeg_object_id, jpeg_width, jpeg_height FROM credentials.signatory_signature_of(:n)")
+        // V800: never one the Postgraduate School uploaded for its own letter (credentials.letter_signature_of): the Registry uploads its own
+        return jdbc.sql("SELECT signature_jpeg, signature_jpeg_object_id, jpeg_width, jpeg_height FROM credentials.letter_signature_of(:n, 'ADMISSION_LETTER')")
                 .param("n", signatory).query().listOfRows().stream().findFirst().map(r -> {
                     byte[] jpeg;
                     try {

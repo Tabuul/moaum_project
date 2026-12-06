@@ -13,6 +13,7 @@ export interface LetterSignature { jpegBase64: string; width?: number; height?: 
 /** one signatory on the settings screen (GET /api/v1/documents/signatures); the API leaves out the keys it holds no value for */
 export interface SignatoryEntry {
   name: string; hasSignature: boolean; version?: number | null; setAt?: string | null; setByName?: string | null; signatureUrl?: string | null;
+  /** V800: the office that uploaded it (the Postgraduate School uploads its offer letter's signatory's) */ setOffice?: string | null;
   /** the document kinds whose current template names this signatory; none for a signature kept for a name no template now states */
   kinds?: string[]; inUse?: boolean;
 }

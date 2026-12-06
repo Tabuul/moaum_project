@@ -15,6 +15,9 @@ import { callDocs, dayOf, naira, type Policy, type Template } from "@/lib/docume
 import { LetterSignature } from "./LetterSignature";
 
 const CONFIG = ["registrar", "dregistrar", "academic", "super"];
+/** the kinds whose policy the API edits (DocumentsController KINDS): not the letters drawn from a template (admission letter, screening
+ *  forms, the postgraduate offer letter, V800), whose rows exist for their templates */
+const POLICY_KINDS = ["DEGREE_CERTIFICATE", "TRANSCRIPT", "SESSIONAL_TRANSCRIPT", "MINI_TRANSCRIPT", "ACADEMIC_STATEMENT"];
 const FIELDS = ["holder", "matricNo", "programme", "award", "classOfDegree", "faculty", "department", "graduationSession", "graduationDate", "session", "level", "standing", "cgpa"];
 type PolicyForm = { kind: string; label: string; billable: boolean; fee: string; urgentFee: string; physicalFee: string; internationalFee: string; selfService: boolean; slaDays: string; urgentSlaDays: string; includes: string; publicFields: string[]; graduatesOnly: boolean; active: boolean };
 type TplForm = { kind: string; title: string; subtitle: string; signatoryName: string; signatoryTitle: string; secondName: string; secondTitle: string; footer: string; remarks: string };
@@ -47,6 +50,8 @@ export function Settings({ policies, templates, office }: { policies: Policy[]; 
   const latest = (k: string) => templates.filter((t) => t.kind === k).sort((a, b) => b.version - a.version)[0];
   // V759: the admission letter's template in force (the newest when none is marked), whose signatory the signature is uploaded for
   const letterTpl = templates.find((t) => t.kind === "ADMISSION_LETTER" && t.active) ?? latest("ADMISSION_LETTER");
+  // V800: the postgraduate offer letter's version in force — the panel below names its signatory, and is read again when it changes
+  const pgTpl = templates.find((t) => t.kind === "PG_ADMISSION_LETTER" && t.active) ?? latest("PG_ADMISSION_LETTER");
   // a new version is offered for the kinds a document is drawn from a template for (the admission letter among them; the screening
   // forms have none), as the API takes them
   const templateKinds = policies.filter((p) => templates.some((t) => t.kind === p.kind));
@@ -66,15 +71,16 @@ export function Settings({ policies, templates, office }: { policies: Policy[]; 
           <span key="sc" className="sub2">{p.kind === "MINI_TRANSCRIPT" ? p.includes.toLowerCase().replace("_", " ") : p.graduates_only ? "graduates only" : "—"}</span>,
           <span key="pf" className="sub2">{p.public_fields.join(", ")}</span>,
           <Pil key="a" kind={p.active ? "ok" : "bad"}>{p.active ? "Active" : "Off"}</Pil>,
-          may ? <Btn key="ed" kind="ghost" onClick={() => setPf(edit(p))}>Edit</Btn> : <span key="ed" />,
+          // the policies the API edits (DocumentsController KINDS); a letter drawn from a template has its row but no policy to edit
+          may && POLICY_KINDS.includes(p.kind) ? <Btn key="ed" kind="ghost" onClick={() => setPf(edit(p))}>Edit</Btn> : <span key="ed" />,
         ])} />
       </Panel>
       <Panel title="Templates" right={may ? <Btn kind="secondary" onClick={() => { const l = latest("TRANSCRIPT"); setTf({ kind: "TRANSCRIPT", title: l?.title ?? "", subtitle: l?.subtitle ?? "", signatoryName: l?.signatory_name ?? "", signatoryTitle: l?.signatory_title ?? "", secondName: l?.second_name ?? "", secondTitle: l?.second_title ?? "", footer: l?.footer ?? "", remarks: l?.remarks ?? "" }); }}>New template version</Btn> : `${templates.length} version(s)`}>
-        <DTable cols={["Document|mid", "Version|mid", "Title", "Signatories", "Footer", "From|mid", "|mid"]} rows={templates.map((t) => [<span key="k" className="sub2">{t.kind.toLowerCase().replace("_", " ")}</span>, <span key="v" className="tnum">v{t.version}</span>, <strong key="t">{t.title}{t.subtitle ? <div className="sub2">{t.subtitle}</div> : null}</strong>, <span key="s" className="sub2">{t.signatory_name} ({t.signatory_title}){t.second_name ? `; ${t.second_name} (${t.second_title})` : ""}</span>, <span key="f" className="sub2">{t.footer ?? ""}</span>, <span key="d" className="tnum sub2">{dayOf(t.created_at)}</span>, <Pil key="a" kind={t.active ? "ok" : "grey"}>{t.active ? "In force" : "Kept"}</Pil>])} />
+        <DTable cols={["Document|mid", "Version|mid", "Title", "Signatories", "Footer", "From|mid", "|mid"]} rows={templates.map((t) => [<span key="k" className="sub2">{t.kind.toLowerCase().replace(/_/g, " ")}</span>, <span key="v" className="tnum">v{t.version}</span>, <strong key="t">{t.title}{t.subtitle ? <div className="sub2">{t.subtitle}</div> : null}</strong>, <span key="s" className="sub2">{t.signatory_name} ({t.signatory_title}){t.second_name ? `; ${t.second_name} (${t.second_title})` : ""}</span>, <span key="f" className="sub2">{t.footer ?? ""}</span>, <span key="d" className="tnum sub2">{dayOf(t.created_at)}</span>, <Pil key="a" kind={t.active ? "ok" : "grey"}>{t.active ? "In force" : "Kept"}</Pil>])} />
         <PBody><div className="sub2">Documents already issued keep the version they were issued with. An admission letter is printed with the version in force whenever it is opened.</div></PBody>
       </Panel>
       {/* read again when a new version of the letter's template is put in force: it may name another signatory */}
-      {letterTpl?.signatory_name ? <LetterSignature key={letterTpl.version} signatory={letterTpl.signatory_name} templateVersion={letterTpl.version} may={may} /> : null}
+      {letterTpl?.signatory_name ? <LetterSignature key={`${letterTpl.version}-${pgTpl?.version ?? 0}`} signatory={letterTpl.signatory_name} templateVersion={letterTpl.version} may={may} /> : null}
 
       {pf ? (
         <Modal title={`Policy · ${pf.label}`} wide onClose={() => setPf(null)} foot={<><Btn kind="ghost" onClick={() => setPf(null)}>Cancel</Btn><Btn kind="primary" onClick={() => void savePolicy()} disabled={busy}>Save</Btn></>}>
@@ -110,7 +116,7 @@ export function Settings({ policies, templates, office }: { policies: Policy[]; 
             <Field id="tf-n2" label="Second signatory"><input id="tf-n2" className="ctl" value={tf.secondName} onChange={(e) => setTf({ ...tf, secondName: e.target.value })} /></Field>
             <Field id="tf-t2" label="Second signatory's title"><input id="tf-t2" className="ctl" value={tf.secondTitle} onChange={(e) => setTf({ ...tf, secondTitle: e.target.value })} /></Field>
             <Field id="tf-f" label="Footer" full><input id="tf-f" className="ctl" value={tf.footer} onChange={(e) => setTf({ ...tf, footer: e.target.value })} /></Field>
-            <Field id="tf-r" label={tf.kind === "ADMISSION_LETTER" ? "Notes" : "Official remarks"} full hint={tf.kind === "ADMISSION_LETTER" ? "One note a line. {session}, {from} and {date} are filled from the record. The signature above the signatory is uploaded under Admission letter signature." : undefined}><textarea id="tf-r" className="ctl" rows={tf.kind === "ADMISSION_LETTER" ? 7 : 2} value={tf.remarks} onChange={(e) => setTf({ ...tf, remarks: e.target.value })} /></Field>
+            <Field id="tf-r" label={tf.kind === "ADMISSION_LETTER" || tf.kind === "PG_ADMISSION_LETTER" ? "Notes" : "Official remarks"} full hint={tf.kind === "ADMISSION_LETTER" ? "One note a line. {session}, {from} and {date} are filled from the record. The signature above the signatory is uploaded under Admission letter signature." : tf.kind === "PG_ADMISSION_LETTER" ? "One note a line. {session} is filled from the application. The signatory's signature is uploaded on Offer letter signatory (Postgraduate admissions)." : undefined}><textarea id="tf-r" className="ctl" rows={tf.kind === "ADMISSION_LETTER" || tf.kind === "PG_ADMISSION_LETTER" ? 7 : 2} value={tf.remarks} onChange={(e) => setTf({ ...tf, remarks: e.target.value })} /></Field>
           </div>
         </Modal>
       ) : null}

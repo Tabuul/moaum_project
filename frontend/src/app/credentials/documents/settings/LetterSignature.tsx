@@ -7,8 +7,10 @@
  *  kept for a signatory the template in force does not name prints on no letter. The offices that read the templates see it; only
  *  the offices that change them are offered the upload. */
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import type { Problem } from "@/lib/api";
 import { callDocs, dayOf } from "@/lib/documents";
+import { officeLabel } from "@/lib/offices";
 import { bytesBase64, entryFor, signatureFileProblem, signatureSrc, type SignatoryEntry } from "@/lib/letter-signature";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { notify } from "@/components/proto/Toast";
@@ -26,8 +28,11 @@ async function readSignatures(): Promise<SignatoryEntry[] | Problem> {
   return j && typeof j === "object" && "status" in j ? (j as Problem) : UNREAD;
 }
 
-/** who uploaded it and when, as one line */
-const setLine = (e: SignatoryEntry) => [e.version ? `Version ${e.version}` : null, e.setAt ? `uploaded ${dayOf(e.setAt)}` : null, e.setByName ? `by ${e.setByName}` : null].filter(Boolean).join(", ");
+/** who uploaded it and when, as one line — V800: with the office it was uploaded from */
+const setLine = (e: SignatoryEntry) => [e.version ? `Version ${e.version}` : null, e.setAt ? `uploaded ${dayOf(e.setAt)}` : null,
+  e.setByName ? `by ${e.setByName}${e.setOffice ? ` (${officeLabel(e.setOffice)})` : ""}` : e.setOffice ? `from ${officeLabel(e.setOffice)}` : null].filter(Boolean).join(", ");
+/** V800: the offices of the Postgraduate School, which upload the signature of the signatory their offer letter names */
+const SCHOOL = ["pgschool", "pgsecretary"];
 
 export function LetterSignature({ signatory, templateVersion, may }: { signatory: string; templateVersion: number | null; may: boolean }) {
   const [entries, setEntries] = useState<SignatoryEntry[] | null>(null);
@@ -56,8 +61,10 @@ export function LetterSignature({ signatory, templateVersion, may }: { signatory
   const cur = entries ? entryFor(entries, signatory) : null;
   const has = !!cur?.hasSignature;
   // a signature still held for a signatory the letter's template in force does not name (the API lists one entry a signatory, so
-  // every entry but the letter's is another): no letter prints it while no version names that signatory
-  const others = (entries ?? []).filter((e) => e.hasSignature && e !== cur);
+  // every entry but the letter's is another): no letter prints it while no version names that signatory. V800: the postgraduate offer
+  // letter's signatory is not one of them — that letter prints it, and the Postgraduate School keeps it on its own page
+  const pg = (entries ?? []).find((e) => e !== cur && (e.kinds ?? []).includes("PG_ADMISSION_LETTER"));
+  const others = (entries ?? []).filter((e) => e.hasSignature && e !== cur && e !== pg);
 
   async function upload(f: File) {
     setNote(null); setProblem(null);
@@ -95,7 +102,7 @@ export function LetterSignature({ signatory, templateVersion, may }: { signatory
       : <span className="sub2">No signature uploaded: the letter leaves the space for a hand signature</span>;
 
   return (
-    <Panel title="Admission letter signature" right={entries === null ? undefined : has ? <Pil kind="ok">Uploaded · version {cur?.version ?? 1}</Pil> : <Pil kind="warn">No signature</Pil>}>
+    <Panel title="Admission letter signature" right={entries === null ? undefined : has && SCHOOL.includes(cur?.setOffice ?? "") ? <Pil kind="warn">Not printed</Pil> : has ? <Pil kind="ok">Uploaded · version {cur?.version ?? 1}</Pil> : <Pil kind="warn">No signature</Pil>}>
       <PBody>
         <div className="sub2">The signatory the admission letter names{templateVersion ? ` (template version ${templateVersion})` : ""}</div>
         <div className="b600">{signatory}</div>
@@ -116,10 +123,22 @@ export function LetterSignature({ signatory, templateVersion, may }: { signatory
               </>
             ) : null}
             {has && cur ? <div className="sub2 mt-1">{setLine(cur)}</div> : null}
+            {has && cur && SCHOOL.includes(cur.setOffice ?? "") ? (
+              <div className="sub2 mt-1" role="note" style={{ color: "var(--amber-ink, var(--red-ink))" }}>
+                This signature was uploaded by the Postgraduate School while its offer letter named {cur.name}. The admission letter does not print it: upload the signature here (Replace the signature) for the admission letter to print it.
+              </div>
+            ) : null}
             {note ? <div className="sub2 mt-1" role="alert" style={{ color: "var(--red-ink)" }}>{note}</div> : null}
           </div>
         </div>
         {problem ? <div className="mt-2"><ProblemNotice problem={problem} /></div> : null}
+        {pg ? (
+          <div className="sub2 mt-3">
+            The postgraduate offer letter is signed by <strong>{pg.name}</strong> ({pg.hasSignature ? "signature uploaded" : "no signature uploaded"}).{" "}
+            That signatory and signature are kept on <Link className="lnk" href="/admissions/postgraduate/offer-letter">Offer letter signatory</Link>: by the Postgraduate School, or by
+            the Registry when another of the University&apos;s documents names the same signatory.
+          </div>
+        ) : null}
         {others.length ? (
           <div className="mt-3">
             <div className="eyebrow">Other signatures held</div>

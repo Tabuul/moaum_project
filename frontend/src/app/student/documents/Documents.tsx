@@ -17,6 +17,10 @@ import { DELIVERY_STATE, DESTINATIONS, DOC_STATUS, EVENT_WORDS, KIND, PAYMENT, S
 import { PayByCard } from "../common";
 
 type Wizard = { kind: string; session: string; semester: string; delivery: string; destination: string; destinationName: string; department: string; recipientName: string; recipientEmail: string; recipientAddress: string; recipientReference: string; purpose: string; express: boolean; international: boolean; copies: string };
+/** the kinds a student requests here, as the API takes them (DocumentsController KINDS without the degree certificate, which the Registry
+ *  issues): the letters drawn from a template (the admission letter, the screening forms, V800's postgraduate offer letter) have a
+ *  policy row but are never requested */
+const REQUESTED = ["TRANSCRIPT", "SESSIONAL_TRANSCRIPT", "MINI_TRANSCRIPT", "ACADEMIC_STATEMENT"];
 const EMPTY: Wizard = { kind: "TRANSCRIPT", session: "", semester: "", delivery: "DIGITAL", destination: "SELF", destinationName: "", department: "", recipientName: "", recipientEmail: "", recipientAddress: "", recipientReference: "", purpose: "", express: false, international: false, copies: "1" };
 
 /** V389: the postgraduate application the student came through, for the offer of admission */
@@ -157,7 +161,7 @@ export function Documents({ d, admission = [], pgOffer = null, open, wizard }: {
           <Steps list={[[step > 1 ? "done" : "now", "Document", KIND[w.kind]?.[0] ?? ""], [step > 2 ? "done" : step === 2 ? "now" : "todo", "Delivery", w.delivery.toLowerCase()], [step > 3 ? "done" : step === 3 ? "now" : "todo", "Recipient", DESTINATIONS.find((x) => x[0] === w.destination)?.[1] ?? ""], [step > 4 ? "done" : step === 4 ? "now" : "todo", "Fee", naira(fee(chosen))], [step > 5 ? "done" : step === 5 ? "now" : "todo", "Submit", ""]]} />
           {step === 1 ? (
             <div className="grid grid--2">
-              <Field id="wz-kind" label="Document" full><select id="wz-kind" className="ctl" value={w.kind} onChange={(e) => setW({ ...w, kind: e.target.value, session: "", semester: "" })}>{d.policies.filter((p) => p.kind !== "DEGREE_CERTIFICATE").map((p) => <option key={p.kind} value={p.kind}>{p.label}{p.billable ? ` · ${naira(p.fee_now)}` : " · free"}</option>)}</select></Field>
+              <Field id="wz-kind" label="Document" full><select id="wz-kind" className="ctl" value={w.kind} onChange={(e) => setW({ ...w, kind: e.target.value, session: "", semester: "" })}>{d.policies.filter((p) => REQUESTED.includes(p.kind)).map((p) => <option key={p.kind} value={p.kind}>{p.label}{p.billable ? ` · ${naira(p.fee_now)}` : " · free"}</option>)}</select></Field>
               {w.kind === "SESSIONAL_TRANSCRIPT" || (w.kind === "MINI_TRANSCRIPT" && (chosen?.includes === "SELECTED_SESSION" || chosen?.includes === "SELECTED_SEMESTER")) ? <Field id="wz-session" label="Academic session" required><select id="wz-session" className="ctl" value={w.session} onChange={(e) => setW({ ...w, session: e.target.value })}><option value="">Choose a session</option>{d.sessions.map((s) => <option key={s} value={s}>{s}</option>)}</select></Field> : null}
               {w.kind === "MINI_TRANSCRIPT" && chosen?.includes === "SELECTED_SEMESTER" ? <Field id="wz-sem" label="Semester"><select id="wz-sem" className="ctl" value={w.semester} onChange={(e) => setW({ ...w, semester: e.target.value })}><option value="">Choose</option><option value="1">First</option><option value="2">Second</option></select></Field> : null}
               <div className="sub2" style={{ gridColumn: "1 / -1" }}>

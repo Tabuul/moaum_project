@@ -70,11 +70,15 @@ class PgPortalController {
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(12);
     private final SecureRandom random = new SecureRandom();
     private final String portalUrl;
+    /** V800: the offer letter's template in force and the signature of the signatory it names */
+    private final ng.edu.moaum.portal.credentials.LetterSignatures letters;
 
     PgPortalController(FileObjects files, JdbcClient jdbc, PlatformTransactionManager transactions, TokenIssuer issuer,
                        @org.springframework.beans.factory.annotation.Value("${moaum.portal-url:https://moaum-portal-production.up.railway.app}") String portalUrl,
-                       ng.edu.moaum.portal.shared.Throttle throttle, ng.edu.moaum.portal.shared.CheckCodes codes) {
+                       ng.edu.moaum.portal.shared.Throttle throttle, ng.edu.moaum.portal.shared.CheckCodes codes,
+                       ng.edu.moaum.portal.credentials.LetterSignatures letters) {
         this.jdbc = jdbc;
+        this.letters = letters;
         this.throttle = throttle;
         this.codes = codes;
         this.files = files;
@@ -299,6 +303,44 @@ class PgPortalController {
         UUID applicant = jdbc.sql("SELECT applicant_id FROM admissions.pg_application WHERE student_id = :s ORDER BY admitted_at DESC NULLS LAST LIMIT 1")
                 .param("s", student).query(UUID.class).optional().orElseThrow(() -> new NotFound("postgraduate application of the student", student));
         return view(applicant);
+    }
+
+    /** V800: the applicant's offer letter — their application as the letter prints it, the letter's template in force (its title, session
+     *  line, notes and signatory: credentials.pg_letter_template) and the signature held for that signatory, drawn above the name. Issued
+     *  once the acceptance fee is confirmed, as the letter always was; the signature reaches an applicant only inside their own letter */
+    @GetMapping("/me/offer-letter")
+    @PreAuthorize("hasAuthority('OFFICE_applicant')")
+    Map<String, Object> myOfferLetter(Authentication authentication) {
+        return offerLetter(view(UUID.fromString(authentication.getName())));
+    }
+
+    /** V800: the PG student's own offer letter, from the application that became their student record (as /student/application) */
+    @GetMapping("/student/offer-letter")
+    @PreAuthorize("hasAuthority('OFFICE_student')")
+    Map<String, Object> studentOfferLetter(Authentication authentication) {
+        UUID student = UUID.fromString(authentication.getName());
+        UUID applicant = jdbc.sql("SELECT applicant_id FROM admissions.pg_application WHERE student_id = :s ORDER BY admitted_at DESC NULLS LAST LIMIT 1")
+                .param("s", student).query(UUID.class).optional().orElseThrow(() -> new NotFound("postgraduate application of the student", student));
+        return offerLetter(view(applicant));
+    }
+
+    /** what the letter prints, and nothing of the application it does not: refused before the acceptance fee is confirmed */
+    private Map<String, Object> offerLetter(Map<String, Object> v) {
+        if (v.get("acceptanceConfirmedAt") == null) {
+            throw new DomainRuleViolation("PG_OFFER_NOT_YET", "The offer letter is issued once the acceptance fee is confirmed.",
+                    new DomainRuleViolation.Remedy("Pay the acceptance fee to accept your offer, then download your offer of admission.", "You"));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String k : List.of("applicationNo", "session", "name", "surname", "otherNames", "entryLevel", "programme", "award", "faculty", "department",
+                "specialisation", "state", "acceptanceConfirmedAt", "offerCode")) {
+            out.put(k, v.get(k));
+        }
+        Map<String, Object> template = letters.pgOfferTemplate();
+        out.put("template", template);
+        if (template != null && template.get("signatory_name") instanceof String signatory) {
+            letters.signatureOf(signatory).ifPresent(sig -> out.put("signature", sig));
+        }
+        return out;
     }
 
     /**

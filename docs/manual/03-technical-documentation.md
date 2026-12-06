@@ -1328,7 +1328,6 @@ Collected from the seven audit dossiers and the repository. Each row is somethin
 | Cash ceiling ₦1,000 tile | `Exceptions.tsx:54` |
 | Leave entitlement 30 days | `me/Self.tsx` |
 | DR objectives (RPO ≤ 15 min, RTO ≤ 4 h, …) | `DisasterRecovery.tsx:62-68` |
-| PG offer letter signatory name | `pg/offer/pdf/route.ts` |
 | Login brand stats "12 faculties · 1 college · 1992 established" | `Login.tsx:74-76` |
 | Registrar dashboard NDPA-return note "due on 31 March" | `Registrar.tsx:35` |
 | Static menu badges ("7" Hanging, "12" Reconciliation, "!" Gateways / Payment Investigation, "2" Governance / API Management) | `lib/menus.ts` |
