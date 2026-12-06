@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY_QUERY, PRESETS, RECOMMENDATION_WORD, activeFilters, applyPreset, exportHeading, levelWord, queryString, readQueryFilters, spilloverWord, withChange, type QueryOptions } from "./student-query.ts";
+import { EMPTY_QUERY, PRESETS, RECOMMENDATION_WORD, activeFilters, applyPreset, exportHeading, levelCaption, levelHref, levelWord, populationBlock, populationLevels, queryString, readQueryFilters, spilloverWord, withChange, withinLimitHref, type LevelCount, type QueryOptions } from "./student-query.ts";
 
 const OPTIONS: QueryOptions = {
   scope: { kind: "UNIVERSITY", label: "University", programmeType: null }, currentSession: "2025/2026", type: null,
@@ -89,4 +89,67 @@ test("V593: the cohort engine's filters are read from the address only in their 
   assert.ok(words.includes(`Reconciliation: ${RECOMMENDATION_WORD.SPILLOVER_YEAR_1}`));
   assert.ok(words.includes("Completion: Courses outstanding"));
   assert.match(queryString(f), /expectedLevel=400.*levelBehind=YES.*programmeLength=5.*recommendation=SPILLOVER_YEAR_1.*completion=OUTSTANDING_COURSES/);
+});
+
+const lv = (level: number, withinLimit: number, spillover: number, admitted = 0): LevelCount => ({ level, count: withinLimit + spillover, withinLimit, spillover, admitted });
+
+test("the level cards: 100 to 400 always, 500 and 600 only where students stand at them, none where no one is at 100 to 600", () => {
+  // every level the register holds is sent (the postgraduate 700 to 900 too); the cards take the programme levels only
+  const all = populationLevels([lv(100, 9, 0), lv(300, 4, 0), lv(400, 5, 3), lv(500, 2, 1), lv(800, 7, 0)]);
+  assert.deepEqual(all.map((l) => l.level), [100, 200, 300, 400, 500]);
+  assert.deepEqual(all[1], { level: 200, count: 0, withinLimit: 0, spillover: 0, admitted: 0 });      // a level with none is a card of nought, never a gap
+  assert.deepEqual(populationLevels([lv(100, 1, 0), lv(600, 1, 0)]).map((l) => l.level), [100, 200, 300, 400, 600]);
+  assert.deepEqual(populationLevels([lv(200, 1, 0)]).map((l) => l.level), [100, 200, 300, 400]);
+  // an office whose students stand at no programme level shows no level cards at all
+  assert.deepEqual(populationLevels([lv(700, 3, 0), lv(900, 2, 1)]), []);
+  assert.deepEqual(populationLevels([]), []);
+  assert.deepEqual(populationLevels(undefined), []);
+  assert.deepEqual(populationLevels(null), []);
+});
+
+test("a level card says how many of its students are within the programme limit, how many are in spillover and how many are admitted and not yet matriculated", () => {
+  const fmt = (v: number) => `#${v}`;
+  assert.equal(levelCaption(lv(400, 8080, 8966), fmt), "#8080 within the programme limit · #8966 in spillover");
+  assert.equal(levelCaption(lv(100, 12, 0), fmt), "All within the programme limit");
+  assert.equal(levelCaption(lv(200, 0, 4), fmt), "All in spillover, past the programme limit");
+  assert.equal(levelCaption(lv(300, 0, 0), fmt), "No students at this level");
+  assert.equal(levelCaption(lv(100, 15427, 0, 6249), fmt), "All within the programme limit · #6249 admitted, not yet matriculated");
+  assert.equal(levelCaption(lv(200, 9791, 362, 1), fmt), "#9791 within the programme limit · #362 in spillover · #1 admitted, not yet matriculated");
+  assert.equal(levelCaption(lv(400, 8080, 8966)), "8,080 within the programme limit · 8,966 in spillover");   // the dashboard's own grouping of thousands
+});
+
+test("what the population card shows: by office, by data, and nothing a summary without the figures could print", () => {
+  const levels = [lv(100, 9, 0), lv(400, 5, 3), lv(800, 7, 0)];
+  // a University-wide, Dean or Head office: the within-limit card and the level cards, under one heading
+  const open = populationBlock({ withinLimit: 21, spillover: 3, levels }, null);
+  assert.equal(open?.heading, "Programme limit and level");
+  assert.equal(open?.withinLimit, 21);
+  assert.equal(open?.spillover, 3);
+  assert.deepEqual(open?.levels.map((l) => l.level), [100, 200, 300, 400]);
+  // an office of one programme type: the within-limit card only where some of its students are past the limit, never a level card for levels it does not hold
+  assert.equal(populationBlock({ withinLimit: 3450, spillover: 0, levels: [lv(800, 3450, 0)] }, "POSTGRADUATE"), null);
+  const pg = populationBlock({ withinLimit: 3447, spillover: 3, levels: [lv(800, 3447, 3)] }, "POSTGRADUATE");
+  assert.equal(pg?.heading, "Programme limit");
+  assert.equal(pg?.withinLimit, 3447);
+  assert.deepEqual(pg?.levels, []);
+  // an office of one type with students at the programme levels: the level cards alone while none is past the limit
+  const cce = populationBlock({ withinLimit: 59, spillover: 0, levels: [lv(100, 30, 0), lv(200, 29, 0)] }, "CCE");
+  assert.equal(cce?.heading, "Level");
+  assert.equal(cce?.withinLimit, null);
+  assert.deepEqual(cce?.levels.map((l) => l.level), [100, 200, 300, 400]);
+  // a summary from an API that does not carry the figures (the page deployed first): nothing, never NaN
+  assert.equal(populationBlock({}, null), null);
+  assert.equal(populationBlock({ levels: undefined }, "CCE"), null);
+  assert.equal(populationBlock({ withinLimit: 5 }, null), null);   // half the figures is no figure
+  // nothing counted at all
+  assert.equal(populationBlock({ withinLimit: 0, spillover: 0, levels: [] }, null)?.withinLimit, 0);
+});
+
+test("each population card opens the Student Query with the filters it was counted with, and the address reads back whole", () => {
+  assert.equal(levelHref(400), "/student-query?level=400&status=CURRENT");
+  assert.equal(withinLimitHref(), "/student-query?status=CURRENT&spillover=NONE");
+  const lvl = readQueryFilters(Object.fromEntries(new URLSearchParams(levelHref(500).split("?")[1])));
+  assert.deepEqual([lvl.level, lvl.status, lvl.spillover], ["500", "CURRENT", ""]);
+  const within = readQueryFilters(Object.fromEntries(new URLSearchParams(withinLimitHref().split("?")[1])));
+  assert.deepEqual([within.level, within.status, within.spillover], ["", "CURRENT", "NONE"]);
 });

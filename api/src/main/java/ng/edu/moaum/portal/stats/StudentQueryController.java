@@ -47,12 +47,13 @@ class StudentQueryController {
         return query.page(filters, page, size);
     }
 
-    /** the learners by programme type for the same filters: the cards every dashboard and the query itself show */
+    /** the learners by programme type for the same filters: the cards every dashboard and the query itself show; with
+     *  {@code population=true} also by where they stand against the programme's length and by level (the dashboards' Student population card) */
     @GetMapping("/summary")
     @PreAuthorize(READERS)
     @Transactional(readOnly = true)
-    Map<String, Object> summary(@ModelAttribute StudentQueryRequest filters) {
-        return query.summary(filters);
+    Map<String, Object> summary(@ModelAttribute StudentQueryRequest filters, @RequestParam(defaultValue = "false") boolean population) {
+        return query.summary(filters, population);
     }
 
     /** what the filter bar may offer for the type chosen, within the office's scope */

@@ -273,25 +273,59 @@ public class StudentQueryService {
      * The figures by programme type for the same filters (the type itself aside, so every card is shown): each type the
      * scope may see, in the registry's order, with its learners; those that require classification counted apart and in
      * no type; and the total. With them, the same selection — the type included — by faculty, department and programme.
+     *
+     * <p>With {@code population} the same selection is also counted by level on record and by where the student stands against
+     * the programme's length — within it (the engine's position NORMAL, NOT_APPLICABLE or none: the Student Query's "Not
+     * spillover") or past it (SPILLOVER_YEAR_n, SPILLOVER_LIMIT_REACHED), and how many of them are admitted and not yet
+     * matriculated: a fifth grouping of the one pass, never a second read of the register, asked for only by the dashboards'
+     * Student population card (it makes the pass join the cohort position, which the Student Query page does not need).
+     * {@code withinLimit} and {@code spillover} always add up to {@code total} (an office of one programme type leaves out the same
+     * records the total leaves out). Like {@code total} they are counted with the type aside, whatever type the request names;
+     * for the other filters each is what the Student Query lists with them: {@code spillover=NONE}, {@code spillover=ANY}, and for
+     * a level {@code level=n}.
      */
-    public Map<String, Object> summary(StudentQueryRequest raw) {
+    public Map<String, Object> summary(StudentQueryRequest raw, boolean population) {
         StudentQueryRequest r = raw.normalized();
         checkFees(r);
         Scope sc = scope();
+        String levelColumns = population
+                ? "grouping(l.programme_type, l.classification_status, l.level, l.spillover_state, (l.status = 'ADMITTED')) AS g_level,\n"
+                    + "                       l.level, l.spillover_state, (l.status = 'ADMITTED') AS admitted,"
+                : "1 AS g_level, NULL::int AS level, NULL::text AS spillover_state, false AS admitted,";
+        String levelSet = population
+                ? ",\n                                         (l.programme_type, l.classification_status, l.level, l.spillover_state, (l.status = 'ADMITTED'))" : "";
         List<Map<String, Object>> groups = withFees(bind(jdbc.sql("""
                 SELECT grouping(l.programme_type, l.classification_status) AS g_type, grouping(l.dept_code) AS g_dept, grouping(l.programme_code) AS g_prog,
+                       """ + levelColumns + """
+
                        l.programme_type, l.classification_status, l.faculty_code, l.faculty, l.dept_code, l.department, l.programme_code, l.programme,
                        count(*) AS n""" + from(r) + """
                  GROUP BY GROUPING SETS ((l.programme_type, l.classification_status), (l.programme_type, l.faculty_code, l.faculty),
                                          (l.programme_type, l.faculty_code, l.faculty, l.dept_code, l.department),
-                                         (l.programme_type, l.faculty_code, l.faculty, l.dept_code, l.department, l.programme_code, l.programme))
+                                         (l.programme_type, l.faculty_code, l.faculty, l.dept_code, l.department, l.programme_code, l.programme)""" + levelSet + """
+                )
                 """), sc, r, false), r).query().listOfRows();
         Map<String, Long> byType = new LinkedHashMap<>();
         // the breakdowns are of the type chosen (every type when none is): counted by type in the one pass, merged here
         Map<String, Map<String, Object>> byFac = new LinkedHashMap<>(), byDept = new LinkedHashMap<>(), byProg = new LinkedHashMap<>();
-        long requires = 0, total = 0;
+        long requires = 0, total = 0, within = 0, spill = 0;
+        java.util.SortedMap<Integer, long[]> byLevel = new java.util.TreeMap<>();   // level → {within the programme's length, past it, admitted}
         for (Map<String, Object> g : groups) {
             long n = ((Number) g.get("n")).longValue();
+            if (zero(g, "g_level")) {
+                // the level and position grouping — counted over the same records the total counts, so within + past it = total
+                // (an office of one programme type reads rows of its type only; the check is the total's own, kept defensively)
+                boolean unclassified = !"CLASSIFIED".equals(g.get("classification_status")) || g.get("programme_type") == null;
+                if (unclassified && sc.programmeType() != null) continue;
+                boolean past = g.get("spillover_state") != null && ((String) g.get("spillover_state")).startsWith("SPILLOVER");
+                if (past) spill += n; else within += n;
+                if (g.get("level") != null) {
+                    long[] c = byLevel.computeIfAbsent(((Number) g.get("level")).intValue(), k -> new long[3]);
+                    c[past ? 1 : 0] += n;
+                    if (Boolean.TRUE.equals(g.get("admitted"))) c[2] += n;
+                }
+                continue;
+            }
             if (zero(g, "g_type")) {
                 total += n;
                 if (!"CLASSIFIED".equals(g.get("classification_status")) || g.get("programme_type") == null) requires += n;
@@ -341,6 +375,22 @@ public class StudentQueryService {
         res.put("types", types);
         res.put("requiresClassification", sc.programmeType() == null ? requires : 0L);
         res.put("total", sc.programmeType() == null ? total : total - requires);
+        if (population) {
+            // where the students stand against the programme's length, and the level on record of each (every level the register holds)
+            res.put("withinLimit", within);
+            res.put("spillover", spill);
+            List<Map<String, Object>> levels = new ArrayList<>();
+            byLevel.forEach((level, c) -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("level", level);
+                m.put("count", c[0] + c[1]);
+                m.put("withinLimit", c[0]);
+                m.put("spillover", c[1]);
+                m.put("admitted", c[2]);
+                levels.add(m);
+            });
+            res.put("levels", levels);
+        }
         res.put("byFaculty", byFaculty);
         res.put("byDepartment", byDepartment);
         res.put("byProgramme", byProgramme);

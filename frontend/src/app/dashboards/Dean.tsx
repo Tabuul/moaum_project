@@ -49,7 +49,7 @@ export function DeanDashboard({ me, home, role = "Dean", scopeNoun = "faculty", 
         </Note>
       )}
       <ClearanceAwaiting />
-      <StudentTypeCards title={`Students in the ${scopeNoun}, by type`} />
+      <StudentTypeCards title={`Students in the ${scopeNoun}, by type and level`} />
 
       <Tiles items={[
         [`Students in the ${scopeNoun}`, students.toLocaleString(), null, `${dept.length} department${dept.length === 1 ? "" : "s"}`],

@@ -53,15 +53,19 @@ class StudentQueryIT {
     }
 
     private UUID student(String surname, String programme, String entryMode, String studyMode, int level, String admissionNo, String matricNo) {
+        return studentEnteredIn("2090/2091", surname, programme, entryMode, studyMode, level, admissionNo, matricNo);
+    }
+
+    private UUID studentEnteredIn(String entrySession, String surname, String programme, String entryMode, String studyMode, int level, String admissionNo, String matricNo) {
         return it.db(() -> {
             UUID id = UUID.randomUUID();
             jdbc.sql("""
                     INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, study_mode,
                                                 entry_session, entry_level, current_level, status, matriculated_at)
-                    VALUES (:id, :adm, :mat, :s, 'Invented', :p, :e, :m, '2090/2091', :l, :l,
+                    VALUES (:id, :adm, :mat, :s, 'Invented', :p, :e, :m, :es, :l, :l,
                             CASE WHEN :mat::text IS NULL THEN 'ADMITTED' ELSE 'ACTIVE' END, CASE WHEN :mat::text IS NULL THEN NULL ELSE now() END)
                     """).param("id", id).param("adm", admissionNo).param("mat", matricNo).param("s", surname).param("p", programme)
-                    .param("e", entryMode).param("m", studyMode).param("l", level).update();
+                    .param("e", entryMode).param("m", studyMode).param("es", entrySession).param("l", level).update();
             return id;
         });
     }
@@ -193,5 +197,99 @@ class StudentQueryIT {
         assertThat(((Map<String, Object>) stats.get("totals")).get("total")).isEqualTo(1);
         List<Map<String, Object>> byType = (List<Map<String, Object>>) it.get(registrar, "/api/v1/stats/students/summary?session=" + SESSION + "&q=" + tag).getBody().get("byProgrammeType");
         assertThat(byType).extracting(t -> t.get("programme_type")).contains("UNDERGRADUATE", "POSTGRADUATE", "CCE");
+    }
+
+    /**
+     * The student population on a dashboard: the students within the programme limit (not past the programme's length) and each
+     * level on record, counted in the one pass of the summary. Two students are put past the programme's length (the engine's
+     * position, a derived table the other tests write the same way): the first year and the limit reached; the figures are the ones
+     * the Student Query lists for the same filters, add up to the total in every scope, and an office of one programme type leaves
+     * out the records the total leaves out.
+     */
+    @Test
+    void theSummaryCountsStudentsWithinTheProgrammeLimitAndByLevel() {
+        int n = new Random().nextInt(8000) + 1000;
+        String tag = "ZZSL" + n;
+        String adm = "MOAUM/ADM/93/";
+        String mtc = "MOAUM/MTC/93/";
+        UUID l100 = studentEnteredIn("2093/2094", tag + "A", "C00023", "UTME", "FULL_TIME", 100, adm + (300000 + n * 8), mtc + (400000 + n * 8));
+        UUID l200 = studentEnteredIn("2092/2093", tag + "B", "C00023", "UTME", "FULL_TIME", 200, adm + (300000 + n * 8 + 1), mtc + (400000 + n * 8 + 1));
+        UUID l400 = studentEnteredIn("2090/2091", tag + "C", "C00023", "UTME", "FULL_TIME", 400, adm + (300000 + n * 8 + 2), mtc + (400000 + n * 8 + 2));
+        UUID sp1 = studentEnteredIn("2089/2090", tag + "D", "C00023", "UTME", "FULL_TIME", 400, adm + (300000 + n * 8 + 3), mtc + (400000 + n * 8 + 3));
+        UUID sp2 = studentEnteredIn("2088/2089", tag + "E", "C00023", "UTME", "FULL_TIME", 400, adm + (300000 + n * 8 + 4), mtc + (400000 + n * 8 + 4));
+        UUID pg = studentEnteredIn("2092/2093", tag + "F", "C90002", "POSTGRADUATE", "FULL_TIME", 800, adm + (300000 + n * 8 + 5), null);
+        UUID odd = studentEnteredIn("2090/2091", tag + "H", "C00023", "POSTGRADUATE", "FULL_TIME", 400, adm + (300000 + n * 8 + 6), null);
+        UUID jupeb = it.db(() -> {
+            UUID account = jdbc.sql("INSERT INTO jupeb.account (email, password_hash) VALUES (:e, '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345') RETURNING id")
+                    .param("e", "zz.sl" + n + "@example.com").query(UUID.class).single();
+            return jdbc.sql("""
+                    INSERT INTO jupeb.application (account_id, session, application_no, surname, first_name, email, state)
+                    VALUES (:a, :s, :no, :sn, 'Invented', :e, 'STUDENT') RETURNING id
+                    """).param("a", account).param("s", SESSION).param("no", "JUPEB/APP/2093/" + (500000 + n)).param("sn", tag + "J")
+                    .param("e", "zz.sl" + n + "@example.com").query(UUID.class).single();
+        });
+        String current = "status=CURRENT&q=" + tag;
+        // two of them stand past the programme's length: the first year of spillover and the limit reached (the position is derived,
+        // so it is set as the cohort engine would write it)
+        it.db(() -> {
+            jdbc.sql("UPDATE people.academic_position SET spillover_state = 'SPILLOVER_YEAR_1', spillover_years = 1 WHERE student_id = :s").param("s", sp1).update();
+            jdbc.sql("UPDATE people.academic_position SET spillover_state = 'SPILLOVER_LIMIT_REACHED', spillover_years = 3 WHERE student_id = :s").param("s", sp2).update();
+            return null;
+        });
+
+        // what the Student Query lists: two past the programme's length, the others not
+        assertThat(learners(registrar, "spillover=ANY&" + current)).containsExactlyInAnyOrder(sp1.toString(), sp2.toString());
+        assertThat(learners(registrar, "spillover=NONE&" + current)).containsExactlyInAnyOrder(l100.toString(), l200.toString(), l400.toString(),
+                pg.toString(), odd.toString(), jupeb.toString());
+
+        // the University: within + past it = the total, each level counted with its two parts, the levels ascending, a JUPEB learner at none
+        Map<String, Object> all = it.get(registrar, "/api/v1/stats/students/query/summary?population=true&" + current).getBody();
+        assertThat(((Number) all.get("total")).intValue()).isEqualTo(8);
+        assertThat(((Number) all.get("withinLimit")).intValue()).isEqualTo(6);
+        assertThat(((Number) all.get("spillover")).intValue()).isEqualTo(2);
+        assertThat(levelsOf(all)).containsExactly("100:1/1/0/0", "200:1/1/0/0", "400:4/2/2/1", "800:1/1/0/1");
+
+        // asked without population the summary is what it was: the same types and total, and none of the new figures (the Student Query page does not read them)
+        Map<String, Object> plain = it.get(registrar, "/api/v1/stats/students/query/summary?" + current).getBody();
+        assertThat(plain.get("total")).isEqualTo(all.get("total"));
+        assertThat(plain.get("types")).isEqualTo(all.get("types"));
+        assertThat(plain).doesNotContainKeys("withinLimit", "spillover", "levels");
+
+        // a card agrees with its list: what the Student Query lists for the card's own filters is the card's figure
+        assertThat(learners(registrar, "spillover=NONE&" + current)).hasSize(((Number) all.get("withinLimit")).intValue());
+        assertThat(learners(registrar, "spillover=ANY&" + current)).hasSize(((Number) all.get("spillover")).intValue());
+        for (Map<String, Object> l : (List<Map<String, Object>>) all.get("levels")) {
+            assertThat(learners(registrar, "level=" + l.get("level") + "&" + current)).as("level " + l.get("level")).hasSize(((Number) l.get("count")).intValue());
+            assertThat(learners(registrar, "level=" + l.get("level") + "&spillover=ANY&" + current)).as("spillover at " + l.get("level")).hasSize(((Number) l.get("spillover")).intValue());
+        }
+
+        // a Dean and a Head: their own students only — the JUPEB learner belongs to no faculty — and the two parts still add up
+        for (String office : List.of(it.officer("dean", "faculty", "SC"), it.officer("hod", "department", "MTC"))) {
+            Map<String, Object> mine = it.get(office, "/api/v1/stats/students/query/summary?population=true&" + current).getBody();
+            assertThat(((Number) mine.get("total")).intValue()).isEqualTo(7);
+            assertThat(((Number) mine.get("withinLimit")).intValue()).isEqualTo(5);
+            assertThat(((Number) mine.get("spillover")).intValue()).isEqualTo(2);
+            assertThat(levelsOf(mine)).containsExactly("100:1/1/0/0", "200:1/1/0/0", "400:4/2/2/1", "800:1/1/0/1");
+        }
+
+        // the School of Postgraduate Studies: its own type only, so the record that has no type yet is in neither part, and no programme level
+        Map<String, Object> pgOnly = it.get(ItSupport.token("pgschool"), "/api/v1/stats/students/query/summary?population=true&" + current).getBody();
+        assertThat(((Number) pgOnly.get("total")).intValue()).isEqualTo(1);
+        assertThat(((Number) pgOnly.get("withinLimit")).intValue()).isEqualTo(1);
+        assertThat(((Number) pgOnly.get("spillover")).intValue()).isZero();
+        assertThat(levelsOf(pgOnly)).containsExactly("800:1/1/0/1");
+
+        // the figures follow the filters: asked for the first session's entrants the summary counts them and nothing else
+        Map<String, Object> entrants = it.get(registrar, "/api/v1/stats/students/query/summary?population=true&admissionSession=2089/2090&" + current).getBody();
+        assertThat(((Number) entrants.get("total")).intValue()).isEqualTo(1);
+        assertThat(((Number) entrants.get("withinLimit")).intValue()).isZero();
+        assertThat(((Number) entrants.get("spillover")).intValue()).isEqualTo(1);
+        assertThat(levelsOf(entrants)).containsExactly("400:1/0/1/0");
+    }
+
+    /** the levels of a summary as "level:count/within/spillover/admitted", ascending */
+    private static List<String> levelsOf(Map<String, Object> summary) {
+        return ((List<Map<String, Object>>) summary.get("levels")).stream()
+                .map(l -> l.get("level") + ":" + l.get("count") + "/" + l.get("withinLimit") + "/" + l.get("spillover") + "/" + l.get("admitted")).toList();
     }
 }
