@@ -4,7 +4,8 @@
  *  programmes the engine found them eligible for on the current admission policy — each with its details and a request to
  *  change — and the state of a request made. Nothing here is an offer; the Admissions Office decides a change and the
  *  Board decides admission. Since 21 October 2026 it is the admitted applicant's alone: the API answers available=false to
- *  anyone else, and the screens mount it only with an offer the applicant has read, or after an unsuccessful online screening. */
+ *  anyone else. Since 6 December 2026 the overview does not mount it at all; the one screen that does is the screening page after an
+ *  unsuccessful online screening, where the applicant asks for a change of programme. */
 import { useEffect, useState } from "react";
 import type { Problem } from "@/lib/api";
 import { reasonHeader } from "@/lib/reason";

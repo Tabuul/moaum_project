@@ -7,7 +7,7 @@
  * and name is the record's, and where the record has none, the screen says so.
  */
 import { useState } from "react";
-import { admitted, at, confirmedReference, dob, openReference, reportingTime, BODY, NEXT, STAGES, type Application, type FeeReference } from "@/lib/applicant";
+import { at, confirmedReference, dob, openReference, reportingTime, BODY, NEXT, STAGES, type Application, type FeeReference } from "@/lib/applicant";
 import { applicantReceiptTitle } from "@/lib/applicant-receipt";
 import { putmeCard, putmeOnDashboard } from "@/lib/applicant-score";
 import { ReceiptCheck } from "@/components/ReceiptCheck";
@@ -16,7 +16,6 @@ import { DTable } from "@/components/proto/DTable";
 import { Field, Gate, Gates, money, Passport } from "@/components/proto/blocks";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { PayByCard, Rail, TwoCol, useAct, when } from "./common";
-import { Eligibility } from "./Eligibility";
 import { AdmissionProgress } from "./Admission";
 
 /* ── 1. overview ── */
@@ -59,8 +58,7 @@ export function Dashboard({ a }: { a: Application }) {
         action={<LinkBtn href={nx[2]} kind={a.stage === 5 ? "urgent" : "primary"}>{nx[3]}</LinkBtn>}>
         {nx[1]}
       </Note>
-      {/* programme eligibility (V266): the admitted applicant's alone since 21 October 2026 — the API answers nobody else */}
-      {admitted(a) ? <Eligibility /> : null}
+      {/* no programme eligibility card on the overview (6 December 2026): the applicant is never shown the verdict here; it is read only on the screening page after an unsuccessful online screening, where the change of programme is asked */}
       {/* the Admission Status section is always there (V295): checking closed, open and not paid for, paid for, the admission under way */}
       <AdmissionProgress />
       <TwoCol>

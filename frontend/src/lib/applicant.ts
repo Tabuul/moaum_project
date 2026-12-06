@@ -175,7 +175,7 @@ export function at(a: Application, n: number): boolean {
 
 /** an offer of admission the applicant may read (21 October 2026): the API gives the decision only when it is theirs to read —
  *  Admission Status Checking paid and checked, or the admission under way — so this is the one test for what the admitted applicant
- *  alone sees: the Post-UTME score and the programme eligibility */
+ *  alone sees: the Post-UTME score (the programme eligibility is not on the overview since 6 December 2026) */
 export function admitted(a: Pick<Application, "decision">): boolean {
   return a.decision === "OFFERED";
 }

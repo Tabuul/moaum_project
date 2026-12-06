@@ -38,8 +38,9 @@ score. The release, the count and who is told (every seated or scored applicatio
   appear only when the API gives a result — released, an examination score, with the decision read (`putmeOnDashboard`). Before the
   decision there is no tile and nothing is said of a score; once a decision is read with no result — a programme screened without the
   examination, or none released — nothing either. The progress rail's "Screening score released" now reads "To the Admissions Board;
-  shown to you with the admission decision". **Programme eligibility** is mounted only when the offer is read (`admitted(a)`:
-  `decision === "OFFERED"`, which the API gives only when visible).
+  shown to you with the admission decision". **Programme eligibility** is no longer mounted on the Overview (6 December 2026, "remove
+  programme eligibility from applicant dashboard.. let them not see it at all"); it had been mounted when the offer was read
+  (`admitted(a)`: `decision === "OFFERED"`).
 - **Applicant → Screening result** (`/applicant/score`): held until the admission is decided (`screeningResultOpen(a)` in
   `lib/applicant-score`: the API gives the decision only when it is the applicant's to read). Until then the menu item is not shown
   (`"when": "decided"` in `lib/menus.ts`, the flag set by `app/applicant/load.ts`) and the page, reached by its address, says "Your
