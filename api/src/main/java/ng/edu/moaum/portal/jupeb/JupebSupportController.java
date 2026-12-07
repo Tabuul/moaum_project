@@ -1,10 +1,7 @@
 package ng.edu.moaum.portal.jupeb;
 
-import java.security.SecureRandom;
 import java.sql.Types;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,8 +56,6 @@ class JupebSupportController {
     private static final List<String> ALL = List.of("VIEW_STUDENT", "EDIT_CONTACT", "RESET_PASSWORD", "VIEW_PAYMENTS", "INVESTIGATE_PAYMENT", "VERIFY_PAYMENT",
             "SYNC_ENTITLEMENT", "VIEW_DOCUMENTS", "CREATE_TICKET", "VIEW_SUPPORT_AUDIT");
     private static final Set<String> ESCALATE_TO = Set.of("jupeb", "bursar", "ict");
-    private static final String LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-    private static final SecureRandom RANDOM = new SecureRandom();
     private static final tools.jackson.databind.ObjectMapper JSON = new tools.jackson.databind.ObjectMapper();
 
     private final JdbcClient jdbc;
@@ -315,14 +310,6 @@ class JupebSupportController {
     public record PasswordIn(@NotBlank String method, @NotBlank @Size(max = 2000) String reason, UUID ticket) {
     }
 
-    private static String sha256(String s) {
-        try {
-            return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     @PostMapping("/{id}/password")
     @Transactional
     Map<String, Object> password(Authentication auth, @PathVariable UUID id, @Valid @RequestBody PasswordIn body) {
@@ -330,40 +317,24 @@ class JupebSupportController {
         can(a, "RESET_PASSWORD");
         String method = body.method().trim().toUpperCase();
         String reason = body.reason().trim();
-        UUID account = jdbc.sql("SELECT account_id FROM jupeb.application WHERE id = :a").param("a", id).query(UUID.class).single();
         Map<String, Object> out = new LinkedHashMap<>();
         if ("LINK".equals(method) || "RESET_LINK".equals(method)) {
             UUID ticket = ticketFor(a, body.ticket(), id, false);
-            byte[] raw = new byte[32];
-            RANDOM.nextBytes(raw);
-            String token = HexFormat.of().formatHex(raw);
-            UUID reset = jdbc.sql("INSERT INTO jupeb.password_reset (account_id, token_hash, expires_at) VALUES (:acc, :h, now() + interval '1 hour') RETURNING id")
-                    .param("acc", account).param("h", sha256(token)).query(UUID.class).single();
-            tell(id, "Your JUPEB portal password reset", "Your JUPEB portal password reset has been initiated by ICT Support. Follow the secure instructions to create a new password: open this link within the hour and choose a new one.\n\n"
-                    + portalUrl + "/jupeb/reset?token=" + token + "\n\nThe link works once. ICT Support never sees or sets your password. If you did not ask for this, ignore this message and tell ICT Support.");
-            String email = jdbc.sql("SELECT email FROM jupeb.account WHERE id = :acc").param("acc", account).query(String.class).single();
-            String masked = email.indexOf('@') > 1 ? email.charAt(0) + "***" + email.substring(email.indexOf('@') - 1) : "***";
-            act(id, ticket, "PASSWORD_RESET", null, null, null, reason, Map.of("method", "RESET_LINK", "authEventId", reset.toString(),
-                    "summary", "Password reset initiated: a one-hour link sent to " + masked));
+            JupebPasswords.Link link = JupebPasswords.sendLink(jdbc, portalUrl, id, "ICT Support");
+            act(id, ticket, "PASSWORD_RESET", null, null, null, reason, Map.of("method", "RESET_LINK", "authEventId", link.reset().toString(),
+                    "summary", "Password reset initiated: a one-hour link sent to " + link.sentTo()));
             out.put("method", "RESET_LINK");
-            out.put("sentTo", masked);
+            out.put("sentTo", link.sentTo());
         } else if ("TEMPORARY".equals(method) || "TEMPORARY_PASSWORD".equals(method)) {
             UUID ticket = ticketFor(a, body.ticket(), id, true);
-            StringBuilder pw = new StringBuilder(12);
-            for (int i = 0; i < 12; i++) pw.append(LETTERS.charAt(RANDOM.nextInt(LETTERS.length())));
-            OffsetDateTime until = OffsetDateTime.now().plusHours(24);
-            jdbc.sql("""
-                    UPDATE jupeb.account SET password_hash = :h, must_change_password = true, failed_attempts = 0, locked_until = NULL,
-                           temp_expires_at = :until, temp_issued_by = :by, temp_used_at = NULL WHERE id = :acc
-                    """).param("h", encoder.encode(pw.toString())).param("until", until).param("by", a.id()).param("acc", account).update();
-            JupebView.endSessions(jdbc, account, null, "temporary password issued by ICT Support");
+            JupebPasswords.Temporary temp = JupebPasswords.issueTemporary(jdbc, encoder, id, a.id(), "ICT Support");
             jdbc.sql("SELECT jupeb.app_event(:a, 'PASSWORD_RESET', 'A temporary password was issued by ICT Support at the desk')").param("a", id).query().listOfRows();
             act(id, ticket, "PASSWORD_RESET", null, null, null, reason, Map.of("method", "TEMPORARY_PASSWORD",
                     "summary", "Temporary password issued at the desk: one sign-in, changed at it, within 24 hours"));
             tell(id, "Your JUPEB portal password was reset by ICT Support", "Your JUPEB portal password reset has been initiated by ICT Support at the desk. Sign in with the temporary password you were given; it works once, within 24 hours, and you will be asked to choose your own at once. If you did not ask for this, contact ICT Support.");
             out.put("method", "TEMPORARY_PASSWORD");
-            out.put("temporaryPassword", pw.toString());
-            out.put("expiresAt", until.toString());
+            out.put("temporaryPassword", temp.password());
+            out.put("expiresAt", temp.expiresAt().toString());
         } else {
             throw new DomainRuleViolation("SUPPORT_RESET_METHOD", "A reset is a link to the candidate's email, or a temporary password at the desk.", new DomainRuleViolation.Remedy("Choose LINK or TEMPORARY.", "You"));
         }

@@ -1675,6 +1675,107 @@ class JupebIT {
                 .filter(r -> app.toString().equals(String.valueOf(r.get("application_id")))).findFirst().orElseThrow();
     }
 
+    /** 7 December 2026, "add jupeb password reset to jupeb office": the Office resets a candidate's portal password as ICT Support does —
+     *  a one-hour link to the email, or a temporary password handed over at the Office — with a reason, on the candidate's timeline */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void theOfficeResetsACandidatesPortalPassword() {
+        String appNo = "S9" + tag + "07";
+        Map<String, Object> in = new LinkedHashMap<>();
+        in.put("rows", List.of(oldRow(2, "appNo", appNo, "firstName", "Doowuese", "middleName", "Mnena", "surname", "Akaaer", "sex", "Female", "phone", "08066661207", "dob", "3/4/2006",
+                "email", "zzreset." + tag.toLowerCase() + "@example.com")));
+        in.put("session", session);
+        in.put("dayFirst", true);
+        in.put("commit", true);
+        in.put("fileName", "old.xlsx");
+        in.put("emailLinks", false);
+        ok(it.call(office, HttpMethod.POST, "/api/v1/jupeb/office/old-portal-students/import", in));
+        UUID app = jdbc.sql("SELECT id FROM jupeb.application WHERE application_no = :n").param("n", appNo).query(UUID.class).single();
+        UUID account = jdbc.sql("SELECT account_id FROM jupeb.application WHERE id = :a").param("a", app).query(UUID.class).single();
+        // the student signs in on the number (V718) and chooses a password; that session stays open
+        String first = String.valueOf(ok(it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", appNo))).get("token"));
+        ok(it.call(first, HttpMethod.POST, "/api/v1/jupeb/me/password", Map.of("currentPassword", appNo, "newPassword", "Office2026!x")));
+        String session1 = String.valueOf(ok(it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", "Office2026!x"))).get("token"));
+        assertThat(status(it.get(session1, "/api/v1/jupeb/me"))).isEqualTo(200);
+
+        // the desk finds the candidate by the number however typed, and by name word by word (any order, the middle name not in the way); the standing as the door reads it
+        Map<String, Object> desk = ok(it.get(office, "/api/v1/jupeb/office/password-reset?q=" + appNo.toLowerCase()));
+        List<Map<String, Object>> found = (List<Map<String, Object>>) desk.get("rows");
+        assertThat(found).extracting(r -> String.valueOf(r.get("id"))).containsExactly(app.toString());
+        assertThat(found.get(0)).containsEntry("must_change_password", false).containsEntry("temporary", false).containsEntry("from_old_portal", true)
+                .doesNotContainKeys("password_hash", "email");
+        assertThat(String.valueOf(found.get(0).get("sent_to"))).startsWith("z***").endsWith("@example.com");
+        for (String name : List.of("Doowuese Akaaer", "akaaer doowuese", "Mnena Akaaer", "doowuese mnena akaaer")) {
+            assertThat((List<Map>) ok(it.get(office, u -> u.path("/api/v1/jupeb/office/password-reset").queryParam("q", name).build())).get("rows"))
+                    .as(name).extracting(r -> String.valueOf(r.get("id"))).contains(app.toString());
+        }
+        assertThat((List<Map>) ok(it.get(office, "/api/v1/jupeb/office/password-reset?q=Ak")).get("rows")).as("fewer than three characters find nobody").isEmpty();
+        assertThat((List<Map>) ok(it.get(office, "/api/v1/jupeb/office/password-reset?q=Aka")).get("rows")).as("three do")
+                .extracting(r -> String.valueOf(r.get("id"))).contains(app.toString());
+        assertThat(ok(it.get(office, "/api/v1/jupeb/office/password-reset?q=" + appNo))).containsEntry("more", false).containsKey("recentMore");
+
+        // the Office's door only: the Bursar is refused; the admin office reads and does not reset; a reason is given; a reset is a link or a temporary password
+        String path = "/api/v1/jupeb/office/applications/" + app + "/password";
+        assertThat(status(it.get(bursar, "/api/v1/jupeb/office/password-reset?q=" + appNo))).isEqualTo(403);
+        String admin = TestTokens.token(it.person("ZZJUPEB-ADMIN", "ZZJUPEBADMIN"), List.of("admin"));
+        assertThat(status(it.get(admin, path))).isEqualTo(200);
+        assertThat(status(it.call(admin, HttpMethod.POST, path, Map.of("method", "LINK", "reason", "Asked at the counter")))).isEqualTo(403);
+        assertThat(status(it.call(bursar, HttpMethod.POST, path, Map.of("method", "LINK", "reason", "Asked at the counter")))).isEqualTo(403);
+        assertThat(status(it.call(office, HttpMethod.POST, path, Map.of("method", "LINK", "reason", "ok")))).isEqualTo(400);
+        assertThat(code(it.call(office, HttpMethod.POST, path, Map.of("method", "DEFAULT", "reason", "Asked at the counter")))).isEqualTo("JUPEB_RESET_METHOD");
+        assertThat(status(it.call(office, HttpMethod.POST, "/api/v1/jupeb/office/applications/" + UUID.randomUUID() + "/password",
+                Map.of("method", "LINK", "reason", "Asked at the counter")))).isEqualTo(404);
+
+        // the link: a one-hour reset of the account, sent to the email in the Office's name; nothing else changes until it is used
+        Map<String, Object> link = ok(it.call(office, HttpMethod.POST, path, Map.of("method", "LINK", "reason", "Identity card seen at the Office")));
+        assertThat(link).containsEntry("method", "RESET_LINK").containsKey("account");
+        assertThat(String.valueOf(link.get("sentTo"))).startsWith("z***");
+        assertThat(jdbc.sql("SELECT count(*) FROM jupeb.password_reset WHERE account_id = :a AND used_at IS NULL AND expires_at BETWEEN now() + interval '55 minutes' AND now() + interval '65 minutes'")
+                .param("a", account).query(Integer.class).single()).isEqualTo(1);
+        String told = jdbc.sql("SELECT body FROM platform.notice WHERE about_id = :a AND channel = 'EMAIL' AND body LIKE '%/jupeb/reset?token=%' ORDER BY created_at DESC LIMIT 1")
+                .param("a", app).query(String.class).single();
+        assertThat(told).contains("initiated by the JUPEB Office").contains("The JUPEB Office never sees or sets your password").doesNotContain("ICT Support");
+        assertThat(status(it.get(session1, "/api/v1/jupeb/me"))).as("a link ends no session").isEqualTo(200);
+        assertThat(status(it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", "Office2026!x")))).isEqualTo(200);
+
+        // the temporary password: shown once, never kept readable; the candidate's own password and every session end, a lock is lifted
+        // (the candidate locked out is the one who comes to the Office); one sign-in, changed at it
+        jdbc.sql("UPDATE jupeb.account SET failed_attempts = 5, locked_until = now() + interval '15 minutes' WHERE id = :a").param("a", account).update();
+        assertThat(code(it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", "Office2026!x")))).isEqualTo("AUTH_LOCKED");
+        Map<String, Object> temp = ok(it.call(office, HttpMethod.POST, path, Map.of("method", "TEMPORARY", "reason", "Identity card seen at the Office")));
+        String pw = String.valueOf(temp.get("temporaryPassword"));
+        assertThat(pw).hasSize(12);
+        assertThat(temp).containsEntry("method", "TEMPORARY_PASSWORD").containsKey("expiresAt");
+        assertThat((Map<String, Object>) temp.get("account")).containsEntry("temporary", true).containsEntry("temporary_spent", false).containsEntry("must_change_password", true);
+        assertThat(jdbc.sql("SELECT password_hash FROM jupeb.account WHERE id = :a").param("a", account).query(String.class).single()).startsWith("$2").doesNotContain(pw);
+        assertThat(status(it.get(session1, "/api/v1/jupeb/me"))).isEqualTo(401);
+        assertThat(jdbc.sql("SELECT failed_attempts = 0 AND locked_until IS NULL FROM jupeb.account WHERE id = :a").param("a", account).query(Boolean.class).single()).isTrue();
+        // the door names both desks that give temporary passwords, never ICT Support alone (the Office gave this one)
+        ResponseEntity<Map> old = it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", "Office2026!x"));
+        assertThat(code(old)).isEqualTo("AUTH_BAD_CREDENTIALS");
+        assertThat(String.valueOf(old.getBody())).contains("the JUPEB Office or ICT Support gave them a temporary password");
+        ResponseEntity<Map> number = it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", appNo));
+        assertThat(code(number)).isEqualTo("AUTH_TEMP_PASSWORD_ISSUED");
+        assertThat(String.valueOf(number.getBody())).contains("by the JUPEB Office or ICT Support").doesNotContain("ICT Support gave");
+        Map<String, Object> once = ok(it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", pw)));
+        assertThat(once.get("mustChange")).isEqualTo(true);
+        assertThat(code(it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", pw)))).isEqualTo("AUTH_TEMP_PASSWORD_SPENT");
+        assertThat(jdbc.sql("SELECT count(*) FROM platform.notice WHERE about_id = :a AND channel = 'EMAIL' AND subject = 'Your JUPEB portal password was reset by the JUPEB Office' AND body NOT LIKE '%' || :p || '%'")
+                .param("a", app).param("p", pw).query(Integer.class).single()).isEqualTo(1);
+        assertThat(ok(it.get(office, path))).containsEntry("temporary", true).containsEntry("temporary_spent", true);
+
+        // on the candidate's timeline, under the officer, with the reason; and on the desk's list of the Office's resets
+        List<Map<String, Object>> events = jdbc.sql("SELECT note, actor_office, actor_id IS NOT NULL AS by_someone FROM jupeb.application_event WHERE application_id = :a AND kind = 'OFFICE_PASSWORD_RESET' ORDER BY at")
+                .param("a", app).query().listOfRows();
+        assertThat(events).hasSize(2).allSatisfy(e -> {
+            assertThat(String.valueOf(e.get("note"))).endsWith("Reason: Identity card seen at the Office");
+            assertThat(e.get("actor_office")).isEqualTo("jupeb");
+            assertThat(e.get("by_someone")).isEqualTo(true);
+        });
+        assertThat((List<Map>) ok(it.get(office, "/api/v1/jupeb/office/password-reset")).get("recent"))
+                .filteredOn(r -> app.toString().equals(String.valueOf(r.get("application_id")))).hasSize(2);
+    }
+
     private static Map<String, Object> oldRow(int row, String... pairs) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("row", row);

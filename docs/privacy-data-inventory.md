@@ -117,7 +117,7 @@ e-mail).
 
 | Element | Where collected | Purpose | Who | Store | Keep | Third party | Class |
 |---|---|---|---|---|---|---|---|
-| Password hashes (bcrypt, cost 12) — never readable | `iam.credential`, `iam.student_account`, `admissions.applicant_account`, `jupeb.account` | Sign-in | Nobody reads them; ICT Support issues temporary passwords or reset links | DB | While the account stands | — | C |
+| Password hashes (bcrypt, cost 12) — never readable | `iam.credential`, `iam.student_account`, `admissions.applicant_account`, `jupeb.account` | Sign-in | Nobody reads them; ICT Support issues temporary passwords or reset links (for JUPEB candidates the JUPEB Office too) | DB | While the account stands | — | C |
 | Sign-in events: username, outcome, source IP, session | `iam.sign_in_event`, `iam.student_event`, `admissions.applicant_event` | Security, lock-outs, throttles | ICT, Audit, Security (posture) | DB | Kept | — | P |
 | Sessions: person, acting office, issued, last seen, ended and why (idle timeout V437) | `platform.session` | The server's authority over a signed-in session | ICT (monitor: names and offices only) | DB | Kept | — | P |
 | Cookies: `moaum_session` (the session token; httpOnly, SameSite=Lax, Secure in production), `moaum_office` (the acting office), `moaum_jupeb` (the JUPEB applicant's session) — **essential only; no advertising or analytics cookies** | The browser | Keeping the person signed in and acting as one office | — | Browser | Session length | — | — |

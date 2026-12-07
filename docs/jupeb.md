@@ -139,7 +139,7 @@ copies of them.
   application number and username, marked as from the old portal; a **temporary password** is generated for each, shown to
   the office once in a downloadable login sheet (never stored readable, never emailed), and must be changed at first sign-in;
   since V718 the **application number itself is the first password** of a student who has not yet chosen one (compared at the
-  door — `jupeb.first_password_opens` — never hashed into the account; a temporary password from ICT Support's desk takes
+  door — `jupeb.first_password_opens` — never hashed into the account; a temporary password from ICT Support's desk (or the JUPEB Office's) takes
   precedence once issued: the number typed against an account that holds one is told so — `AUTH_TEMP_PASSWORD_ISSUED`, or
   `AUTH_TEMP_PASSWORD_SPENT` once it has lapsed or been used — and is no failure counted; and the reset link, like the change of
   password, refuses the number as the chosen one, `JUPEB_PASSWORD_IS_NUMBER`), and the one sign-in page tries the JUPEB door
@@ -249,6 +249,31 @@ copies of them.
   `helpdesk.support_action` with `jupeb_application_id` (and no `student_id`), on the ticket's timeline when there is one; the
   candidate is told. The ticket screen's "send password reset" is refused for a JUPEB ticket (`SUPPORT_JUPEB_RESET`): it is
   the University's own reset and must not reach another account through a shared email.
+- **The JUPEB Office resets a candidate's portal password (7 December 2026, no migration).** The owner's "add jupeb password
+  reset to jupeb office". The Office's menu has **Password Reset** (`/jupeb/passwords`): the officer finds the candidate in any
+  session by the application number, the old portal's App No (however typed), the examination number, the email, the phone or
+  the name (word by word, in any order, a middle name not in the way; three characters at least; the first 25 matches, the
+  screen saying when there are more), sees how the password stands as the JUPEB door reads it (the candidate's
+  own; the application number as an old-portal student's first password, V718; a temporary password standing, or used or
+  lapsed; a lock), and resets it. The candidate's record carries the same as its **Portal password** panel. The two methods are
+  ICT Support's, done by the same code (`JupebPasswords.sendLink` / `issueTemporary`, which ICT Support's door now calls too):
+  a one-hour, single-use link emailed to the candidate in the Office's name (the password is untouched until the link is used,
+  and no session ends), or a random 12-character temporary password shown once to the officer and never recorded, for one
+  sign-in within 24 hours, changed at it — the candidate's present password stops working, the lock and failed attempts are
+  cleared, every session of the account ends, and the candidate is told by email (and SMS) without the password. A reason
+  (five characters at least) is required and goes on the candidate's timeline as `OFFICE_PASSWORD_RESET` under the officer
+  ("Password reset by the JUPEB Office"; the candidate sees the timeline too, so the reason should say how their identity was
+  confirmed and nothing private); the desk lists the Office's resets of the last 30 days. The Office needs no support ticket:
+  the candidate is at the Office, and the temporary password is handed over there. One account can hold a candidate's
+  applications of several sessions, so the reset is the account's (the screen says so). Reads are jupeb, super and admin;
+  resets jupeb and super. There is no "back to the application number" method, as at ICT Support (V718's design). The JUPEB
+  door's refusals about a temporary password (`AUTH_TEMP_PASSWORD_ISSUED`, `AUTH_TEMP_PASSWORD_SPENT`, and the remedy of
+  `AUTH_BAD_CREDENTIALS`) name both desks that give one, the JUPEB Office or ICT Support, and send the candidate to either.
+  Left to the University: the officer who issues a temporary password can sign in as the candidate with it — as an ICT
+  Support agent can, and as the Bursary can with the default credential (docs/student-password-reset.md) — and a candidate's
+  portal holds the bank account a refund is paid into; the timeline row, the candidate's email and SMS are the trace. Asking
+  for the candidate's ticket or a second officer, or holding a refund account recorded soon after such a reset, is the
+  University's decision.
 - **Old-portal payments (V347).** The old JUPEB portal's payment export — App No, reference, purpose (or a semester column),
   amount, date, status — is judged row by row (a preview writes nothing), then each successful payment of a student found by
   the old App No (never by name) is posted once as a confirmed `jupeb.fee_reference` on the channel `Old portal`, with its old
@@ -478,7 +503,7 @@ copies of them.
   are private, sniffed for their type and served with `nosniff` and a sandbox; SQL takes its values as parameters; exports are
   text cells; no notice carries a password, a NIN or an account number; a verification code carries 60 random bits. Fixed: a
   temporary password opens the portal only to change it — refused on the server for anything else; a new password, a reset
-  and a temporary password from ICT Support end the account's other sessions (and its other reset links); a reset link is
+  and a temporary password from ICT Support or the JUPEB Office end the account's other sessions (and its other reset links); a reset link is
   spent once even when used twice at once; "forgot password" sends one link in two minutes and five an hour, with the same
   answer either way; a lecturer of some classes sees their classes' practice by topic, not every class's. Also fixed, found by
   the review: a reset link always failed (a timestamp read wrongly), and a locked account's sign-in failed instead of saying it
@@ -507,7 +532,8 @@ copies of them.
   `/old-portal-payments` (with `/import`), `/timetable` (with `/{id}`, `/{id}/remove`), `/practice-tests` (with `/{id}`,
   `/{id}/questions`, `/{id}/questions/{q}/remove`) and `/reports?session=`, and (V349) `/announcements` (with `/reach`,
   `/{id}/withdraw`), `/practice-tests/{id}/questions/add`, `/practice-tests/{id}/questions/{q}` (PUT), `.../{q}/image` (with
-  `/remove`), `/id-cards` (with `/issue`, `/{id}/replace`), and (V351) `/settings/current-session` (PUT), and (V353) `/syllabus`,
+  `/remove`), `/id-cards` (with `/issue`, `/{id}/replace`), `/password-reset?q=` and `/applications/{id}/password` (GET, POST;
+  7 December 2026), and (V351) `/settings/current-session` (PUT), and (V353) `/syllabus`,
   `/units/{id}/syllabus`, `/combinations/units`, `/combinations/{code}/units`, `/applications/{id}/subject-option` (PUT), and (V354)
   `/calendar` (with `/{id}`, `/{id}/remove`, `/copy`, `/confirm`), `/rooms` (with `/{id}`), `/timetable/copy`, `/clearance` (with
   `/tell`), `/settings/session-check`, and (V355) `/board` (with `/mark`, `/export?which=ready|changed|sent`, `/photos.zip`),
@@ -561,6 +587,15 @@ copies of them.
   the candidate's ticket, one sign-in, never recorded; the application number typed against it told `AUTH_TEMP_PASSWORD_ISSUED`
   while it stands and `AUTH_TEMP_PASSWORD_SPENT` after, no failure of the account's counted, the email with the number only
   "do not match" — V718).
+- `JupebIT.theOfficeResetsACandidatesPortalPassword` covers the Office's reset (7 December 2026): the candidate found by the
+  number however typed and by name word by word (with a middle name, in any order), two letters of the name finding nobody and
+  three finding the candidate, the standing as the door reads it (never the hash or the full email); the Bursar refused, the
+  admin office reading and refused a reset, a reason too short refused, an unknown method `JUPEB_RESET_METHOD`, an unknown
+  record not found; the link (one unused reset of the account for an hour, the email in the Office's name, no session ended,
+  the password unchanged); the temporary password (12 characters, never stored, the session and the old password ended, a
+  lock lifted, the door's refusals naming the JUPEB Office or ICT Support, one sign-in with the change forced, then
+  `AUTH_TEMP_PASSWORD_SPENT`, the notice without the password); both resets on the timeline under the officer with the reason,
+  and on the desk's list.
 - `JupebIT.announcementsPracticeImagesAndIdentityCard` covers V349: a notice refused to the Bursary, its reach told first and
   matched, a class notice not reaching another class, the unread count and its reading, a withdrawn notice gone; a typed
   question with a formula, a refused question and a refused fake PNG, the image seen by the office and by the student only in

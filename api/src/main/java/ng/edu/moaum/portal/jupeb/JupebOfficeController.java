@@ -278,6 +278,97 @@ class JupebOfficeController {
         return view.of(id, true);
     }
 
+    /* ── the candidate's portal password (7 December 2026, "add jupeb password reset to jupeb office"): the Office resets it as
+       ICT Support does on the JUPEB record (JupebPasswords) — a one-hour link to the candidate's email, or a temporary password
+       for one sign-in within 24 hours, handed over at the Office — with a reason, on the candidate's own timeline. The password
+       is never shown or recorded; a temporary one is shown once to the officer who issued it. One account may hold the
+       candidate's applications of several sessions: the reset is the account's. ── */
+
+    private static final String ACCOUNT = """
+            SELECT a.id, a.application_no, nullif(a.legacy_ref, '') AS legacy_ref, a.exam_no,
+                   a.surname || ', ' || a.first_name || coalesce(' ' || a.middle_name, '') AS name, a.session, a.state,
+                   a.legacy_source IS NOT NULL AS from_old_portal, acc.last_signed_in_at, coalesce(acc.locked_until > now(), false) AS locked,
+                   acc.must_change_password, acc.temp_expires_at IS NOT NULL AS temporary,
+                   (acc.temp_expires_at IS NOT NULL AND (acc.temp_used_at IS NOT NULL OR acc.temp_expires_at <= now())) AS temporary_spent,   -- V718: as the door reads it
+                   (SELECT count(*) FROM jupeb.application x WHERE x.account_id = acc.id AND x.id <> a.id) AS other_applications,
+                   CASE WHEN position('@' IN acc.email) > 2 THEN left(acc.email, 1) || '***' || substr(acc.email, position('@' IN acc.email) - 1) ELSE '***' END AS sent_to
+              FROM jupeb.application a JOIN jupeb.account acc ON acc.id = a.account_id
+            """;
+
+    /** the candidate a reset is for, found by any of their numbers, their email or phone, or their name — in every session */
+    @GetMapping("/password-reset")
+    @PreAuthorize(READ)
+    @Transactional(readOnly = true)
+    Map<String, Object> passwordDesk(@RequestParam(required = false) String q) {
+        String t = q == null ? "" : q.trim();
+        Map<String, Object> out = new LinkedHashMap<>();
+        /* a name is matched word by word, in any order (every word typed is in the surname, first or middle name); one row past the
+           cap is read so the screen can say the list is cut */
+        List<Map<String, Object>> rows = t.length() < 3 ? List.of() : jdbc.sql(ACCOUNT + """
+                 WHERE upper(a.application_no) = upper(:q) OR upper(a.legacy_ref) = upper(regexp_replace(:q, '\\s+', '', 'g')) OR upper(coalesce(a.exam_no, '')) = upper(:q)
+                    OR lower(a.email) = lower(:q) OR lower(acc.email) = lower(:q) OR coalesce(a.phone, '') = :q
+                    OR NOT EXISTS (SELECT 1 FROM regexp_split_to_table(lower(:q), '\\s+') w
+                                    WHERE w <> '' AND position(w IN lower(a.surname || ' ' || a.first_name || ' ' || coalesce(a.middle_name, ''))) = 0)
+                 ORDER BY a.session DESC, a.surname, a.first_name LIMIT 26
+                """).param("q", t).query().listOfRows();
+        out.put("rows", rows.size() > 25 ? rows.subList(0, 25) : rows);
+        out.put("more", rows.size() > 25);
+        List<Map<String, Object>> recent = jdbc.sql("""
+                SELECT e.at, e.note, a.id AS application_id, a.application_no, a.surname || ', ' || a.first_name || coalesce(' ' || a.middle_name, '') AS name, a.session,
+                       p.surname || ', ' || p.given_names AS actor_name, e.actor_office
+                  FROM jupeb.application_event e JOIN jupeb.application a ON a.id = e.application_id LEFT JOIN iam.person p ON p.id = e.actor_id
+                 WHERE e.kind = 'OFFICE_PASSWORD_RESET' AND e.at > now() - interval '30 days'
+                 ORDER BY e.at DESC LIMIT 101
+                """).query().listOfRows();
+        out.put("recent", recent.size() > 100 ? recent.subList(0, 100) : recent);
+        out.put("recentMore", recent.size() > 100);
+        return out;
+    }
+
+    @GetMapping("/applications/{id}/password")
+    @PreAuthorize(READ)
+    @Transactional(readOnly = true)
+    Map<String, Object> passwordState(@PathVariable UUID id) {
+        return jdbc.sql(ACCOUNT + " WHERE a.id = :a").param("a", id).query().listOfRows().stream().findFirst()
+                .orElseThrow(() -> new NotFound("JUPEB application", id));
+    }
+
+    public record PasswordReset(@NotBlank String method, @NotBlank @Size(min = 5, max = 2000) String reason) {
+    }
+
+    @PostMapping("/applications/{id}/password")
+    @PreAuthorize(WRITE)
+    @Transactional
+    Map<String, Object> resetPassword(@PathVariable UUID id, @Valid @RequestBody PasswordReset body) {
+        requireApp(id);
+        String method = body.method().trim().toUpperCase();
+        String reason = body.reason().trim().replaceAll("\\s+", " ");
+        Map<String, Object> out = new LinkedHashMap<>();
+        if ("LINK".equals(method) || "RESET_LINK".equals(method)) {
+            JupebPasswords.Link link = JupebPasswords.sendLink(jdbc, portalUrl, id, "the JUPEB Office");
+            jdbc.sql("SELECT jupeb.app_event(:a, 'OFFICE_PASSWORD_RESET', :n)").param("a", id)
+                    .param("n", "A one-hour password reset link was sent to " + link.sentTo() + " by the JUPEB Office. Reason: " + reason).query().listOfRows();
+            out.put("method", "RESET_LINK");
+            out.put("sentTo", link.sentTo());
+        } else if ("TEMPORARY".equals(method) || "TEMPORARY_PASSWORD".equals(method)) {
+            JupebPasswords.Temporary temp = JupebPasswords.issueTemporary(jdbc, encoder, id, actor(), "the JUPEB Office");
+            jdbc.sql("SELECT jupeb.app_event(:a, 'OFFICE_PASSWORD_RESET', :n)").param("a", id)
+                    .param("n", "A temporary password was issued by the JUPEB Office: one sign-in within 24 hours, changed at it. Reason: " + reason).query().listOfRows();
+            jdbc.sql("SELECT jupeb.tell(:a, :s, :b)").param("a", id).param("s", "Your JUPEB portal password was reset by the JUPEB Office")
+                    .param("b", "Your JUPEB portal password was reset by the JUPEB Office. Sign in with the temporary password the Office gave you; it works once, within 24 hours, "
+                            + "and you will be asked to choose your own at once. If you did not ask for this, contact the JUPEB Office.")
+                    .query().listOfRows();
+            out.put("method", "TEMPORARY_PASSWORD");
+            out.put("temporaryPassword", temp.password());
+            out.put("expiresAt", temp.expiresAt().toString());
+        } else {
+            throw new DomainRuleViolation("JUPEB_RESET_METHOD", "A reset is a link to the candidate's email, or a temporary password handed over at the Office.",
+                    new DomainRuleViolation.Remedy("Choose LINK or TEMPORARY.", "You"));
+        }
+        out.put("account", passwordState(id));
+        return out;
+    }
+
     @GetMapping("/applications/{id}/documents/{kind}/content")
     @PreAuthorize(READ)
     @Transactional(readOnly = true)

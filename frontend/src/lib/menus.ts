@@ -2755,7 +2755,8 @@ export const MENUS: Record<string, Menu> = {
           { "id": "jupeb/requests", "icon": "doc", "label": "Change Requests" },
           { "id": "jupeb/import", "icon": "upload", "label": "Old-Portal Students" },
           { "id": "jupeb/oldpayments", "icon": "card", "label": "Old-Portal Payments" },
-          { "id": "jupeb/idcards", "icon": "print", "label": "ID Cards" }
+          { "id": "jupeb/idcards", "icon": "print", "label": "ID Cards" },
+          { "id": "jupeb/passwords", "icon": "shield", "label": "Password Reset" }
         ]
       },
       {

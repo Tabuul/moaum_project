@@ -143,7 +143,7 @@ export const EVENT_LABEL: Record<string, string> = {
   SCREENING_NOT_CLEARED: "Not cleared at screening", SCREENING_CORRECTION_REQUIRED: "Correction required at screening",
   CHANGE_REQUESTED: "Change requested", CHANGE_APPROVED: "Request approved", CHANGE_DECLINED: "Request declined", CHANGE_CANCELLED: "Request cancelled",
   IMPORTED: "Uploaded from the old portal", COMBINATION_CHANGED: "Combination changed", WITHDRAWN: "Withdrawn", DEFERRED: "Admission deferred", PAPER_REVOKED: "Paper revoked",
-  CONTACT_UPDATED: "Contact details updated", LEGACY_PAYMENT: "Old-portal payment put on the record", PASSWORD_RESET: "Password reset by ICT Support",
+  CONTACT_UPDATED: "Contact details updated", LEGACY_PAYMENT: "Old-portal payment put on the record", PASSWORD_RESET: "Password reset by ICT Support", OFFICE_PASSWORD_RESET: "Password reset by the JUPEB Office",
   ID_CARD_ISSUED: "Identity card issued", ID_CARD_REPLACED: "Identity card replaced",
   REFUND_CLAIM_OPENED: "Refund claim opened with the Bursary", REFUND_DETAILS_GIVEN: "Account for a refund given", REFUND_PROPOSED: "Refund raised by the Bursary",
   REFUND_DECLINED: "Refund claim declined by the Bursary", REFUND_PAID: "Refund paid by the Bursary", PRACTICE_ADVICE: "Advised on practice tests",

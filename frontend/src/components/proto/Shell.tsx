@@ -506,6 +506,7 @@ export const ROUTES: Record<string, string> = {
   "jupeb/reports": "/jupeb/reports",
   "jupeb/announcements": "/jupeb/announcements",
   "jupeb/idcards": "/jupeb/idcards",
+  "jupeb/passwords": "/jupeb/passwords",
   "jupeb/calendar": "/jupeb/calendar",
   "jupeb/teaching": "/jupeb/teaching",
   "f/jupebfees": "/finance/jupeb-fees",
@@ -691,6 +692,7 @@ const OVERRIDES: Record<string, string> = {
   "jupeb/reports": "JUPEB reports",
   "jupeb/announcements": "JUPEB announcements",
   "jupeb/idcards": "JUPEB identity cards",
+  "jupeb/passwords": "JUPEB password reset",
   "f/jupebfees": "JUPEB fees",
   "t/unpaidreg": "Registrations without fees cleared",
   /* V379: the Centre for Continuing Education */

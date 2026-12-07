@@ -21,6 +21,7 @@ import { DocViewer, viewerClick, type ViewDoc } from "./DocViewer";
 import { AdviceDialog, PracticeWatch, adviceFor, type Advice } from "./PracticeWatch";
 import { SEMESTER, SyllabusModal, UnitsBySemester, unitId, type UnitRow } from "./Syllabus";
 import { BoardPanel, ExamTimetablePanel } from "./examination/ExamYear";
+import { PortalPasswordPanel } from "./PasswordReset";
 import { oldPortalOwes, olevelListWord, olevelVerdict } from "@/lib/jupeb-owed";
 import {
   DOC_STATUS, EVENT_LABEL, FEE_KIND, OLEVEL_GRADES, PAPER_KIND, REQUEST_STATE, SCREENING_LABEL, STATE_SHORT, day, feeCategoryLabel, fileBase64, fullName, jcall, laterSessions, naira, readSheet,
@@ -458,6 +459,7 @@ export function JupebApplication({ id, canWrite }: { id: string; canWrite: boole
               : r.verdict === "ELIGIBLE" ? <Pil key="s" kind="ok">Meets the minimum</Pil> : <span key="s" className="sub2">—</span>])} /></PBody>
         </Panel>
       ) : null}
+      <PortalPasswordPanel id={c.id} canWrite={canWrite} onReset={() => void jcall<Candidate>(`/api/v1/jupeb/office/applications/${c.id}`).then((r) => { if (r.ok) setC(r.data); })} />
       <RequestsAndPapers c={c} canWrite={canWrite} onChange={setC} />
       <PracticeAndRefund c={c} canWrite={canWrite} />
       <Panel title="Timeline">
