@@ -331,4 +331,96 @@ class AdmissionStatusCheckingIT {
         assertThat(events.stream().filter(e -> "CLOSE".equals(e.get("action"))).findFirst().orElseThrow().get("reason")).isEqualTo("The checking exercise has ended");
         assertThat(events.stream().map(e -> e.get("window_type")).distinct()).containsExactly("ADMISSION_STATUS_CHECKING");
     }
+
+    /**
+     * V806: an applicant the University admitted from JAMB's list before they paid the application fee or submitted the form — the
+     * decision released, nothing asked of the application — is valid for Admission Status Checking: the status, the notice, the
+     * reference, the payment, the check and the report all agree; and the missing fee and form are still theirs to complete after the
+     * decision, which stays exactly as it was (the stage, led by the decision, says nothing of either).
+     */
+    @Test
+    void anApplicantTheUniversityAdmittedBeforeTheApplicationWasCompletePaysChecksAndCompletesIt() {
+        Applicant nothing = applicant("OFFERED", true, false, "F");      // admitted from the list: no application fee, no form
+        it.db(() -> jdbc.sql("UPDATE admissions.application SET fee_confirmed_at = NULL WHERE id = :a").param("a", nothing.app()).update());
+        Applicant feeOnly = applicant("OFFERED", true, false, "M");      // the application fee paid, the form never submitted
+        Applicant control = applicant(null, false, false, "M");          // undecided and never submitted: no valid application
+
+        // ── closed: valid, so CHECKING_CLOSED (never APPLICATION_INCOMPLETE); the application's own timestamps say what is missing ──
+        Map<String, Object> st = admission(nothing);
+        assertThat(st.get("status")).isEqualTo("CHECKING_CLOSED");
+        assertThat(m(st.get("checking")).get("applicationValid")).isEqualTo(true);
+        assertThat(m(st.get("offer")).get("fee_confirmed_at")).isNull();
+        assertThat(m(st.get("offer")).get("submitted_at")).isNull();
+        assertThat(m(admission(feeOnly).get("offer")).get("fee_confirmed_at")).isNotNull();
+        assertThat(m(admission(feeOnly).get("offer")).get("submitted_at")).isNull();
+        assertThat(((Number) me(nothing).get("stage")).intValue()).isEqualTo(5);   // the released decision leads the stage (V270)
+        assertThat(me(nothing).get("feeConfirmedAt")).isNull();
+        assertThat(me(nothing).get("submittedAt")).isNull();
+        assertThat(code(reference(nothing, "CHECKING"))).isEqualTo("ADMISSION_CHECKING_CLOSED");
+        assertThat(admission(control).get("status")).isEqualTo("APPLICATION_INCOMPLETE");
+
+        // ── opened: told, the fee payable, the payment, the check — the decision shows only then ──
+        ResponseEntity<Map> opened = act(ict, "OPEN", "Admission status checking for the " + SESSION + " exercise");
+        assertThat(opened.getStatusCode().value()).as(String.valueOf(opened.getBody())).isEqualTo(200);
+        assertThat(notices(nothing, "Admission Status Checking is now open")).isEqualTo(1);
+        assertThat(notices(feeOnly, "Admission Status Checking is now open")).isEqualTo(1);
+        assertThat(notices(control, "Admission Status Checking is now open")).isZero();
+        st = admission(nothing);
+        assertThat(st.get("status")).isEqualTo("CHECKING_FEE_PENDING");
+        assertThat(m(st.get("checking")).get("mayPay")).isEqualTo(true);
+        assertThat(m(st.get("offer")).get("decision")).isNull();
+        pay(nothing);
+        pay(feeOnly);
+        ResponseEntity<Map> checked = checkStatus(nothing);
+        assertThat(checked.getStatusCode().value()).as(String.valueOf(checked.getBody())).isEqualTo(200);
+        assertThat(checked.getBody().get("status")).isEqualTo("ADMITTED");
+        assertThat(checkStatus(feeOnly).getBody().get("status")).isEqualTo("ADMITTED");
+        assertThat(m(admission(nothing).get("offer")).get("decision")).isEqualTo("OFFERED");
+        assertThat(code(reference(nothing, "CHECKING"))).isEqualTo("ADMISSION_CHECKING_PAID");
+        // an undecided, unsubmitted application is as before
+        assertThat(code(reference(control, "CHECKING"))).isEqualTo("ADMISSION_CHECKING_NOT_ELIGIBLE");
+        assertThat(code(checkStatus(control))).isEqualTo("ADMISSION_CHECKING_NOT_ELIGIBLE");
+
+        // ── the Director's report reads them as valid, paid and checked; the control alone is not eligible ──
+        java.util.Set<String> mine = java.util.Set.of(nothing.jamb(), feeOnly.jamb(), control.jamb());
+        List<Map<String, Object>> rows = l(m(it.get(ict, DESK + "/report?session=" + SESSION).getBody()).get("rows"));
+        for (Applicant x : List.of(nothing, feeOnly)) {
+            Map<String, Object> row = rows.stream().filter(r -> x.jamb().equals(r.get("jamb_reg_no"))).findFirst().orElseThrow();
+            assertThat(row.get("valid")).as("valid").isEqualTo(true);
+            assertThat(row.get("paid")).as("paid").isEqualTo(true);
+            assertThat(row.get("checked")).as("checked").isEqualTo(true);
+            assertThat(row.get("result")).isEqualTo("ADMITTED");
+        }
+        assertThat(l(m(it.get(ict, DESK + "/report?session=" + SESSION + "&payment=NOT_ELIGIBLE").getBody()).get("rows")).stream().map(x -> String.valueOf(x.get("jamb_reg_no"))).filter(mine::contains))
+                .containsExactly(control.jamb());
+        assertThat(l(m(it.get(ict, DESK + "/report?session=" + SESSION + "&payment=PAID").getBody()).get("rows")).stream().map(x -> String.valueOf(x.get("jamb_reg_no"))).filter(mine::contains))
+                .containsExactlyInAnyOrder(nothing.jamb(), feeOnly.jamb());
+
+        // ── after the decision: the application fee is paid and the form submitted; the decision and the stage stand ──
+        String decided = jdbc.sql("SELECT decision || '|' || decision_released_at FROM admissions.application WHERE id = :a").param("a", nothing.app()).query(String.class).single();
+        ResponseEntity<Map> appRef = reference(nothing, "APPLICATION");
+        assertThat(appRef.getStatusCode().value()).as(String.valueOf(appRef.getBody())).isEqualTo(200);
+        String feeRef = String.valueOf(appRef.getBody().get("reference"));
+        assertThat(feeRef).startsWith("MOAUM-APP-");
+        assertThat(confirm(feeRef).getStatusCode().value()).isEqualTo(200);
+        assertThat(me(nothing).get("feeConfirmedAt")).isNotNull();
+        assertThat(code(it.call(nothing.token(), HttpMethod.POST, "/api/v1/applicant/me/submit", Map.of("declaration", true)))).isNotNull();   // no next of kin yet: refused
+        assertThat(me(nothing).get("submittedAt")).isNull();
+        for (Applicant x : List.of(nothing, feeOnly)) {
+            assertThat(it.call(x.token(), HttpMethod.PUT, "/api/v1/applicant/me/next-of-kin", Map.of("nextOfKin", "ITAPPLICANT, Terhemba · 0806 552 1180")).getStatusCode().value()).isEqualTo(200);
+            ResponseEntity<Map> submitted = it.call(x.token(), HttpMethod.POST, "/api/v1/applicant/me/submit", Map.of("declaration", true));
+            assertThat(submitted.getStatusCode().value()).as(String.valueOf(submitted.getBody())).isEqualTo(200);
+            assertThat(me(x).get("submittedAt")).isNotNull();
+            assertThat(((Number) me(x).get("stage")).intValue()).isEqualTo(5);
+        }
+        assertThat(jdbc.sql("SELECT decision || '|' || decision_released_at FROM admissions.application WHERE id = :a").param("a", nothing.app()).query(String.class).single()).isEqualTo(decided);
+        assertThat(admission(nothing).get("status")).isEqualTo("ADMITTED");
+        assertThat(checks(nothing)).isEqualTo(1);
+        // the engine is not run on a decided application's late submission: no eligibility run, no "does not meet the current admission requirements"
+        for (Applicant x : List.of(nothing, feeOnly)) {
+            assertThat(jdbc.sql("SELECT count(*) FROM admissions.eligibility_run WHERE application_id = :a").param("a", x.app()).query(Long.class).single()).as("eligibility runs").isZero();
+            assertThat(jdbc.sql("SELECT count(*) FROM platform.notice WHERE about_kind = 'application' AND about_id = :a AND body ILIKE '%does not meet the current admission requirements%'")
+                    .param("a", x.app()).query(Long.class).single()).as("eligibility notices").isZero();
+        }
+    }
 }

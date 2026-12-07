@@ -173,6 +173,23 @@ export function at(a: Application, n: number): boolean {
   return a.stage >= n;
 }
 
+/** V806: what an application still lacks, read from its own timestamps and never from the stage. A released decision leads the stage
+ *  (V270: stage 5 and beyond), so the stage says nothing of the application fee or the form of an applicant the University admitted
+ *  from JAMB's list before they paid or submitted. "FEE": the application fee is not confirmed; "FORM": the fee is, the form is not
+ *  submitted; null: both are done. */
+/** the state of the rail's milestone i (0-9): stage N means N is complete and N+1 is in hand — except the application fee (1) and the
+ *  form (2), which are done only when their own timestamps say so (V806: a released decision leads the stage, so stage 5 says nothing of
+ *  either); the next step stays "now" whatever the gap */
+export function railState(a: Pick<Application, "stage" | "feeConfirmedAt" | "submittedAt">, i: number): "done" | "now" | "todo" {
+  const done = i === 1 ? !!a.feeConfirmedAt : i === 2 ? !!a.submittedAt : a.stage >= i;
+  return done ? "done" : a.stage + 1 === i ? "now" : "todo";
+}
+
+export type ApplicationGap = "FEE" | "FORM" | null;
+export function applicationGap(feeConfirmedAt: string | null | undefined, submittedAt: string | null | undefined): ApplicationGap {
+  return !feeConfirmedAt ? "FEE" : !submittedAt ? "FORM" : null;
+}
+
 /** an offer of admission the applicant may read (21 October 2026): the API gives the decision only when it is theirs to read —
  *  Admission Status Checking paid and checked, or the admission under way — so this is the one test for what the admitted applicant
  *  alone sees: the Post-UTME score (the programme eligibility is not on the overview since 6 December 2026) */

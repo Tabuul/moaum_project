@@ -95,7 +95,7 @@ export function Score({ a }: { a: Application }) {
 
 export function Status({ a }: { a: Application }) {
   /* V295: until an offer is read, this page is Admission Status Checking — for every applicant whose Post-UTME application is
-     complete, whatever the decision: closed, the fee to pay, or the check itself, made on opening and kept with its result */
+     complete (V806: or whose decision the University has released), whatever the decision: closed, the fee to pay, or the check itself, made on opening and kept with its result */
   if (a.checking && !a.checking.past) {
     return (
       <>

@@ -1,7 +1,8 @@
 "use client";
 
 /** The applicant's admission, in one place (V269, V295). Until an offer is read, Admission Status Checking: every applicant whose
- *  Post-UTME application is paid for and submitted pays the admission checking fee once, while the Director of ICT has checking
+ *  Post-UTME application is paid for and submitted — or whose decision the University has released before it was complete (V806), who
+ *  may still pay the application fee and submit the form — pays the admission checking fee once, while the Director of ICT has checking
  *  open, and checks — admitted, not admitted or not yet decided alike; each check is kept with what it returned. Once an offer is
  *  read: the congratulations and the official details, where they stand, what comes next, the acceptance fee paid once for the
  *  admission, and the tracker of the steps that concern them. Since V724: an acceptance fee revised after part of it was paid is
@@ -14,9 +15,10 @@ import { reasonHeader } from "@/lib/reason";
 import { money } from "@/lib/format";
 import { Btn, KvGrid, LinkBtn, Note, Panel, PBody, Pil, Tick } from "@/components/proto/ui";
 import { DTable } from "@/components/proto/DTable";
-import { ACCEPTANCE_BALANCE_PENDING, CHECKING_GATE, SCHOOL_FEE_STATUSES, STATUS_KIND, acceptanceFigures, dayOf, gateClearsWord, parseTracker, schoolFeeChoices, stepHref, whenAt, type Admission, type SchoolFees, type StatusChecking, type TrackerStep } from "@/lib/screening";
+import { ACCEPTANCE_BALANCE_PENDING, CHECKING_GATE, SCHOOL_FEE_STATUSES, STATUS_KIND, acceptanceFigures, dayOf, gateClearsWord, parseTracker, schoolFeeChoices, stepHref, whenAt, type Admission, type Offer, type SchoolFees, type StatusChecking, type TrackerStep } from "@/lib/screening";
 import { AdmissionDocumentsCentre, useAdmissionDocuments } from "@/components/AdmissionDocumentsCentre";
 import { notify, notifyProblem } from "@/components/proto/Toast";
+import { applicationGap } from "@/lib/applicant";
 import { PayByCard, when } from "./common";
 
 const ADMISSION = "/api/bff/api/v1/applicant/me/admission";
@@ -189,6 +191,7 @@ export function AdmissionProgress() {
         ) : null}
         {/* V724: the school fees are read, and paid, here on the applicant dashboard; the student portal opens once the fee gate is cleared */}
         {fees && d.detail ? <div className="sub2 mt-2">{d.detail}</div> : null}
+        <MissingApplication o={d.offer} />
         <div className="mt-2"><Tracker steps={parseTracker(d.tracker)} compact /></div>
         <div className="mt-1 row row--inline row--tight"><LinkBtn kind="ghost" size="sm" href="/applicant/admission">Admission progress</LinkBtn><LinkBtn kind="ghost" size="sm" href="/applicant/admission#documents">My documents</LinkBtn>{formsPrintable(d) ? <a className="btn btn--secondary btn--sm" href="/applicant/clearance/print" target="_blank" rel="noopener">Print your screening forms</a> : null}</div>
       </PBody>
@@ -235,6 +238,7 @@ function CheckingSection({ d, c }: { d: Admission; c: StatusChecking }) {
             <LinkBtn kind="primary" href="/applicant/status">{last ? "Check again" : "Check status"}</LinkBtn>
           </div>
         )}
+        {c.applicationValid ? <MissingApplication o={d.offer} /> : null}
       </PBody>
     </Panel>
   );
@@ -318,6 +322,7 @@ export function AdmissionPage() {
         )
       ) : null}
       {paidReturn.reference && paidReturn.verifying ? <Note kind="info" title="Confirming your payment">Reference <span className="tnum">{paidReturn.reference}</span> is being verified with the gateway…</Note> : null}
+      <MissingApplication o={d.offer} />
       <div className="card" style={{ borderTop: "4px solid var(--green)" }}>
         <PBody>
           <div className="row" style={{ gap: 10 }}>
@@ -630,6 +635,24 @@ function SchoolFeesPanel({ d, f, problem, reload }: { d: Admission; f: SchoolFee
   );
 }
 
+/** V806: an applicant the University admitted before their application was complete (the decision is released, so checking is theirs)
+ *  may still pay the application fee and submit the form: said from the application's own timestamps, never from the stage */
+function MissingApplication({ o }: { o?: Offer | null }) {
+  /* the Undergraduate route's alone: a CCE, preliminary or proficiency application is complete on its own review (a preliminary one
+     leaves application.submitted_at empty, and is read as submitted from prelim_review) */
+  if (!o || ["CCE", "PRELIMINARY", "PROFICIENCY"].includes(o.entry_mode)) return null;
+  const gap = applicationGap(o.fee_confirmed_at, o.submitted_at);
+  if (!gap) return null;
+  return (
+    <Note kind="info" title={gap === "FEE" ? "Your Post-UTME application fee is not paid" : "Your Post-UTME application form is not submitted"}
+      action={<LinkBtn kind="primary" href={gap === "FEE" ? "/applicant/fee" : "/applicant/apply"}>{gap === "FEE" ? "Pay the application fee" : "Complete and submit your application"}</LinkBtn>}>
+      {gap === "FEE"
+        ? "The University has released the decision on your application, so your admission status does not wait for it. You may still pay the application fee, then complete and submit your application form."
+        : "Your application fee is paid. The University has released the decision on your application, so your admission status does not wait for the form; you may still complete it and submit it."}
+    </Note>
+  );
+}
+
 /** Admission Status Checking (V295), the same four states for everyone whatever the decision: the application not complete,
  *  checking closed, the fee to pay, the status checked — with the status the check returned and every check made */
 function CheckingView({ d, again, busy }: { d: Admission; again: () => void; busy: boolean }) {
@@ -651,6 +674,7 @@ function CheckingView({ d, again, busy }: { d: Admission; again: () => void; bus
   if (!c.windowOpen) {
     return (
       <>
+        <MissingApplication o={d.offer} />
         <Note kind="info" title="Admission Status Checking is currently closed">
           {d.detail ?? "Please check back later."} You are told by email and SMS when it opens.
         </Note>
@@ -660,8 +684,8 @@ function CheckingView({ d, again, busy }: { d: Admission; again: () => void; bus
       </>
     );
   }
-  if (c.mayPay) return <><CheckingFee d={d} c={c} />{tracker}</>;
-  return <><CheckResult d={d} c={c} again={again} busy={busy} />{checks.length ? <ChecksPanel d={d} /> : null}{tracker}</>;
+  if (c.mayPay) return <><MissingApplication o={d.offer} /><CheckingFee d={d} c={c} />{tracker}</>;
+  return <><MissingApplication o={d.offer} /><CheckResult d={d} c={c} again={again} busy={busy} />{checks.length ? <ChecksPanel d={d} /> : null}{tracker}</>;
 }
 
 /** where the applicant stands with the service: the window, the fee, the payment */

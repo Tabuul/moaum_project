@@ -247,8 +247,13 @@ class ApplicantRepository {
 
     String submit(UUID applicationId, String ip) {
         String out = jdbc.sql("SELECT admissions.submit_application(:id, :ip)").param("id", applicationId).param("ip", ip, Types.VARCHAR).query(String.class).single();
-        // the eligibility engine (V266) reads the submitted application at once: the applied programme, and the alternatives when it is refused
-        jdbc.sql("SELECT admissions.evaluate_application(:id, 'SUBMISSION', NULL)").param("id", applicationId).query(UUID.class).single();
+        // the eligibility engine (V266) reads the submitted application at once: the applied programme, and the alternatives when it is refused —
+        // V806: but not for an application whose decision the University has already released (an applicant admitted before the form was
+        // submitted): its engine notice, "does not meet the current admission requirements", is for an application still to be decided
+        boolean decided = jdbc.sql("SELECT decision_released_at IS NOT NULL FROM admissions.application WHERE id = :id").param("id", applicationId).query(Boolean.class).single();
+        if (!decided) {
+            jdbc.sql("SELECT admissions.evaluate_application(:id, 'SUBMISSION', NULL)").param("id", applicationId).query(UUID.class).single();
+        }
         return out;
     }
 

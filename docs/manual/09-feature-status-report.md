@@ -296,6 +296,7 @@ Every row of every dossier's implementation-status table (A–G), de-duplicated 
 | Screening slip (screen, PDF, QR) | IMPLEMENTED | `ScreeningSlip.tsx`, `screening/slip/route.ts` | |
 | Screening result | IMPLEMENTED | `Screens2.tsx Score` | |
 | Admission status and admission letter PDF | IMPLEMENTED | `Screens2.tsx Status`, `status/letter/route.ts` | Letter only after acceptance; the letter carries no QR or code |
+| Admission Status Checking for an applicant admitted before the application was complete (V806) | IMPLEMENTED (tested: `AdmissionStatusCheckingIT`, `check.sql` V806 P1–P9) | `admissions.status_checking`, `Admission.tsx MissingApplication`, `Screens1.tsx Apply`/`Fee` | A released decision makes the application valid for checking (Undergraduate route); the application fee and the form stay open after it; the Director of ICT's window and the checking fee are as before |
 | Accept / undertaking / decline | IMPLEMENTED | `Screens3.tsx Accept` | No notice on decline |
 | Clearance checklist (applicant view) | IMPLEMENTED | `Screens3.tsx Clearance` | Read only; the officer's recording endpoint has no screen (§3.12) |
 | Matriculation page (applicant view) | IMPLEMENTED | `Screens3.tsx Matric` | Read only; matric format text outdated vs V263 |

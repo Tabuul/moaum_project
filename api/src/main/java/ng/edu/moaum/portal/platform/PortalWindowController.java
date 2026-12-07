@@ -36,7 +36,7 @@ import ng.edu.moaum.portal.shared.DomainRuleViolation;
  * extended or closes.
  *
  * <p>V295 adds a third window, ADMISSION_STATUS_CHECKING: whether every applicant with a valid Post-UTME application of a
- * session may pay the admission checking fee and check their admission status. It runs over the whole admission exercise (no
+ * session (paid for and submitted, or — V806 — one the University has admitted before it was complete) may pay the admission checking fee and check their admission status. It runs over the whole admission exercise (no
  * semester, no late period), is closed until the Director first opens it, and its opening, extension and closing are told to
  * the session's applicants; its counts and report are read by the Director and the admissions offices.
  *

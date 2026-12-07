@@ -7,7 +7,7 @@
  * and name is the record's, and where the record has none, the screen says so.
  */
 import { useState } from "react";
-import { at, confirmedReference, dob, openReference, reportingTime, BODY, NEXT, STAGES, type Application, type FeeReference } from "@/lib/applicant";
+import { confirmedReference, dob, openReference, reportingTime, BODY, NEXT, STAGES, type Application, type FeeReference } from "@/lib/applicant";
 import { applicantReceiptTitle } from "@/lib/applicant-receipt";
 import { putmeCard, putmeOnDashboard } from "@/lib/applicant-score";
 import { ReceiptCheck } from "@/components/ReceiptCheck";
@@ -96,7 +96,9 @@ export function Apply({ a }: { a: Application }) {
   const [nok, setNok] = useState(a.biodata.nextOfKin ?? "");
   const [declared, setDeclared] = useState(false);
 
-  if (at(a, 2)) {
+  /* V806: the fee and the submission are read from their own timestamps, not from the stage: a released decision leads the stage, so an
+     applicant the University admitted before they paid or submitted stood at stage 5 and read "submitted on —" with nothing to fill in */
+  if (a.feeConfirmedAt && a.submittedAt) {
     const sittings = a.olevel;
     return (
       <>
@@ -116,7 +118,7 @@ export function Apply({ a }: { a: Application }) {
     );
   }
 
-  if (!at(a, 1)) {
+  if (!a.feeConfirmedAt) {
     return (
       <>
         <Note kind="bad" title="The form opens when your application fee is confirmed" action={<LinkBtn kind="primary" href="/applicant/fee">Pay the application fee</LinkBtn>}>
@@ -243,11 +245,12 @@ export function Fee({ a }: { a: Application }) {
   const paid = confirmedReference(a, "APPLICATION");
   const open = openReference(a, "APPLICATION");
 
-  if (at(a, 1) && paid) {
+  /* V806: a confirmed payment is the receipt whatever the stage (an applicant admitted before they paid reads at stage 5) */
+  if (paid) {
     return (
       <>
-        <Note kind="ok" title={`Payment confirmed — ${money(Number(paid.amount))} received`} action={<LinkBtn kind="primary" href="/applicant/apply">Open the application form</LinkBtn>}>
-          This payment is confirmed and the Bursary can see it. Your application form is now open.
+        <Note kind="ok" title={`Payment confirmed — ${money(Number(paid.amount))} received`} action={<LinkBtn kind="primary" href="/applicant/apply">{a.submittedAt ? "See your application" : "Open the application form"}</LinkBtn>}>
+          This payment is confirmed and the Bursary can see it. {a.submittedAt ? "Your application was submitted." : "Your application form is now open."}
         </Note>
         <FeeReceipt a={a} paid={paid} />
       </>

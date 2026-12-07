@@ -84,6 +84,7 @@ class ApplicantScreeningController {
         out.put("checkingReference", jdbc.sql("SELECT reference FROM admissions.fee_reference WHERE application_id = :a AND kind = 'CHECKING' AND confirmed_at IS NULL AND expires_at > now() ORDER BY generated_at DESC LIMIT 1").param("a", app).query(String.class).optional().orElse(null));
         Map<String, Object> offer = jdbc.sql("""
                 SELECT a.application_no, a.session, a.decision, a.decision_released_at, a.decision_basis, a.accepted_at, a.undertaking_at, a.acceptance_confirmed_at, a.cleared_at,
+                       a.fee_confirmed_at, a.submitted_at,   -- V806: a released decision does not imply the application fee or the form
                        c.surname, c.other_names, c.jamb_reg_no, c.programme, c.entry_mode, c.entry_level,
                        p.code AS programme_code, p.category AS degree_type, f.name AS faculty, d.name AS department,
                        s.id AS student_id, s.admission_no, s.matric_no, s.matriculated_at, s.status AS student_status, s.current_level,
@@ -103,7 +104,7 @@ class ApplicantScreeningController {
     }
 
     /** the applicant checks their admission status (V271, V295): refused unless Admission Status Checking allows it — a valid
-     *  application, checking open, the checking fee confirmed (422 ADMISSION_CHECKING_NOT_ELIGIBLE, _CLOSED, _FEE_UNPAID) — and
+     *  application (paid for and submitted, or decided by the University: V806), checking open, the checking fee confirmed (422 ADMISSION_CHECKING_NOT_ELIGIBLE, _CLOSED, _FEE_UNPAID) — and
      *  kept, each time, with the status it returned; the first reading of an offer is stamped before the acceptance */
     @PostMapping("/api/v1/applicant/me/admission/checked")
     @PreAuthorize(APPLICANT)

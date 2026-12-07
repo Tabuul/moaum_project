@@ -1,6 +1,7 @@
 "use client";
 /** ADMISSION STATUS CHECKING (V295): the Director of ICT opens, closes, reopens, schedules, extends and shortens the window in which
- *  every applicant with a valid Post-UTME application of a session — admitted, not admitted or not yet decided alike — may pay the
+ *  every applicant with a valid Post-UTME application of a session (paid for and submitted, or decided by the University: V806) —
+ *  admitted, not admitted or not yet decided alike — may pay the
  *  admission checking fee and check their admission status. The window runs over the whole admission exercise (no semester, no
  *  late period), is closed until first opened, and every act is confirmed with its reason, told to the applicants and kept in the
  *  history. Below it, the report the Director and the admissions offices read: who is eligible, who has paid, who has checked, and
@@ -128,7 +129,7 @@ export function AdmissionChecking({ page, report, filters, actingOffice }: { pag
       <Tiles items={[
         ["STATUS", word, w.state === "OPEN" ? "var(--green-ink)" : "var(--red-ink)", w.state === "OPEN" ? (w.closes_at ? `Closes ${when(w.closes_at)}` : "No closing date") : w.state === "SCHEDULED" ? `Opens ${when(w.opens_at)}` : w.configured ? "Closed by the Director" : "Closed until first opened"],
         ["CHECKING FEE", fee ? money(fee) : "—", null, page.fee?.stated ? "As the Bursary stated it for the session" : fee ? "The standing amount" : "No fee stated: checking is free"],
-        ["ELIGIBLE APPLICANTS", Number(s.eligible).toLocaleString(), null, `Valid applications · ${Number(s.applicants).toLocaleString()} in all`],
+        ["ELIGIBLE APPLICANTS", Number(s.eligible).toLocaleString(), null, `Complete, or decided by the University · ${Number(s.applicants).toLocaleString()} in all`],
         ["PAID", Number(s.paid).toLocaleString(), "var(--green-ink)", `${Number(s.unpaid).toLocaleString()} eligible not yet paid`],
         ["CHECKED", Number(s.checked).toLocaleString(), null, `${Number(s.not_checked).toLocaleString()} not yet · ${Number(s.checks).toLocaleString()} checks in all`],
         ["ADMITTED", Number(s.admitted).toLocaleString(), null, `${Number(s.not_admitted).toLocaleString()} not admitted · ${Number(s.waiting).toLocaleString()} waiting · ${Number(s.pending).toLocaleString()} pending`],
@@ -163,7 +164,7 @@ export function AdmissionChecking({ page, report, filters, actingOffice }: { pag
             {sel("asc-dept", "Department", "department", departments.map((d) => [d.code, d.name]))}
             {sel("asc-prog", "Programme", "programme", programmes.map((p) => [p.code, p.name]))}
             {sel("asc-sex", "Gender", "sex", [["F", "Female"], ["M", "Male"]])}
-            {sel("asc-pay", "Payment status", "payment", [["PAID", "Paid"], ["UNPAID", "Not paid"], ["NOT_ELIGIBLE", "Not eligible (application incomplete)"]])}
+            {sel("asc-pay", "Payment status", "payment", [["PAID", "Paid"], ["UNPAID", "Not paid"], ["NOT_ELIGIBLE", "Not eligible (application incomplete, no decision)"]])}
             {sel("asc-res", "Admission status", "result", [["ADMITTED", "Admitted"], ["NOT_ADMITTED", "Not admitted"], ["WAITING_LIST", "Waiting list"], ["PENDING", "Pending"]])}
             {sel("asc-chk", "Checked", "checked", [["CHECKED", "Checked"], ["NOT_CHECKED", "Not yet checked"]])}
             <div className="row row--inline row--tight">

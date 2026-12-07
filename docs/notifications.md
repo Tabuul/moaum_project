@@ -191,7 +191,7 @@ report count the delivered and the bounced. Mail sent over SMTP has no receipt: 
 ## Applicant deadlines (V440)
 
 The daily pass of V438 also queues the applicant windows: Post-UTME registration (an application started and not
-submitted), admission status checking (a submitted application whose status was never checked) and the Post-UTME CBT (a
+submitted), admission status checking (a submitted application — or one the University decided before it was complete, V806 — whose status was never checked) and the Post-UTME CBT (a
 submitted application with no attempt). The job runner reminds the applicants of the session who have not yet done what the
 window is for (`platform.applicant_window_audience`, `policy.applicant_window_done`) through `WINDOW_CLOSING`'s variants
 `:POST_UTME_REGISTRATION`, `:ADMISSION_STATUS_CHECKING` and `:POST_UTME_CBT`, with the applicant's own tokens

@@ -70,6 +70,8 @@ export interface Offer {
   application_no: string; session: string; decision: string | null; decision_released_at: string | null; decision_basis: string | null; accepted_at: string | null; undertaking_at: string | null; acceptance_confirmed_at: string | null; cleared_at: string | null;
   surname: string; other_names: string; jamb_reg_no: string; programme: string; entry_mode: string; entry_level: number; programme_code: string | null; degree_type: string | null; faculty: string | null; department: string | null;
   student_id: string | null; admission_no: string | null; matric_no: string | null; matriculated_at: string | null; student_status: string | null; current_level: number | null; changed_to: string | null; changed_from: string | null;
+  /** V806: the application's own fee and submission, which a released decision does not imply (an applicant admitted from JAMB's list) */
+  fee_confirmed_at?: string | null; submitted_at?: string | null;
 }
 /** Admission Status Checking (V295) as the applicant reads it: the Director of ICT's window for the session, the checking fee
  *  and whether it is paid, and what may be done now — never the decision, which is what a check reveals. Fields the API has

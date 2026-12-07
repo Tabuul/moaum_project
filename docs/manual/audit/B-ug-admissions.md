@@ -53,9 +53,9 @@ Sign-in is the shared `/login` door (`frontend/src/app/login/Login.tsx`); `api/a
 
 ### 4.4 Application Form — `/applicant/apply`
 `Screens1.tsx Apply`:
-- Stage < 1: red note "The form opens when your application fee is confirmed" with **Pay the application fee**.
+- Fee not confirmed (V806: read from `feeConfirmedAt`, not the stage): red note "The form opens when your application fee is confirmed" with **Pay the application fee**.
 - Stage 1: pills "1 Biodata · 2 O'Level · 3 Review". **1 Biodata** — read-only from JAMB (name, date of birth from the DOB attachment, sex, state and LGA, JAMB number, UTME score or "Direct Entry"); one editable field **Next of kin — name and phone** (saved on blur via `PUT /me/next-of-kin`, reason "Next of kin given by the applicant"). **2 O'Level results** — sittings exactly as JAMB sent them (body, type, year, exam no., subject/grade table) or "No O'Level result has reached the University from JAMB yet". **3 Review and submit** — gate list ("Next of kin is missing"), declaration checkbox "I declare that the particulars I have given are true…", buttons **Save and come back later**, **Submit application** (`POST /me/submit {declaration:true}`).
-- Stage ≥ 2: green note "Your application was submitted on …", panel **What you submitted** and **Print / Download (PDF)** → `/applicant/apply/pdf`.
+- Fee confirmed and submitted (V806: read from `feeConfirmedAt` and `submittedAt`, not the stage): green note "Your application was submitted on …", panel **What you submitted** and **Print / Download (PDF)** → `/applicant/apply/pdf`.
 - There is **no document-upload control** on any applicant screen (V056 removed documents as a condition of submitting; the passport comes from JAMB's download). The API `POST /me/documents` still exists (see §13).
 
 ### 4.5 Application Fee — `/applicant/fee`

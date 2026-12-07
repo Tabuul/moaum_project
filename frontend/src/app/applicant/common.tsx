@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import type { Problem } from "@/lib/api";
 import { reasonHeader } from "@/lib/reason";
 import { notify , notifyProblem } from "@/components/proto/Toast";
-import { STAGES, type Application } from "@/lib/applicant";
+import { STAGES, railState, type Application } from "@/lib/applicant";
 import { Btn, Note, Panel } from "@/components/proto/ui";
 import { Step } from "@/components/proto/blocks";
 import { asProblem } from "@/app/student/common";
@@ -18,7 +18,8 @@ import { QuicktellerPay } from "@/components/QuicktellerPay";
 import { PAY_LABEL, isQuicktellerCheckout, type QuicktellerCheckout } from "@/lib/quickteller";
 import { OnlyThisReference, PaymentStarted, useReferenceState } from "@/components/PaymentStarted";
 
-/* stage N means milestone N is complete, so N is ticked and N+1 is in hand */
+/* stage N means milestone N is complete, so N is ticked and N+1 is in hand — except the application fee (1) and the form (2), which are
+   ticked by their own timestamps (V806): a released decision leads the stage (V270), so stage 5 does not say they were paid or submitted */
 export function Rail({ a }: { a: Application }) {
   /* a candidate admitted from the JAMB list (V270) never had a CBT slip or score here: those two steps do not concern them */
   const fromList = !!a.decisionReleasedAt && !a.screeningSlip;
@@ -27,7 +28,7 @@ export function Rail({ a }: { a: Application }) {
       <div style={{ padding: "var(--s-1) 0" }}>
         {STAGES.map((s, i) => (fromList && (i === 3 || i === 4) ? null : (
           <div key={s[0]} style={{ padding: "var(--s-2) var(--s-4)", borderTop: i ? "1px solid var(--line-2)" : undefined }}>
-            <Step state={a.stage >= i ? "done" : a.stage + 1 === i ? "now" : "todo"} title={s[0]} sub={s[1]} />
+            <Step state={railState(a, i)} title={s[0]} sub={s[1]} />
           </div>
         )))}
       </div>

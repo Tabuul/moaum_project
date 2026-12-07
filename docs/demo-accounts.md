@@ -77,7 +77,7 @@ UTME aggregate of 250, at the first stage: the application fee is not yet confir
 
 Admission Status Checking (V295) is opened for the demo session by the demo itself
 (the Director of ICT's window, closed until first opened): once the demo applicant's
-application is paid for and submitted, the Admission status section on the Overview
+application is paid for and submitted (or its decision released), the Admission status section on the Overview
 offers the admission checking fee, then the check. `demo.ict` opens, closes and
 reports on it under Portal Management → Admission Status Checking.
 

@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1145
+\set EXPECTED 1154
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -55619,6 +55619,186 @@ BEGIN
         coalesce(r6 = 'upload VALID | confirmed as PAID_TWICE of ACCEPTANCE on Old portal | owed back 10000.00 | accepted on the old date t | told 1', false), coalesce(r6, '-'));
     PERFORM pg_temp.assert('V804 R7: the payment a fee stands on is not refunded at the desk while its payment made twice is owed back and the student is in study (REFUND_JUPEB_STANDS_ON); a withdrawn student''s claim refunds it as before',
         coalesce(r7 = 'desk REFUND_JUPEB_STANDS_ON | withdrawn claim refund PROPOSED', false), coalesce(r7, '-'));
+
+END $$;
+
+-- ── V806. Admission Status Checking opens to an applicant the University admitted before their application was complete ──
+-- The University admits from JAMB's list (or on the desk) with the decision released and no condition on the application: the
+-- application fee may never have been paid and the form never submitted. From V806 such an applicant (the Undergraduate route) is
+-- valid for Admission Status Checking: they pay the admission checking fee once while the Director of ICT has checking open, check,
+-- and read the decision; everything that reads the rule agrees (the status, the reference, the report, the opening notice, the
+-- tracker, the closing reminders). The Centre for Continuing Education's applicant, whose outcome is released only on a complete
+-- application, and the undecided incomplete application are read as before. The application fee is still paid, and the form still
+-- submitted, after the decision — which they leave, with its release and the stage, exactly as they were — and the admission goes
+-- on (the undertaking, the acceptance fee) for an applicant who never submitted.
+DO $$
+DECLARE s text := '9984/9985';
+        a_list uuid; b_fee uuid; c_no uuid; k_nofee uuid; k_nosub uuid; k_cce uuid;
+        st_closed_a text; r_closed_a text; st_open_a text; st_open_b text; st_open_c text;
+        ref_a text; ref_b text; ref_c text; st_a text; st_b text; st_c text; r_again text := 'ok';
+        st_k1 text; st_k2 text; st_k3 text; act_k1 text; act_k2 text; r_k1 text := 'ok'; r_k2 text := 'ok'; r_k3 text := 'ok'; st_k1_open text; st_k3_open text;
+        v_rows text; v_sc text; v_cce_rows text; summ record; n_paid_invalid bigint; n_told int; n_told_err text;
+        tr_a text; tr_k1 text; done_a_before boolean; done_k1 boolean; done_a_after boolean;
+        ref_app text; stage_before int; stage_after int; fee_after timestamptz; r_nok text := 'ok'; sub_a text; sub_b text; dec_before text; dec_after text; rel_before timestamptz; rel_after timestamptz;
+        und text; acc text; valid_after boolean; v_ctl text; tr_ctl text;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', gen_random_uuid()::text, true);
+        PERFORM set_config('moaum.actor_office', 'academic', true);
+        INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES (gen_random_uuid(), s, date '9984-09-01', date '9985-08-31', 'DRAFT') ON CONFLICT DO NOTHING;
+        CREATE TEMP TABLE v806_apps (tag text, app uuid) ON COMMIT DROP;
+        DECLARE t record; cand uuid; acct uuid; app uuid; n int := 0; cc uuid; batch uuid := gen_random_uuid();
+        BEGIN
+            -- a CCE candidate stands on a row of a committed CCE list (V379)
+            INSERT INTO admissions.cce_batch (id, session, filename, file_sha256, rows_read, state, uploaded_by, uploaded_office, committed_by, committed_at)
+            VALUES (batch, s, 'v806.xlsx', repeat('a', 64), 1, 'COMMITTED', gen_random_uuid(), 'academic', gen_random_uuid(), now());
+            FOR t IN SELECT * FROM (VALUES
+                    ('list_a',  'UTME', false, false, 'OFFERED',     true),    -- admitted from the list: nothing paid, nothing submitted
+                    ('fee_b',   'UTME', true,  false, 'OFFERED',     true),    -- the application fee paid, the form never submitted
+                    ('list_c',  'UTME', false, false, 'NOT_OFFERED', true),    -- decided against, with nothing paid or submitted
+                    ('ctl_nofee', 'UTME', false, false, NULL,         false),   -- undecided, no application fee
+                    ('ctl_nosub', 'UTME', true,  false, NULL,         false),   -- undecided, fee paid, form not submitted
+                    ('ctl_cce', 'CCE',  true,  false, 'NOT_OFFERED', true),     -- a CCE outcome released with no submission: read as before
+                    ('ctl_pre', 'PRELIMINARY', false, false, 'OFFERED', true),  -- a preliminary programme's outcome released, the fee held (V737): read as before
+                    ('ctl_pro', 'PROFICIENCY', false, false, 'OFFERED', true)
+                ) v(tag, mode, fee, submitted, decision, released) LOOP
+                n := n + 1; cand := gen_random_uuid(); acct := gen_random_uuid(); app := gen_random_uuid(); cc := NULL;
+                IF t.mode = 'CCE' THEN
+                    INSERT INTO admissions.cce_candidate (session, jamb_reg_no, jamb_key, surname, first_name, date_of_birth, programme_code, first_batch_id, last_batch_id)
+                    VALUES (s, '99840100000' || n || 'DV', '99840100000' || n || 'DV', 'V806', 'Cce', date '2000-01-01', (SELECT code FROM ref.programme WHERE NOT archived ORDER BY code LIMIT 1), batch, batch) RETURNING id INTO cc;
+                END IF;
+                INSERT INTO admissions.candidate (id, session, jamb_reg_no, surname, other_names, programme, entry_mode, entry_level, offer_state, cce_candidate_id)
+                VALUES (cand, s, '99840100000' || n || 'DV', 'V806-' || t.tag, 'Check', (SELECT name FROM ref.programme WHERE NOT archived ORDER BY code LIMIT 1), t.mode, CASE WHEN t.mode IN ('PRELIMINARY', 'PROFICIENCY') THEN 0 ELSE 100 END, 'PROPOSED', cc);
+                INSERT INTO admissions.applicant_account (id, session, candidate_id, jamb_key, email, phone, password_hash)
+                VALUES (acct, s, cand, '99840100000' || n || 'DV', 'v806.' || t.tag || '@example.com', '08030000000', crypt('x', gen_salt('bf', 12)));
+                INSERT INTO admissions.application (id, account_id, candidate_id, session, application_no, fee_confirmed_at, submitted_at, decision, decided_at, decision_released_at)
+                VALUES (app, acct, cand, s, 'APP/84/99991' || n, CASE WHEN t.fee THEN now() END, CASE WHEN t.submitted THEN now() END, t.decision,
+                        CASE WHEN t.decision IS NOT NULL THEN now() END, CASE WHEN t.released THEN now() END);
+                INSERT INTO v806_apps VALUES (t.tag, app);
+            END LOOP;
+        END;
+        SELECT app INTO a_list FROM v806_apps WHERE tag = 'list_a';
+        SELECT app INTO b_fee FROM v806_apps WHERE tag = 'fee_b';
+        SELECT app INTO c_no FROM v806_apps WHERE tag = 'list_c';
+        SELECT app INTO k_nofee FROM v806_apps WHERE tag = 'ctl_nofee';
+        SELECT app INTO k_nosub FROM v806_apps WHERE tag = 'ctl_nosub';
+        SELECT app INTO k_cce FROM v806_apps WHERE tag = 'ctl_cce';
+        PERFORM set_config('moaum.actor_office', 'applicant', true);
+
+        -- ── checking still shut: the released applicants read CHECKING_CLOSED, the others APPLICATION_INCOMPLETE with their missing step ──
+        SELECT status INTO st_closed_a FROM admissions.admission_status(a_list);
+        BEGIN PERFORM admissions.new_fee_reference(a_list, 'CHECKING'); EXCEPTION WHEN check_violation THEN r_closed_a := split_part(SQLERRM, ':', 1); END;
+        SELECT status, next_action INTO st_k1, act_k1 FROM admissions.admission_status(k_nofee);
+        SELECT status, next_action INTO st_k2, act_k2 FROM admissions.admission_status(k_nosub);
+        SELECT status INTO st_k3 FROM admissions.admission_status(k_cce);
+        -- the report and the status read validity alike (every application; the CCE applicants have their own report)
+        SELECT string_agg(v.tag || '=' || r.valid::text, ',' ORDER BY v.tag) INTO v_rows
+          FROM admissions.status_checking_rows(s, false) r JOIN v806_apps v ON v.app = r.application_id;
+        SELECT string_agg(v.tag || '=' || c.application_valid::text, ',' ORDER BY v.tag) INTO v_sc
+          FROM v806_apps v, LATERAL admissions.status_checking(v.app) c WHERE v.tag NOT IN ('ctl_cce', 'ctl_pre', 'ctl_pro');
+        SELECT string_agg(v.tag || '=' || r.valid::text, ',') INTO v_cce_rows
+          FROM admissions.status_checking_rows(s, true) r JOIN v806_apps v ON v.app = r.application_id;
+        -- the CCE, Preliminary and Proficiency applicants: not valid, and the tracker's step stays todo for them
+        SELECT string_agg(v.tag || '=' || c.application_valid::text, ',' ORDER BY v.tag) INTO v_ctl
+          FROM v806_apps v, LATERAL admissions.status_checking(v.app) c WHERE v.tag IN ('ctl_cce', 'ctl_pre', 'ctl_pro');
+        SELECT string_agg(v.tag || '=' || (SELECT string_agg(x->>'state', ',') FROM jsonb_array_elements(admissions.admission_tracker(v.app)) x WHERE x->>'key' = 'ADMISSION_STATUS'), ',' ORDER BY v.tag) INTO tr_ctl
+          FROM v806_apps v WHERE v.tag IN ('ctl_cce', 'ctl_pre', 'ctl_pro');
+        -- the tracker's step and the closing reminder (before ICT opens checking, and before anyone has checked)
+        SELECT string_agg(x->>'state', ',') INTO tr_a FROM jsonb_array_elements(admissions.admission_tracker(a_list)) x WHERE x->>'key' = 'ADMISSION_STATUS';
+        SELECT string_agg(x->>'state', ',') INTO tr_k1 FROM jsonb_array_elements(admissions.admission_tracker(k_nofee)) x WHERE x->>'key' = 'ADMISSION_STATUS';
+        done_a_before := policy.applicant_window_done('ADMISSION_STATUS_CHECKING', s, a_list);
+        done_k1 := policy.applicant_window_done('ADMISSION_STATUS_CHECKING', s, k_nofee);
+
+        -- ── ICT opens checking: the opening notice goes to the session's valid applicants (the three released), never the others ──
+        PERFORM set_config('moaum.actor_office', 'ict', true);
+        PERFORM policy.window_act('ADMISSION_STATUS_CHECKING', s, NULL, 'OPEN', NULL, NULL, NULL, false, 'check', gen_random_uuid(), 'ict');
+        BEGIN n_told := admissions.tell_status_checking(s, 'OPEN'); EXCEPTION WHEN OTHERS THEN n_told_err := SQLERRM; END;
+        PERFORM set_config('moaum.actor_office', 'applicant', true);
+        SELECT status INTO st_open_a FROM admissions.admission_status(a_list);
+        SELECT status INTO st_open_b FROM admissions.admission_status(b_fee);
+        SELECT status INTO st_open_c FROM admissions.admission_status(c_no);
+        BEGIN PERFORM admissions.new_fee_reference(k_nofee, 'CHECKING'); EXCEPTION WHEN check_violation THEN r_k1 := split_part(SQLERRM, ':', 1); END;
+        BEGIN PERFORM admissions.new_fee_reference(k_nosub, 'CHECKING'); EXCEPTION WHEN check_violation THEN r_k2 := split_part(SQLERRM, ':', 1); END;
+        BEGIN PERFORM admissions.new_fee_reference(k_cce, 'CHECKING'); EXCEPTION WHEN check_violation THEN r_k3 := split_part(SQLERRM, ':', 1); END;
+        SELECT status INTO st_k1_open FROM admissions.admission_status(k_nofee);
+        SELECT status INTO st_k3_open FROM admissions.admission_status(k_cce);
+
+        -- ── they pay the admission checking fee once, and check ──
+        ref_a := admissions.new_fee_reference(a_list, 'CHECKING');
+        ref_b := admissions.new_fee_reference(b_fee, 'CHECKING');
+        ref_c := admissions.new_fee_reference(c_no, 'CHECKING');
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        PERFORM admissions.confirm_fee(ref_a, 'Card', 'check');
+        PERFORM admissions.confirm_fee(ref_b, 'Card', 'check');
+        PERFORM admissions.confirm_fee(ref_c, 'Card', 'check');
+        PERFORM set_config('moaum.actor_office', 'applicant', true);
+        PERFORM admissions.admission_status_checked(a_list);
+        PERFORM admissions.admission_status_checked(b_fee);
+        PERFORM admissions.admission_status_checked(c_no);
+        SELECT status INTO st_a FROM admissions.admission_status(a_list);
+        SELECT status INTO st_b FROM admissions.admission_status(b_fee);
+        SELECT status INTO st_c FROM admissions.admission_status(c_no);
+        BEGIN PERFORM admissions.new_fee_reference(a_list, 'CHECKING'); EXCEPTION WHEN check_violation THEN r_again := split_part(SQLERRM, ':', 1); END;
+        done_a_after := policy.applicant_window_done('ADMISSION_STATUS_CHECKING', s, a_list);
+        -- the report after the payments: the counts and the revenue agree, no paid application stands outside "valid"
+        SELECT * INTO summ FROM admissions.status_checking_summary(s);
+        SELECT count(*) INTO n_paid_invalid FROM admissions.status_checking_rows(s, false) r WHERE r.paid AND NOT r.valid;
+
+        -- ── the admission goes on for an applicant who never submitted: the undertaking, then the acceptance fee ──
+        und := admissions.sign_undertaking(a_list);
+        acc := left(admissions.new_fee_reference(a_list, 'ACCEPTANCE'), 10);
+
+        -- ── the application fee and the form, after the decision ──
+        SELECT decision, decision_released_at INTO dec_before, rel_before FROM admissions.application WHERE id = a_list;
+        stage_before := admissions.application_stage(a_list);
+        ref_app := admissions.new_fee_reference(a_list, 'APPLICATION');
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        PERFORM admissions.confirm_fee(ref_app, 'Card', 'check');
+        PERFORM set_config('moaum.actor_office', 'applicant', true);
+        SELECT fee_confirmed_at INTO fee_after FROM admissions.application WHERE id = a_list;
+        BEGIN PERFORM admissions.submit_application(a_list, '127.0.0.1'); EXCEPTION WHEN check_violation THEN r_nok := SQLERRM; END;
+        UPDATE admissions.application SET next_of_kin = 'Test Kin · 08030000000' WHERE id = a_list;
+        sub_a := admissions.submit_application(a_list, '127.0.0.1');
+        UPDATE admissions.application SET next_of_kin = 'Test Kin · 08030000000' WHERE id = b_fee;
+        sub_b := admissions.submit_application(b_fee, '127.0.0.1');
+        SELECT decision, decision_released_at INTO dec_after, rel_after FROM admissions.application WHERE id = a_list;
+        stage_after := admissions.application_stage(a_list);
+        SELECT c.application_valid INTO valid_after FROM admissions.status_checking(a_list) c;
+        RAISE EXCEPTION 'the V806 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        NULL;
+    END;
+    PERFORM pg_temp.assert('V806 P1: an applicant the University admitted with no complete application is valid for Admission Status Checking: CHECKING_CLOSED while the window is shut (never APPLICATION_INCOMPLETE), refused only by the window, CHECKING_FEE_PENDING once it is open',
+        coalesce(st_closed_a = 'CHECKING_CLOSED' AND r_closed_a = 'ADMISSION_CHECKING_CLOSED'
+                 AND st_open_a = 'CHECKING_FEE_PENDING' AND st_open_b = 'CHECKING_FEE_PENDING' AND st_open_c = 'CHECKING_FEE_PENDING', false),
+        format('closed=%s/%s open=%s/%s/%s', st_closed_a, r_closed_a, st_open_a, st_open_b, st_open_c));
+    PERFORM pg_temp.assert('V806 P2: they pay the admission checking fee once and check — admitted, admitted, not admitted — and a second reference is refused ADMISSION_CHECKING_PAID',
+        coalesce(st_a = 'ADMITTED' AND st_b = 'ADMITTED' AND st_c = 'NOT_ADMITTED' AND r_again = 'ADMISSION_CHECKING_PAID' AND ref_a <> ref_b, false),
+        format('status=%s/%s/%s again=%s', st_a, st_b, st_c, r_again));
+    PERFORM pg_temp.assert('V806 P3: nothing else moves: an undecided application with no fee or no submission is still APPLICATION_INCOMPLETE (its missing step the button) and refused ADMISSION_CHECKING_NOT_ELIGIBLE, and so is a CCE outcome released with no submission',
+        coalesce(st_k1 = 'APPLICATION_INCOMPLETE' AND act_k1 = 'Pay the application fee' AND st_k2 = 'APPLICATION_INCOMPLETE' AND act_k2 = 'Complete and submit your application'
+                 AND st_k3 = 'APPLICATION_INCOMPLETE' AND r_k1 = 'ADMISSION_CHECKING_NOT_ELIGIBLE' AND r_k2 = 'ADMISSION_CHECKING_NOT_ELIGIBLE' AND r_k3 = 'ADMISSION_CHECKING_NOT_ELIGIBLE'
+                 AND st_k1_open = 'APPLICATION_INCOMPLETE' AND st_k3_open = 'APPLICATION_INCOMPLETE', false),
+        format('undecided=%s/%s,%s/%s cce=%s refused=%s/%s/%s open=%s/%s', st_k1, act_k1, st_k2, act_k2, st_k3, r_k1, r_k2, r_k3, st_k1_open, st_k3_open));
+    PERFORM pg_temp.assert('V806 P4: the Director of ICT''s report reads validity as the status does for every application, counts the three (eligible, paid, checked, two admitted and one not), and no paid application stands outside "valid" (its revenue and its counts agree); a CCE row is as before',
+        coalesce(v_rows = v_sc AND v_rows = 'ctl_nofee=false,ctl_nosub=false,fee_b=true,list_a=true,list_c=true' AND v_cce_rows = 'ctl_cce=false'
+                 AND summ.applicants = 5 AND summ.eligible = 3 AND summ.paid = 3 AND summ.unpaid = 0 AND summ.checked = 3 AND summ.not_checked = 0
+                 AND summ.admitted = 2 AND summ.not_admitted = 1 AND summ.pending = 0 AND summ.checks = 3 AND n_paid_invalid = 0, false),
+        format('rows=%s status=%s cce=%s summary=%s/%s/%s/%s/%s/%s/%s/%s/%s paid-invalid=%s', v_rows, v_sc, v_cce_rows, summ.applicants, summ.eligible, summ.paid, summ.unpaid, summ.checked, summ.admitted, summ.not_admitted, summ.pending, summ.checks, n_paid_invalid));
+    PERFORM pg_temp.assert('V806 P5: the notice that checking is open reaches the three admitted applicants and no one else (not the undecided incomplete, not a CCE applicant)',
+        coalesce(n_told = 3, false), coalesce(n_told::text, 'error: ' || coalesce(n_told_err, '-')));
+    PERFORM pg_temp.assert('V806 P6: the tracker''s "Admission status checked" step reads now for them and todo for an undecided incomplete application; the closing reminder of the window waits for them until they have checked (and not for the undecided incomplete)',
+        coalesce(tr_a = 'now' AND tr_k1 = 'todo' AND done_a_before = false AND done_k1 = true AND done_a_after = true, false),
+        format('tracker=%s/%s done=%s/%s after=%s', tr_a, tr_k1, done_a_before, done_k1, done_a_after));
+    PERFORM pg_temp.assert('V806 P7: after the decision the application fee is paid (a reference, confirmed) and the form submitted (refused without a next of kin, then submitted — also when only the form was missing); the decision, its release and the stage are as they were',
+        coalesce(ref_app LIKE 'MOAUM-APP-%' AND fee_after IS NOT NULL AND r_nok LIKE '%next of kin%' AND sub_a = 'submitted' AND sub_b = 'submitted'
+                 AND dec_before = 'OFFERED' AND dec_after = dec_before AND rel_after = rel_before AND stage_before = 5 AND stage_after = 5 AND valid_after, false),
+        format('ref=%s fee=%s nok=%s submitted=%s/%s decision=%s>%s release=%s stage=%s>%s valid=%s', left(ref_app, 10), fee_after IS NOT NULL, left(r_nok, 40), sub_a, sub_b, dec_before, dec_after, rel_after = rel_before, stage_before, stage_after, valid_after));
+    PERFORM pg_temp.assert('V806 P8: the admission goes on for an applicant who never submitted a form: the undertaking is signed and the acceptance fee reference drawn',
+        coalesce(und = 'undertaking signed' AND acc = 'MOAUM-ACC-', false), format('undertaking=%s acceptance=%s', und, acc));
+    PERFORM pg_temp.assert('V806 P9: a CCE, a Preliminary and a Proficiency application whose decision is released but never paid for or submitted are read as before: not valid for checking, not told that checking opens, the tracker''s step todo',
+        coalesce(v_ctl = 'ctl_cce=false,ctl_pre=false,ctl_pro=false' AND tr_ctl = 'ctl_cce=todo,ctl_pre=todo,ctl_pro=todo' AND n_told = 3, false),
+        format('valid=%s tracker=%s told=%s', v_ctl, tr_ctl, n_told));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────
