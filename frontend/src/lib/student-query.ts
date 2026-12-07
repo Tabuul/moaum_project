@@ -118,8 +118,8 @@ export interface QueryPage { scope: QueryScope; session: string; total: number; 
 export interface TypeCard { id: string; code: string; name: string; description: string | null; display_order: number; active: boolean; count: number }
 export interface Breakdown { faculty_code: string | null; faculty: string | null; dept_code?: string | null; department?: string | null; programme_code?: string | null; programme?: string | null; count: number }
 
-/** one level on record, with where its students stand against the programme's length — within it, or past it (spillover) — and how
- *  many of them are admitted and not yet matriculated */
+/** one level on record, with where its students stand against the programme's length — within it, or past it (spillover; `count` is
+ *  both) — and how many of those within it are admitted and not yet matriculated */
 export interface LevelCount { level: number; count: number; withinLimit: number; spillover: number; admitted: number }
 
 export interface QuerySummary {
@@ -143,14 +143,18 @@ export function populationLevels(levels: LevelCount[] | null | undefined): Level
     .map((l) => by.get(l) ?? { level: l, count: 0, withinLimit: 0, spillover: 0, admitted: 0 });
 }
 
-/** what a level card says under its count: the students within the programme's length and those past it, and the admitted who have
- *  not matriculated (they are current students, at the level they were admitted to, and most of a new intake's 100 Level) */
+/** The figure a level card shows: the students at the level who are within the programme's length (not in spillover). Spillover
+ *  students stand mostly at the final level, and the card says how many it leaves out, so the figure is never read as the whole level. */
+export const levelFigure = (l: LevelCount): number => l.withinLimit;
+
+/** what a level card says under its figure (the students within the programme's length): how many in spillover it leaves out, and
+ *  of the students it counts how many are admitted and not yet matriculated (they are current students, at the level they were
+ *  admitted to, and most of a new intake's 100 Level) */
 export function levelCaption(l: LevelCount, fmt: (v: number) => string = (v) => v.toLocaleString("en-GB")): string {
   if (l.count === 0) return "No students at this level";
-  const split = l.spillover === 0 ? "All within the programme limit"
-    : l.withinLimit === 0 ? "All in spillover, past the programme limit"
-    : `${fmt(l.withinLimit)} within the programme limit · ${fmt(l.spillover)} in spillover`;
-  return l.admitted > 0 ? `${split} · ${fmt(l.admitted)} admitted, not yet matriculated` : split;
+  const base = l.withinLimit === 0 ? "None within the programme limit" : "Within the programme limit";
+  const left = l.spillover > 0 ? `${base} · ${fmt(l.spillover)} in spillover, not counted` : base;
+  return l.admitted > 0 ? `${left} · ${fmt(l.admitted)} admitted, not yet matriculated` : left;
 }
 
 /** What the Student population card shows under the student types, from the summary asked with `population=true`: the students within
@@ -169,9 +173,10 @@ export function populationBlock(d: Pick<QuerySummary, "withinLimit" | "spillover
   };
 }
 
-/** the Student Query each population card opens — the same filters the figure was counted with, so the list agrees with the card */
+/** the Student Query each population card opens — the same filters the figure was counted with, so the list agrees with the card
+ *  (a level card counts the students within the programme limit, so it opens that level with the spillover left out) */
 export const withinLimitHref = () => `/student-query?${queryString({ status: "CURRENT", spillover: "NONE" })}`;
-export const levelHref = (level: number) => `/student-query?${queryString({ status: "CURRENT", level: String(level) })}`;
+export const levelHref = (level: number) => `/student-query?${queryString({ status: "CURRENT", level: String(level), spillover: "NONE" })}`;
 
 export interface QueryOptions {
   scope: QueryScope; currentSession: string; type: string | null;

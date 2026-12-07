@@ -3,14 +3,15 @@
 /** The student population by programme type (V469) on a dashboard: the total and one card a type — Undergraduate,
  *  Postgraduate, CCE, Preliminary, Sandwich, JUPEB and any other the registry has learners for — each opening the Student
  *  Query with that type applied. Under them, the students within the programme limit (not past the programme's length, so not
- *  in spillover) and a card for each level, 100 to 400 and 500 and 600 where students stand at them, each opening the Student
- *  Query with the filter it was counted with (what shows, and when, is lib/student-query.ts populationBlock). Counted by the one
+ *  in spillover) and a card for each level, 100 to 400 and 500 and 600 where students stand at them, counting the students at
+ *  the level who are within the programme limit, each opening the Student Query with the filter it was counted with (what shows,
+ *  and when, is lib/student-query.ts populationBlock). Counted by the one
  *  engine (/api/v1/stats/students/query/summary?population=true) within the office's scope, current students only; asked after
  *  the page has painted, so the dashboard is never held back by the count. */
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { LinkBtn, Note, Panel, PBody } from "@/components/proto/ui";
-import { levelCaption, levelHref, populationBlock, withinLimitHref, type QuerySummary } from "@/lib/student-query";
+import { levelCaption, levelFigure, levelHref, populationBlock, withinLimitHref, type QuerySummary } from "@/lib/student-query";
 
 const n = (v: number) => Number(v).toLocaleString("en-GB");
 
@@ -81,9 +82,9 @@ export function StudentTypeCards({ title = "Student population" }: { title?: str
                 </Link>
               ) : null}
               {pop.levels.map((l) => (
-                <Link key={l.level} href={levelHref(l.level)} className="tile stat-tile" title={`Open the ${l.level} Level students: every current student on record at this level, spillover included`}>
+                <Link key={l.level} href={levelHref(l.level)} className="tile stat-tile" title={`Open the ${l.level} Level students within the programme limit: the current students on record at this level, not those in spillover`}>
                   <div className="eyebrow">{l.level} Level</div>
-                  <div className="n tnum">{n(l.count)}</div>
+                  <div className="n tnum">{n(levelFigure(l))}</div>
                   <div className="c">{levelCaption(l, n)}</div>
                 </Link>
               ))}

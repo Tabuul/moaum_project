@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY_QUERY, PRESETS, RECOMMENDATION_WORD, activeFilters, applyPreset, exportHeading, levelCaption, levelHref, levelWord, populationBlock, populationLevels, queryString, readQueryFilters, spilloverWord, withChange, withinLimitHref, type LevelCount, type QueryOptions } from "./student-query.ts";
+import { EMPTY_QUERY, PRESETS, RECOMMENDATION_WORD, activeFilters, applyPreset, exportHeading, levelCaption, levelFigure, levelHref, levelWord, populationBlock, populationLevels, queryString, readQueryFilters, spilloverWord, withChange, withinLimitHref, type LevelCount, type QueryOptions } from "./student-query.ts";
 
 const OPTIONS: QueryOptions = {
   scope: { kind: "UNIVERSITY", label: "University", programmeType: null }, currentSession: "2025/2026", type: null,
@@ -107,15 +107,18 @@ test("the level cards: 100 to 400 always, 500 and 600 only where students stand 
   assert.deepEqual(populationLevels(null), []);
 });
 
-test("a level card says how many of its students are within the programme limit, how many are in spillover and how many are admitted and not yet matriculated", () => {
+test("a level card counts the students within the programme limit, says how many in spillover it leaves out and how many it counts are admitted and not yet matriculated", () => {
   const fmt = (v: number) => `#${v}`;
-  assert.equal(levelCaption(lv(400, 8080, 8966), fmt), "#8080 within the programme limit · #8966 in spillover");
-  assert.equal(levelCaption(lv(100, 12, 0), fmt), "All within the programme limit");
-  assert.equal(levelCaption(lv(200, 0, 4), fmt), "All in spillover, past the programme limit");
+  assert.equal(levelFigure(lv(400, 8080, 8966)), 8080);          // the figure is the students within the limit, never the whole level
+  assert.equal(levelFigure(lv(200, 0, 4)), 0);
+  assert.equal(levelFigure(lv(100, 12, 0)), 12);
+  assert.equal(levelCaption(lv(400, 8080, 8966), fmt), "Within the programme limit · #8966 in spillover, not counted");
+  assert.equal(levelCaption(lv(100, 12, 0), fmt), "Within the programme limit");
+  assert.equal(levelCaption(lv(200, 0, 4), fmt), "None within the programme limit · #4 in spillover, not counted");
   assert.equal(levelCaption(lv(300, 0, 0), fmt), "No students at this level");
-  assert.equal(levelCaption(lv(100, 15427, 0, 6249), fmt), "All within the programme limit · #6249 admitted, not yet matriculated");
-  assert.equal(levelCaption(lv(200, 9791, 362, 1), fmt), "#9791 within the programme limit · #362 in spillover · #1 admitted, not yet matriculated");
-  assert.equal(levelCaption(lv(400, 8080, 8966)), "8,080 within the programme limit · 8,966 in spillover");   // the dashboard's own grouping of thousands
+  assert.equal(levelCaption(lv(100, 15427, 0, 6249), fmt), "Within the programme limit · #6249 admitted, not yet matriculated");
+  assert.equal(levelCaption(lv(200, 9791, 362, 1), fmt), "Within the programme limit · #362 in spillover, not counted · #1 admitted, not yet matriculated");
+  assert.equal(levelCaption(lv(400, 8080, 8966)), "Within the programme limit · 8,966 in spillover, not counted");   // the dashboard's own grouping of thousands
 });
 
 test("what the population card shows: by office, by data, and nothing a summary without the figures could print", () => {
@@ -146,10 +149,10 @@ test("what the population card shows: by office, by data, and nothing a summary 
 });
 
 test("each population card opens the Student Query with the filters it was counted with, and the address reads back whole", () => {
-  assert.equal(levelHref(400), "/student-query?level=400&status=CURRENT");
+  assert.equal(levelHref(400), "/student-query?level=400&status=CURRENT&spillover=NONE");   // a level card counts the students within the limit
   assert.equal(withinLimitHref(), "/student-query?status=CURRENT&spillover=NONE");
   const lvl = readQueryFilters(Object.fromEntries(new URLSearchParams(levelHref(500).split("?")[1])));
-  assert.deepEqual([lvl.level, lvl.status, lvl.spillover], ["500", "CURRENT", ""]);
+  assert.deepEqual([lvl.level, lvl.status, lvl.spillover], ["500", "CURRENT", "NONE"]);
   const within = readQueryFilters(Object.fromEntries(new URLSearchParams(withinLimitHref().split("?")[1])));
   assert.deepEqual([within.level, within.status, within.spillover], ["", "CURRENT", "NONE"]);
 });

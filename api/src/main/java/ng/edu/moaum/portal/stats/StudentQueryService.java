@@ -276,8 +276,9 @@ public class StudentQueryService {
      *
      * <p>With {@code population} the same selection is also counted by level on record and by where the student stands against
      * the programme's length — within it (the engine's position NORMAL, NOT_APPLICABLE or none: the Student Query's "Not
-     * spillover") or past it (SPILLOVER_YEAR_n, SPILLOVER_LIMIT_REACHED), and how many of them are admitted and not yet
-     * matriculated: a fifth grouping of the one pass, never a second read of the register, asked for only by the dashboards'
+     * spillover") or past it (SPILLOVER_YEAR_n, SPILLOVER_LIMIT_REACHED), and how many of those within it are admitted and not
+     * yet matriculated (a level card counts the students within the limit; {@code count} is every student on record at the
+     * level, {@code withinLimit + spillover}): a fifth grouping of the one pass, never a second read of the register, asked for only by the dashboards'
      * Student population card (it makes the pass join the cohort position, which the Student Query page does not need).
      * {@code withinLimit} and {@code spillover} always add up to {@code total} (an office of one programme type leaves out the same
      * records the total leaves out). Like {@code total} they are counted with the type aside, whatever type the request names;
@@ -309,7 +310,7 @@ public class StudentQueryService {
         // the breakdowns are of the type chosen (every type when none is): counted by type in the one pass, merged here
         Map<String, Map<String, Object>> byFac = new LinkedHashMap<>(), byDept = new LinkedHashMap<>(), byProg = new LinkedHashMap<>();
         long requires = 0, total = 0, within = 0, spill = 0;
-        java.util.SortedMap<Integer, long[]> byLevel = new java.util.TreeMap<>();   // level → {within the programme's length, past it, admitted}
+        java.util.SortedMap<Integer, long[]> byLevel = new java.util.TreeMap<>();   // level → {within the programme's length, past it, admitted among those within it}
         for (Map<String, Object> g : groups) {
             long n = ((Number) g.get("n")).longValue();
             if (zero(g, "g_level")) {
@@ -322,7 +323,7 @@ public class StudentQueryService {
                 if (g.get("level") != null) {
                     long[] c = byLevel.computeIfAbsent(((Number) g.get("level")).intValue(), k -> new long[3]);
                     c[past ? 1 : 0] += n;
-                    if (Boolean.TRUE.equals(g.get("admitted"))) c[2] += n;
+                    if (!past && Boolean.TRUE.equals(g.get("admitted"))) c[2] += n;   // of those within the limit, the figure the level card counts
                 }
                 continue;
             }

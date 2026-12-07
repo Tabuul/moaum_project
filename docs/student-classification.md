@@ -68,17 +68,20 @@ the hostel and the ICT Support Desk keep their own screens, each limited to what
   past their programme's length (`people.academic_position`, Student Cohorts; position `NORMAL`, `NOT_APPLICABLE` or none), so the
   newly admitted, JUPEB learners (they have no length) and postgraduates (no postgraduate programme carries a length in the cohort
   engine, so each reads `NORMAL`; the School of Postgraduate Studies follows their normal and maximum periods on its own Stages screens,
-  which place about half of them past the normal length on the live-shaped copy) are counted in it. A level card counts **every**
-  current student on record at that level and says under the figure how many are within the limit and how many are in spillover, and how
-  many of them are admitted and not yet matriculated (on the live-shaped copy 6,249 of the 15,427 at 100 Level are the new intake):
-  most spillover students stand at the programme's final level (10,321 of the 10,718 undergraduates in spillover on the live-shaped copy;
-  400 Level there is "8,080 within the programme limit · 8,966 in spillover"), the few the Academic Office has not yet brought to their
-  level stand below it (365 on the copy, the *Level corrections* waiting on the Registrar's and Academic Office's dashboards), so a
-  level is never shown as if spillover were not there. The level cards add up to the undergraduates (and the CCE) and the *Within
-  programme limit* card to everyone not past the length, so on the University-wide card the two do not sum to each other and neither is
-  the total (postgraduates at levels 700 to 900, JUPEB learners with no level and the records awaiting a classification are in no level
+  which place about half of them past the normal length on the live-shaped copy) are counted in it. A level card counts the current
+  students at that level **who are within the programme limit** — the same students *Within programme limit* counts, by level — and says
+  under the figure how many students in spillover it leaves out, and how many of the students it counts are admitted and not yet
+  matriculated (on the live-shaped copy 6,249 of the 15,427 at 100 Level are the new intake): most spillover students stand at the
+  programme's final level (10,321 of the 10,718 undergraduates in spillover on the live-shaped copy; the 400 Level card reads 8,080 with
+  "8,966 in spillover, not counted" under it, and the Student Query lists 17,046 at 400 Level with the spillover left in), the few the
+  Academic Office has not yet brought to their level stand below it (365 on the copy, the *Level corrections* waiting on the Registrar's
+  and Academic Office's dashboards), so a level's figure is never read as the whole level. The owner's word of 7 December 2026 ("the level
+  tiles should count only students within the limit") replaced the first reading, which counted every student at the level. The level
+  cards add up to the students within the limit who stand at levels 100 to 600 and *Within programme limit* to everyone not past the
+  length, so on the University-wide card the two do not sum to each other and neither is the total (postgraduates at levels 700 to 900,
+  JUPEB learners with no level and the records awaiting a classification are in no level
   card). Every card opens the Student Query with the filters it was counted with — *Within programme limit*
-  `status=CURRENT&spillover=NONE`, a level `level=N&status=CURRENT` — so the list agrees with the card. Counts are of current students
+  `status=CURRENT&spillover=NONE`, a level `level=N&status=CURRENT&spillover=NONE` — so the list agrees with the card. Counts are of current students
   within the office's scope, the type aside like the total.
   The figures are not the other screens' figures, which count other populations under similar words: Student Cohorts → *Within
   programme* is the position `NORMAL` alone (37,601 on the copy against 43,960 here), Reconciliation's *Within normal duration* is the
@@ -88,7 +91,7 @@ the hostel and the ICT Support Desk keep their own screens, each limited to what
   level* chart on the overview and Student Statistics count the active register (9,178 at 100 Level).
   The API: `GET /api/v1/stats/students/query/summary?population=true` adds `withinLimit`, `spillover` (the two add up to `total`, in
   every scope — an office of one programme type leaves out the records the total leaves out) and `levels` (`level`, `count`,
-  `withinLimit`, `spillover`, `admitted`; every level the register holds, the postgraduate 700 to 900 too, the cards taking 100 to 600) from
+  `withinLimit`, `spillover`, `admitted` — of those within the limit, which is every admitted student while the engine places them at `NOT_APPLICABLE`; `count` is both parts, every student at the level; every level the register holds, the postgraduate 700 to 900 too, the cards taking 100 to 600 and showing `withinLimit`) from
   a fifth grouping of the same single pass over the register. Only the dashboards' card asks for it: it makes the pass join the cohort
   position, which the Student Query page does not need, so without `population` the summary is what it was. An office whose students
   stand at no level from 100 to 600 (the School of Postgraduate Studies, the JUPEB office) shows no level cards, and an office of one

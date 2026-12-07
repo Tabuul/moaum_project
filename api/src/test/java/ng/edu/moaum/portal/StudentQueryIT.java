@@ -261,6 +261,8 @@ class StudentQueryIT {
         for (Map<String, Object> l : (List<Map<String, Object>>) all.get("levels")) {
             assertThat(learners(registrar, "level=" + l.get("level") + "&" + current)).as("level " + l.get("level")).hasSize(((Number) l.get("count")).intValue());
             assertThat(learners(registrar, "level=" + l.get("level") + "&spillover=ANY&" + current)).as("spillover at " + l.get("level")).hasSize(((Number) l.get("spillover")).intValue());
+            // the level card's own figure: the students at the level within the programme limit, which is the list its card opens
+            assertThat(learners(registrar, "level=" + l.get("level") + "&spillover=NONE&" + current)).as("within the limit at " + l.get("level")).hasSize(((Number) l.get("withinLimit")).intValue());
         }
 
         // a Dean and a Head: their own students only — the JUPEB learner belongs to no faculty — and the two parts still add up
@@ -285,9 +287,24 @@ class StudentQueryIT {
         assertThat(((Number) entrants.get("withinLimit")).intValue()).isZero();
         assertThat(((Number) entrants.get("spillover")).intValue()).isEqualTo(1);
         assertThat(levelsOf(entrants)).containsExactly("400:1/0/1/0");
+
+        // the admitted figure is of the students the level card counts, those within the limit. The cohort engine never writes a position
+        // past the limit for an admitted student (it places them NOT_APPLICABLE), so this one is made as a stale position row would leave
+        // it: admitted (no matriculation number yet) and past the programme's length. It is on the level (count, spillover) and is not
+        // among its admitted: the card says "admitted" under its own figure
+        UUID admittedPast = studentEnteredIn("2089/2090", tag + "G", "C00023", "UTME", "FULL_TIME", 400, adm + (300000 + n * 8 + 7), null);
+        it.db(() -> {
+            jdbc.sql("UPDATE people.academic_position SET spillover_state = 'SPILLOVER_YEAR_1', spillover_years = 1 WHERE student_id = :s").param("s", admittedPast).update();
+            return null;
+        });
+        Map<String, Object> withAdmittedPast = it.get(registrar, "/api/v1/stats/students/query/summary?population=true&" + current).getBody();
+        assertThat(((Number) withAdmittedPast.get("total")).intValue()).isEqualTo(9);
+        assertThat(((Number) withAdmittedPast.get("withinLimit")).intValue()).isEqualTo(6);
+        assertThat(((Number) withAdmittedPast.get("spillover")).intValue()).isEqualTo(3);
+        assertThat(levelsOf(withAdmittedPast)).containsExactly("100:1/1/0/0", "200:1/1/0/0", "400:5/2/3/1", "800:1/1/0/1");
     }
 
-    /** the levels of a summary as "level:count/within/spillover/admitted", ascending */
+    /** the levels of a summary as "level:count/within/spillover/admitted" (admitted: of those within the limit), ascending */
     private static List<String> levelsOf(Map<String, Object> summary) {
         return ((List<Map<String, Object>>) summary.get("levels")).stream()
                 .map(l -> l.get("level") + ":" + l.get("count") + "/" + l.get("withinLimit") + "/" + l.get("spillover") + "/" + l.get("admitted")).toList();
