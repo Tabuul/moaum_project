@@ -79,7 +79,10 @@ A course code on a path carries its space as an underscore (`GST_101`).
 
 ## F. Payment flow
 
-1. The Bursar states the fee for the session (Fee Setup → GST fee).
+1. The Bursar states the fee for the session (Fee Setup → GST fee): a rule for every undergraduate, or one for a level, an entry mode
+   (UTME, Direct Entry, Transfer, JUPEB, Sandwich or, from V805, CCE), a faculty or a programme; the most specific live rule prices a
+   student. A CCE student pays the fee of the session they stand in — the Centre's, or the later session they entered in (docs/cce.md
+   section P).
 2. The student opens GST & EPS, sees the fee and `NOT PAID`, and clicks PAY GST FEE. `finance.new_gst_reference` refuses when no fee is stated or the fee is paid, returns an open reference again rather than doubling it, and otherwise generates one through `finance.new_purpose_reference` with purpose `GST fee <session>`.
 3. The reference is paid on the gateway or at the bank and confirmed by `finance.confirm_payment`, exactly as school fees.
 4. `finance.gst_entitlement` reads confirmed references of that purpose, net of approved or paid refunds, and answers `entitled` when a confirmed reference stands — the fee as it was when generated; a later change of the fee does not unmake a payment. The trigger tells the student by email and SMS. EPS is covered by the same answer (`covers_eps`).
@@ -101,6 +104,11 @@ shows the locked courses, the reason and a PAY GST FEE button; the API refuses w
 - The controller counts with one `GROUPING SETS` query (totals, faculty, department, programme, level, gender),
   lists with `LIMIT/OFFSET`, and never loads the register into Java.
 - `finance.gst_course_stats` — one row per offering with its registrations and sheet.
+
+V805: the desk's students (`finance.gst_population`) include the CCE students, each in the session they owe in (the Centre's, or the
+later session a CCE student entered in: choose it on the desk). With only scoped rules stated for a session (a rule for CCE, say) the desk
+lists each by its scope and names no fee for the session. The course table (`finance.gst_course_stats`) and the note of courses not opened (`catalogue.gst_offering_gaps`) read the
+full-time classes only; a CCE student owes on the Centre's class of a course, which the CCE desk shows (docs/cce.md section P).
 
 ## I. Tests
 

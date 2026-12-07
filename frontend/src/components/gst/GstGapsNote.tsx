@@ -1,7 +1,8 @@
 "use client";
 /** V367: the GST/EPS courses bound to programmes but not opened for the session. A course is owed only when it runs in the session
  *  (V366), so until it is opened its students owe nothing and see no fee. The office that runs the courses opens them all at once,
- *  each in its own semester; everyone else is told whose act it is. */
+ *  each in its own semester; everyone else is told whose act it is. V805: the full-time classes — a CCE student owes the fee on the
+ *  Centre's class of the course, which the Centre opens (the CCE desk), so a gap here is the full-time students'. */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { reasonHeader } from "@/lib/reason";
@@ -28,9 +29,9 @@ export function GstGapsNote({ gaps, session, office, may }: { gaps: GstGap[] | u
     } finally { setBusy(false); }
   }
   return (
-    <Note kind="bad" title={`${gaps.length} ${word} course${gaps.length === 1 ? " is" : "s are"} bound to programmes but not opened for ${session}`}
+    <Note kind="bad" title={`${gaps.length} ${word} course${gaps.length === 1 ? " is" : "s are"} bound to programmes but not opened as full-time classes for ${session}`}
       action={may && office ? <Btn kind="primary" disabled={busy} onClick={() => void openAll()}>{busy ? "Opening…" : `Open them for ${session}`}</Btn> : null}>
-      Until a course is opened for the session its students owe nothing for it and see no GST fee: {list}.
+      Until a course is opened for the session its full-time students owe nothing for it and see no GST fee (a CCE student owes it on the Centre&rsquo;s class of the course, which the Centre opens): {list}.
       {may && office ? " A course that should not run is deactivated instead." : ` The ${office ? `${office} office opens them` : "GST and EPS offices open them"}.`}
     </Note>
   );

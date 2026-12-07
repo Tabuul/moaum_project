@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1154
+\set EXPECTED 1155
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -8355,8 +8355,8 @@ END $$;
 -- the CCE calendar (set by the Centre, opened only in the CCE session) and the CCE window, never by the full-time ones of the same
 -- session; the semesters a CCE student missed are the CCE calendar's. A CCE class is put on the timetable by the Centre, with no
 -- venue or lecturer in two CCE classes at once. Attendance is the register's (late, corrected with a reason, locked). The fee
--- structure is replaced by its own kind, the late fees read the CCE windows, the GST/EPS fee does not reach a CCE student, and
--- examination sessions stay the full-time classes'. The block undoes its own writes.
+-- structure is replaced by its own kind, the late fees read the CCE windows (with no GST fee stated, a CCE student's course is not held on
+-- it; V805 has the GST/EPS fee reach CCE students, in its own block), and examination sessions stay the full-time classes'. The block undoes its own writes.
 DO $$
 DECLARE acad uuid := gen_random_uuid(); cce1 uuid := gen_random_uuid(); lect uuid := gen_random_uuid(); lect2 uuid := gen_random_uuid();
         S text := '9951/9952'; T text := '9949/9950'; pa text := 'C00023'; stu uuid := gen_random_uuid(); ft uuid := gen_random_uuid();
@@ -8533,7 +8533,7 @@ BEGIN
     EXCEPTION WHEN raise_exception THEN
         NULL;
     END;
-    PERFORM pg_temp.assert('V380: CCE — the Centre opens its classes in the CCE session beside the full-time classes of the same courses; a CCE student is offered and registered only on the Centre''s, a full-time student only on the full-time ones, and the database refuses a mix; registration opens by the CCE calendar (the Centre''s, opened only in the CCE session, changed with a reason) and the CCE window, never by the full-time window of the same session; add/drop and the missed semesters read the CCE calendar; a CCE student registers within the CCE course load the Academic Office states (the University''s until it does); a CCE class is timetabled by the Centre with no venue or lecturer twice at once, and the rest reported; attendance is the register''s (late, a correction with its reason, locked, the class list only); an uploaded fee structure replaces only its own kind; the late fee reads the CCE window and the GST/EPS fee does not reach a CCE student; examination sessions stay the full-time classes''; the CCE session is not archived under the Centre',
+    PERFORM pg_temp.assert('V380: CCE — the Centre opens its classes in the CCE session beside the full-time classes of the same courses; a CCE student is offered and registered only on the Centre''s, a full-time student only on the full-time ones, and the database refuses a mix; registration opens by the CCE calendar (the Centre''s, opened only in the CCE session, changed with a reason) and the CCE window, never by the full-time window of the same session; add/drop and the missed semesters read the CCE calendar; a CCE student registers within the CCE course load the Academic Office states (the University''s until it does); a CCE class is timetabled by the Centre with no venue or lecturer twice at once, and the rest reported; attendance is the register''s (late, a correction with its reason, locked, the class list only); an uploaded fee structure replaces only its own kind; the late fee reads the CCE window and, with no GST fee stated, a CCE student''s course is not held on it (V805: the GST/EPS fee reaches CCE students, its own block); examination sessions stay the full-time classes''; the CCE session is not archived under the Centre',
         coalesce(r_cal_office = 'CCE_OFFICE' AND r_cal_session = 'CCE_CALENDAR_SESSION' AND r_cal_reason = 'CCE_CALENDAR_REASON'
                  AND gate0 IS NULL
                  AND r_cls_session = 'CCE_CLASS_SESSION' AND r_cls_office = 'CCE_OFFICE' AND n_open >= 2 AND c101 IS NOT NULL AND c102 IS NOT NULL AND c101 <> ft_class
@@ -8546,7 +8546,7 @@ BEGIN
                  AND roster = 1 AND (marked->>'marked')::int = 1 AND r_att_reason = 'ATT_REASON' AND r_att_list = 'ATT_NOT_ON_LIST' AND r_att_locked = 'ATT_LOCKED'
                  AND r_att_offering = 'ATT_OFFERING' AND summ.total = 1 AND summ.late = 1 AND summ.rate = 100 AND summ.verdict = 'ELIGIBLE' AND rep = 1
                  AND wt_cce = 'CCE_SCHOOL_FEES_PAYMENT' AND wt_ft = 'SCHOOL_FEES_PAYMENT' AND ft_lines = 1 AND cce_lines = 1 AND ft_after = 1 AND cce_after = 1
-                 AND ug_late AND NOT cce_late AND gst_rows = 0 AND gst_gate IS NULL AND gst_opened >= 0
+                 AND ug_late AND NOT cce_late AND gst_gate IS NULL AND gst_opened >= 0
                  AND r_in_use = 'CCE_CLASS_IN_USE' AND r_not_cce = 'CCE_CLASS_NOT_CCE' AND withdrawn
                  AND sheets_ft = 1 AND sheets_cce = 0 AND r_archive = 'SESSION_ARCHIVE_REFUSED', false),
         format('calendar %s/%s/%s | gate0=%s | classes %s/%s opened=%s 101=%s 102=%s | gates %s/%s/%s/%s | menu %s / %s | units=%s mix=%s period=%s (%s) add_drop=%s missed=%s | load %s/%s/%s %s | slots %s/%s/%s/%s clashes=%s | register roster=%s marked=%s reason=%s list=%s locked=%s offering=%s summary=%s/%s/%s/%s report=%s | windows %s/%s lines %s/%s then %s/%s late %s/%s gst %s/%s/%s | withdraw %s/%s/%s | sheets %s/%s archive=%s',
@@ -55799,6 +55799,220 @@ BEGIN
     PERFORM pg_temp.assert('V806 P9: a CCE, a Preliminary and a Proficiency application whose decision is released but never paid for or submitted are read as before: not valid for checking, not told that checking opens, the tracker''s step todo',
         coalesce(v_ctl = 'ctl_cce=false,ctl_pre=false,ctl_pro=false' AND tr_ctl = 'ctl_cce=todo,ctl_pre=todo,ctl_pro=todo' AND n_told = 3, false),
         format('valid=%s tracker=%s told=%s', v_ctl, tr_ctl, n_told));
+END $$;
+
+-- ── V805. The GST fee reaches CCE students, and a GST fee rule may name CCE (the owner's "GST PAYMENT SHOULD INCLUDE CCE PROGRAMME TOO"
+-- of 7 December 2026). A made-up CCE student and a made-up full-time student of one programme at 100 Level, two made-up GST courses of
+-- the programme at that level: the Bursar's general rule prices the CCE student until a rule names CCE, which may now be stated and then
+-- prices the CCE student alone; a course runs for the CCE student when the Centre runs it as a class, for the full-time student when it
+-- runs as a full-time class (a full-time class alone owes the CCE student nothing; a Centre's class alone owes the full-time student
+-- nothing); owed, the CCE student is held at the GST course and, the University requiring it for all registration, at every course,
+-- is shown the course (a CCE student a level above may add it as a carry-over), pays the CCE rule's amount on a reference and, paid, is free; the GST/EPS desk counts the CCE student at the CCE
+-- rule; in the Centre's session behind the University's, the CCE student is read at their level (not at a registration's), as a
+-- full-time student of a session of their own is (V733), and in spillover there owes nothing; in the session after the Centre's (the
+-- University's, a general rule stated), the CCE student owes nothing until registering there — not even a carry-over the Centre runs there
+-- — and registered owes it, while a CCE student who entered in that later session stands in it and owes nothing in the Centre's; at 400 Level,
+-- owing only a lower-level carry-over, the CCE student registers a final-year course unpaid (V645), the exception reading the level of a
+-- registration in a session not the student's own as the engine does (drafted at 300, the record at 400: a 300-level GST course owed, a
+-- final-year course held). The block undoes its own writes.
+DO $$
+DECLARE acad uuid := gen_random_uuid(); cce uuid := gen_random_uuid(); ft uuid := gen_random_uuid(); cce2 uuid := gen_random_uuid(); cce4 uuid := gen_random_uuid(); cce5 uuid := gen_random_uuid(); cce6 uuid := gen_random_uuid(); cce7 uuid := gen_random_uuid(); ftm uuid := gen_random_uuid(); dept text; E text := '1903/1904';
+        C text := '9803/9804'; S text := '9805/9806'; O text := '1905/1906';
+        o_ft uuid := gen_random_uuid(); o_cce uuid := gen_random_uuid(); o_only uuid := gen_random_uuid(); o_old uuid := gen_random_uuid(); o_old_ft uuid := gen_random_uuid(); o_cur uuid := gen_random_uuid(); o_hist uuid := gen_random_uuid();
+        o_hist_g uuid := gen_random_uuid(); o_hist_c uuid := gen_random_uuid(); r_hist uuid := gen_random_uuid(); sh_hist uuid := gen_random_uuid(); r_cur uuid := gen_random_uuid(); o_hist_s uuid := gen_random_uuid(); hist_ahead boolean; o_hist_cur uuid := gen_random_uuid(); r4_cur uuid := gen_random_uuid();
+        o990c uuid := gen_random_uuid(); o990o uuid := gen_random_uuid(); r6 uuid := gen_random_uuid(); r7 uuid := gen_random_uuid();
+        lv6 text; lv6_hist boolean; lv6_core text; lv7 text; lv7_hist boolean; lv7_core text; next4_none text; next4_hist boolean; next4_reg text; next4_hist_reg boolean; next4_core text; ent5_o boolean; ent5_c text;
+        fee_gen_cce numeric; r_mode text; r_bad text; fee_cce numeric; fee_ft numeric; mode_kept text;
+        a_cce text; a_ft text; req_a boolean; pay_a int;
+        b_cce text; b_ft text; b_off_cce boolean; b_off_ft boolean; ent_b record; gate_gst text; gate_core text; payable text;
+        ref1 text; ref_amt numeric; paid_gate_gst text; paid_gate_core text; paid_state text; pop_cce text; pop_ft text;
+        carry2 text; old_cce text; old_ft int; old_ftm text; next_none text; next_req boolean; next_reg text; hist4 text; hist_only boolean; hist_core text; old_spill text;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', acad::text, true);
+        PERFORM set_config('moaum.actor_office', 'academic', true);
+        PERFORM set_config('moaum.reason', 'V805 check', true);
+        PERFORM set_config('moaum.spill_basis', 'LEVEL', true);
+        PERFORM assessment.ensure_session(C);
+        PERFORM assessment.ensure_session(S);
+        PERFORM assessment.ensure_session(O);
+        PERFORM assessment.ensure_session(E);
+        -- the University's current session, between the Centre's two below
+        UPDATE policy.academic_session SET state = 'PLANNED' WHERE state = 'CURRENT';
+        UPDATE policy.academic_session SET state = 'CURRENT', senate_minute = 'CHECK SEN/9803/1' WHERE name = C;
+        PERFORM policy.set_route_session('CCE', -1, S, 'the check runs in a session of its own', NULL);
+        SELECT dept_code INTO dept FROM ref.programme WHERE code = 'C00061';
+        INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, study_mode, entry_session, entry_level, current_level, status, matriculated_at)
+        VALUES (cce, 'MOAUM/ADM/98/998051', 'MOAUM/CHK/98/8051', 'ZZCCE805', 'Evening Student', 'C00061', 'CCE', 'PART_TIME', E, 100, 100, 'ACTIVE', now()),
+               (ft, 'MOAUM/ADM/98/998052', 'MOAUM/CHK/98/8052', 'ZZFT805', 'Day Student', 'C00061', 'UTME', 'FULL_TIME', S, 100, 100, 'ACTIVE', now()),
+               (cce2, 'MOAUM/ADM/98/998053', 'MOAUM/CHK/98/8053', 'ZZCCE805B', 'Evening Student', 'C00061', 'CCE', 'PART_TIME', S, 100, 200, 'ACTIVE', now()),
+               (cce4, 'MOAUM/ADM/98/998054', 'MOAUM/CHK/98/8054', 'ZZCCE805D', 'Evening Student', 'C00061', 'CCE', 'PART_TIME', E, 100, 400, 'ACTIVE', now()),
+               (ftm, 'MOAUM/ADM/98/998055', 'MOAUM/CHK/98/8055', 'ZZFT805M', 'Own-Session Student', 'C00061', 'UTME', 'FULL_TIME', O, 100, 100, 'ACTIVE', now()),
+               (cce5, 'MOAUM/ADM/98/998056', 'MOAUM/CHK/98/8056', 'ZZCCE805E', 'Later Entrant', 'C00061', 'CCE', 'PART_TIME', C, 100, 100, 'ACTIVE', now()),
+               (cce6, 'MOAUM/ADM/98/998057', 'MOAUM/CHK/98/8057', 'ZZCCE805F', 'Evening Student', 'C00061', 'CCE', 'PART_TIME', E, 100, 400, 'ACTIVE', now()),
+               (cce7, 'MOAUM/ADM/98/998058', 'MOAUM/CHK/98/8058', 'ZZCCE805G', 'Later Entrant', 'C00061', 'CCE', 'PART_TIME', C, 100, 400, 'ACTIVE', now());
+        INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state, curriculum) VALUES
+            ('GST 985', 'Check Evening General Studies', 2, 1, 100, dept, 'GST', 'LIVE', NULL),
+            ('GST 986', 'Check Centre-Only General Studies', 2, 1, 100, dept, 'GST', 'LIVE', NULL),
+            ('CHK 985', 'Check Evening Core Course', 2, 1, 100, dept, 'Core', 'LIVE', NULL),
+            ('GST 989', 'Check History General Studies', 2, 1, 100, dept, 'GST', 'LIVE', NULL),
+            ('CHK 989', 'Check Final-Year Evening Core', 2, 1, 400, dept, 'Core', 'LIVE', NULL),
+            ('GST 990', 'Check Third-Year General Studies', 2, 1, 300, dept, 'GST', 'LIVE', NULL);
+        INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES
+            ('GST 985', 'C00061', 100, 'GST'), ('GST 986', 'C00061', 100, 'GST'), ('CHK 985', 'C00061', 100, 'Core'),
+            ('GST 989', 'C00061', 100, 'GST'), ('CHK 989', 'C00061', 400, 'Core'), ('GST 990', 'C00061', 300, 'GST');
+        -- GST 985 runs as a full-time class; GST 986 not yet
+        INSERT INTO catalogue.offering (id, course_code, session, semester) VALUES (o_ft, 'GST 985', S, 1);
+        -- a 400 Level CCE student absent from the 100-level GST 989 in an earlier session owes it as a carry-over wherever the Centre runs it
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (o_hist, 'GST 989', E, 1, 'CCE'), (o_hist_g, 'GST 989', O, 1, 'CCE'), (o_hist_c, 'CHK 989', O, 1, 'CCE');
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level, status, submitted_at, approved_at) VALUES (r_hist, cce4, E, 1, 100, 'APPROVED', now(), now());
+        INSERT INTO registration.entry (registration_id, offering_id, units, entry_type, status) VALUES (r_hist, o_hist, 2, 'CURRENT', 'APPROVED');
+        INSERT INTO assessment.score_sheet (id, offering_id, stage, senate_minute, published_at, submitted_at) VALUES (sh_hist, o_hist, 'PUBLISHED', 'CHECK SEN/805', now(), now());
+        INSERT INTO assessment.score (sheet_id, student_id, outcome) VALUES (sh_hist, cce4, 'ABSENT');
+        UPDATE finance.gst_setting SET required_for_gst_eps = true, required_for_all = true, covers_eps = true WHERE id = 1;   -- as the Bursary runs it
+
+        -- (1) the rule: the general one prices a CCE student; a rule may name CCE, and then prices the CCE student alone
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        PERFORM finance.state_gst_fee(S, 4000, NULL, NULL, NULL, NULL, NULL, 'check', acad, 'bursar');
+        fee_gen_cce := (SELECT amount FROM finance.gst_fee_for(cce, S));
+        BEGIN PERFORM finance.state_gst_fee(S, 3000, NULL, ' cce ', NULL, NULL, NULL, 'check', acad, 'bursar'); r_mode := 'STATED';
+        EXCEPTION WHEN check_violation THEN r_mode := SQLERRM; END;
+        BEGIN PERFORM finance.state_gst_fee(S, 3500, NULL, 'PART_TIME', NULL, NULL, NULL, 'check', acad, 'bursar'); r_bad := 'STATED';
+        EXCEPTION WHEN check_violation THEN r_bad := split_part(SQLERRM, ' ', 1) || ' ' || split_part(SQLERRM, ' ', 2); END;
+        mode_kept := (SELECT string_agg(coalesce(entry_mode, 'ALL') || '=' || amount::int, ',' ORDER BY entry_mode NULLS FIRST) FROM finance.gst_fee WHERE session = S AND superseded_at IS NULL);
+        fee_cce := (SELECT amount FROM finance.gst_fee_for(cce, S));
+        fee_ft := (SELECT amount FROM finance.gst_fee_for(ft, S));
+        PERFORM set_config('moaum.actor_office', 'student', true);
+
+        -- (2) only the full-time class: owed by the full-time student, not by the CCE student, who is shown nothing to pay for
+        a_cce := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(S, cce) WHERE course_code IN ('GST 985', 'GST 986'));
+        a_ft := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(S, ft) WHERE course_code IN ('GST 985', 'GST 986'));
+        req_a := (SELECT required FROM finance.gst_entitlement(cce, S));
+        pay_a := (SELECT count(*) FROM finance.gst_payable_courses(cce, S));
+
+        -- (3) the Centre runs GST 985 and GST 986 as its classes: owed by the CCE student on them, the full-time student unmoved
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (o_cce, 'GST 985', S, 1, 'CCE'), (o_only, 'GST 986', S, 1, 'CCE');
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        b_cce := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(S, cce) WHERE course_code IN ('GST 985', 'GST 986'));
+        b_ft := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(S, ft) WHERE course_code IN ('GST 985', 'GST 986'));
+        b_off_cce := (SELECT bool_and(offering_id IN (o_cce, o_only)) FROM finance.gst_eps_rows(S, cce) WHERE course_code IN ('GST 985', 'GST 986'));
+        b_off_ft := (SELECT bool_and(offering_id IS NOT DISTINCT FROM CASE course_code WHEN 'GST 985' THEN o_ft END) FROM finance.gst_eps_rows(S, ft) WHERE course_code IN ('GST 985', 'GST 986'));
+        SELECT * INTO ent_b FROM finance.gst_entitlement(cce, S);
+        gate_gst := split_part(coalesce(registration.gst_gate(cce, S, 'GST 985'), 'OPEN'), ':', 1);
+        gate_core := split_part(coalesce(registration.gst_gate(cce, S, 'CHK 985'), 'OPEN'), ':', 1);
+        payable := (SELECT string_agg(course_code || '/' || office, ',' ORDER BY course_code) FROM finance.gst_payable_courses(cce, S) WHERE course_code IN ('GST 985', 'GST 986'));
+        -- a CCE student a level above may add them as carry-overs, paid for first
+        carry2 := (SELECT string_agg(course_code || '/' || office, ',' ORDER BY course_code) FROM finance.gst_carry_payable(cce2, S) WHERE course_code IN ('GST 985', 'GST 986'));
+        ref1 := finance.new_gst_reference(cce, S);
+        ref_amt := (SELECT amount FROM finance.payment_reference WHERE reference = ref1);
+        pop_cce := (SELECT entry_mode || '/' || fee::int || '/' || pay_state || '/' || required FROM finance.gst_population(S, NULL) WHERE student_id = cce);
+        pop_ft := (SELECT entry_mode || '/' || fee::int || '/' || pay_state || '/' || required FROM finance.gst_population(S, NULL) WHERE student_id = ft);
+        UPDATE finance.payment_reference SET confirmed_at = now(), confirmed_by = cce, channel = 'CHECK', receipt_no = 'RCT-CHK-805' WHERE reference = ref1;
+        paid_gate_gst := coalesce(registration.gst_gate(cce, S, 'GST 985'), 'OPEN');
+        paid_gate_core := coalesce(registration.gst_gate(cce, S, 'CHK 985'), 'OPEN');
+        paid_state := (SELECT state FROM finance.gst_entitlement(cce, S));
+        -- the 400 Level exception read in the Centre's session when it stands ahead of the University's (the Centre runs GST 989 there)
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (o_hist_s, 'GST 989', S, 1, 'CCE');
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        hist_ahead := registration.gst_history_only(cce4, S);
+
+        -- (4) the Centre's session behind the University's: the CCE student is read at their level there (a full-time student of a past
+        --     session at the level of its registration: none), and in spillover there owes nothing
+        PERFORM set_config('moaum.actor_office', 'academic', true);
+        PERFORM policy.set_route_session('CCE', -1, O, 'the check: the Centre a session behind', NULL);
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (o_old, 'GST 985', O, 1, 'CCE');
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        old_cce := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(O, cce) WHERE course_code IN ('GST 985', 'GST 986'));
+        old_ft := (SELECT count(*) FROM finance.gst_eps_rows(O, ft));
+        -- a full-time student of a session of their own (people.study_session, V733) is read at their level there, as before
+        PERFORM set_config('moaum.actor_office', 'academic', true);
+        INSERT INTO people.study_session (student_id, session, level, set_by, set_office, approval, reason) VALUES (ftm, O, 100, acad, 'academic', 'SET_BY_OFFICE', 'the check');
+        INSERT INTO catalogue.offering (id, course_code, session, semester) VALUES (o_old_ft, 'GST 985', O, 1);
+        old_ftm := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(O, ftm) WHERE course_code IN ('GST 985', 'GST 986'));
+
+        -- (5) the session after the Centre's (here the University's own, where a general rule stands): the Centre may open its class a
+        --     session ahead, yet the CCE student owes nothing there until registering in it; registered, they owe it at that level
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (o_cur, 'GST 985', C, 1, 'CCE');
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        PERFORM finance.state_gst_fee(C, 4000, NULL, NULL, NULL, NULL, NULL, 'check', acad, 'bursar');
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        next_none := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(C, cce) WHERE counts);
+        next_req := (SELECT required FROM finance.gst_entitlement(cce, C));
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level, status) VALUES (r_cur, cce, C, 1, 100, 'DRAFT');
+        next_reg := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(C, cce) WHERE course_code IN ('GST 985', 'GST 986'));
+        --     not even a carry-over the Centre runs there (cce4, absent from GST 989 before), nor held by it at a final-year course; registered
+        --     there at 400 Level, the carry-over is owed and the final-year course registers unpaid (V645)
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (o_hist_cur, 'GST 989', C, 1, 'CCE');
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        next4_none := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(C, cce4) WHERE counts);
+        next4_hist := registration.gst_history_only(cce4, C);
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level, status) VALUES (r4_cur, cce4, C, 1, 400, 'DRAFT');
+        next4_reg := (SELECT string_agg(course_code || '/' || source || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(C, cce4) WHERE counts);
+        next4_hist_reg := registration.gst_history_only(cce4, C);
+        next4_core := split_part(coalesce(registration.gst_gate(cce4, C, 'CHK 989'), 'OPEN'), ':', 1);
+        --     a CCE student who entered in the session after the Centre's stands in it, as the portal stands them: nothing owed in the
+        --     Centre's session before their entry, owed in their own
+        ent5_o := (SELECT required FROM finance.gst_entitlement(cce5, O));
+        ent5_c := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(C, cce5) WHERE course_code IN ('GST 985', 'GST 986'));
+
+        -- (6) the 400 Level exception (V645) in the Centre's session: a 400 Level CCE student who owes the fee only for a 100-level GST
+        --     carry-over (absent from it in an earlier session) registers a final-year course unpaid, with no registration there yet
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        PERFORM finance.state_gst_fee(O, 3000, NULL, 'CCE', NULL, NULL, NULL, 'check', acad, 'bursar');
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        hist4 := (SELECT string_agg(course_code || '/' || source || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(O, cce4) WHERE counts);
+        hist_only := registration.gst_history_only(cce4, O);
+        hist_core := split_part(coalesce(registration.gst_gate(cce4, O, 'CHK 989'), 'OPEN'), ':', 1);
+
+        -- (7) a registration whose level is not the record's (drafted at 300, the record moved to 400 after): in a session other than
+        --     the student's own the engine reads the registration's level, so the 400 Level exception reads it too — a 300-level GST
+        --     course the Centre runs there is owed, and a final-year course is held until it is paid; in the session after the Centre's
+        --     (cce6), and in the Centre's for an entrant of the session after it (cce7)
+        PERFORM set_config('moaum.actor_office', 'cce', true);
+        INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (o990c, 'GST 990', C, 1, 'CCE'), (o990o, 'GST 990', O, 1, 'CCE');
+        INSERT INTO registration.course_registration (id, student_id, session, semester, level, status) VALUES (r6, cce6, C, 1, 300, 'DRAFT'), (r7, cce7, O, 1, 300, 'DRAFT');
+        PERFORM set_config('moaum.actor_office', 'student', true);
+        lv6 := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(C, cce6) WHERE counts);
+        lv6_hist := registration.gst_history_only(cce6, C);
+        lv6_core := split_part(coalesce(registration.gst_gate(cce6, C, 'CHK 989'), 'OPEN'), ':', 1);
+        lv7 := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(O, cce7) WHERE counts);
+        lv7_hist := registration.gst_history_only(cce7, O);
+        lv7_core := split_part(coalesce(registration.gst_gate(cce7, O, 'CHK 989'), 'OPEN'), ':', 1);
+        PERFORM set_config('moaum.spill_basis', 'COHORT', true);
+        UPDATE people.academic_position SET spillover_state = 'SPILLOVER_YEAR_1' WHERE student_id = cce;
+        old_spill := (SELECT string_agg(course_code || '/' || status || '/' || counts, ',' ORDER BY course_code) FROM finance.gst_eps_rows(O, cce) WHERE course_code IN ('GST 985', 'GST 986'));
+        RAISE EXCEPTION 'the V805 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        NULL;
+    END;
+    PERFORM pg_temp.assert('V805: the GST fee reaches CCE students — the general rule prices a CCE student until a rule names CCE, which may now be stated (an unknown mode refused) and prices the CCE student alone; a course runs for a CCE student as a class of the Centre and for a full-time student as a full-time class, never the other''s; owed, the CCE student is held at the GST course and, with the fee required for all registration, at every course, shown the course (a CCE student a level above offered it as a carry-over), issued the CCE rule''s amount and freed once paid; the desk counts the CCE student at the CCE rule; in the Centre''s session behind the University''s the CCE student is read at their level (a full-time student of a session of their own likewise), in the session after it (the University''s) owes nothing until registering there, not even a carry-over the Centre runs there, and then owes it (a CCE student who entered in that later session stands in it, owing nothing in the Centre''s before their entry), at 400 Level owing only a lower-level carry-over registers a final-year course unpaid (V645) — the exception reading, as the engine does, the level of a registration in a session not the student''s own — and in spillover there owes nothing',
+        coalesce(fee_gen_cce = 4000 AND r_mode = 'STATED' AND r_bad = 'unknown entry' AND mode_kept = 'ALL=4000,CCE=3000' AND fee_cce = 3000 AND fee_ft = 4000
+                 AND a_cce = 'GST 985/NOT_OFFERED/false,GST 986/NOT_OFFERED/false' AND a_ft = 'GST 985/OUTSTANDING/true,GST 986/NOT_OFFERED/false'
+                 AND NOT req_a AND pay_a = 0
+                 AND b_cce = 'GST 985/OUTSTANDING/true,GST 986/OUTSTANDING/true' AND b_ft = a_ft AND b_off_cce AND b_off_ft
+                 AND ent_b.required AND ent_b.state = 'NOT_PAID' AND ent_b.fee = 3000
+                 AND gate_gst = 'GST_PAYMENT_REQUIRED' AND gate_core = 'GST_PAYMENT_REQUIRED' AND payable = 'GST 985/GST,GST 986/GST' AND carry2 = payable
+                 AND ref1 LIKE 'MOAUM-FEE-%' AND ref_amt = 3000 AND paid_gate_gst = 'OPEN' AND paid_gate_core = 'OPEN' AND paid_state = 'PAID'
+                 AND pop_cce = 'CCE/3000/PENDING/true' AND pop_ft = 'UTME/4000/NOT_PAID/true'
+                 AND old_cce = 'GST 985/OUTSTANDING/true,GST 986/NOT_OFFERED/false' AND old_ft = 0
+                 AND old_ftm = 'GST 985/OUTSTANDING/true,GST 986/NOT_OFFERED/false'
+                 AND next_none IS NULL AND NOT next_req AND next_reg = 'GST 985/OUTSTANDING/true,GST 986/NOT_OFFERED/false'
+                 AND next4_none IS NULL AND NOT next4_hist AND next4_reg = 'GST 989/CARRYOVER/OUTSTANDING/true' AND next4_hist_reg AND next4_core = 'OPEN'
+                 AND NOT ent5_o AND ent5_c = 'GST 985/OUTSTANDING/true,GST 986/NOT_OFFERED/false'
+                 AND hist4 = 'GST 989/CARRYOVER/OUTSTANDING/true' AND hist_only AND hist_core = 'OPEN' AND hist_ahead
+                 AND lv6 = 'GST 990/OUTSTANDING/true' AND NOT lv6_hist AND lv6_core = 'GST_PAYMENT_REQUIRED'
+                 AND lv7 = 'GST 990/OUTSTANDING/true' AND NOT lv7_hist AND lv7_core = 'GST_PAYMENT_REQUIRED'
+                 AND old_spill = 'GST 985/NOT_OWED_SPILLOVER/false,GST 986/NOT_OFFERED/false', false),
+        format('rule general=%s cce=%s bad=%s kept=%s fee %s/%s | full-time class only: cce %s ft %s req %s payable %s | Centre''s classes: cce %s ft %s offerings %s/%s ent %s/%s/%s gate %s/%s payable %s carry %s ref %s %s paid %s/%s %s | desk %s ; %s | behind: %s ft %s own-session %s | ahead %s/%s then %s ; carry %s %s then %s %s %s ; entrant %s %s | history %s %s %s ahead %s | registration level %s %s %s ; %s %s %s | spill %s',
+               fee_gen_cce, r_mode, r_bad, mode_kept, fee_cce, fee_ft, a_cce, a_ft, req_a, pay_a, b_cce, b_ft, b_off_cce, b_off_ft,
+               ent_b.required, ent_b.state, ent_b.fee, gate_gst, gate_core, payable, carry2, ref1, ref_amt, paid_gate_gst, paid_gate_core, paid_state,
+               pop_cce, pop_ft, old_cce, old_ft, old_ftm, next_none, next_req, next_reg, next4_none, next4_hist, next4_reg, next4_hist_reg, next4_core, ent5_o, ent5_c, hist4, hist_only, hist_core, hist_ahead, lv6, lv6_hist, lv6_core, lv7, lv7_hist, lv7_core, old_spill));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

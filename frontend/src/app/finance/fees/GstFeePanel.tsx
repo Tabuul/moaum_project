@@ -15,7 +15,7 @@ import { DTable } from "@/components/proto/DTable";
 import { Field, Modal } from "@/components/proto/blocks";
 import { GstGapsNote } from "@/components/gst/GstGapsNote";
 import { ProblemNotice } from "@/components/ProblemNotice";
-import { dayOf, naira, num, pct, reasonWord, type GstFeePage, type GstFeeRule } from "@/lib/gst";
+import { cceFeeWords, cceRuleLiveOf, dayOf, GST_ENTRY_MODE_WORD as MODE, gstRuleScope as scopeOf, naira, num, pct, reasonWord, type GstFeePage } from "@/lib/gst";
 
 interface ReviewRow { student_id: string; number: string; surname: string; other_names: string; programme: string; level: number; paid: number; reference: string | null; paid_at: string | null; gst_reason: string; eps_reason: string; payments?: string }
 interface Decided { reference: string; decision: "KEEP" | "REFUND"; note: string; decided_at: string; decided_by: string | null; number: string; surname: string; other_names: string; paid: number; refund_reference: string | null; refund_state: string | null; refund_amount: number | null }
@@ -23,8 +23,6 @@ interface Decided { reference: string; decision: "KEEP" | "REFUND"; note: string
 interface AbsenceRow { student_id: string; number: string; name: string; programme: string; level: number | null; course_code: string; title: string; office: string; absent_in: string; owed_this_session: boolean; status: string }
 const REFUND_WORD: Record<string, [string, "ok" | "bad" | "warn" | "grey" | "info"]> = { PROPOSED: ["Proposed — awaiting a second officer", "warn"], APPROVED: ["Approved", "info"], PAID: ["Refunded", "ok"], REJECTED: ["Rejected — back in review", "bad"] };
 
-const MODE: Record<string, string> = { UTME: "UTME", DIRECT_ENTRY: "Direct Entry", TRANSFER: "Transfer", JUPEB: "JUPEB", SANDWICH: "Sandwich" };
-const scopeOf = (r: GstFeeRule) => [r.programme ? `Programme: ${r.programme}` : null, r.faculty ? `Faculty: ${r.faculty}` : null, r.level ? `${r.level} Level` : null, r.entry_mode ? MODE[r.entry_mode] ?? r.entry_mode : null].filter(Boolean).join(" · ") || "Every undergraduate";
 
 export function GstFeePanel({ session, data, faculties, programmes, may }: {
   session: string; data: GstFeePage | null; faculties: { code: string; name: string }[]; programmes: { code: string; name: string; category?: string }[]; may: boolean;
@@ -37,6 +35,9 @@ export function GstFeePanel({ session, data, faculties, programmes, may }: {
   const rules = data?.rules ?? [];
   const general = rules.find((r) => !r.level && !r.entry_mode && !r.faculty_code && !r.programme_code);
   const st = data?.standing ?? null;
+  /* V805: the Centre for Continuing Education's students owe the fee of the Centre's session; a warning before a rule for all entrants there */
+  const cce = cceFeeWords(session, data?.cceSession, data?.sessions.find((x) => x.state === "CURRENT")?.name, st,
+    cceRuleLiveOf(rules, new Date().toLocaleDateString("en-CA")));
   const [review, setReview] = useState<ReviewRow[] | null>(null);
   const [decided, setDecided] = useState<Decided[]>([]);
   const [absences, setAbsences] = useState<AbsenceRow[] | null>(null);
@@ -96,10 +97,10 @@ export function GstFeePanel({ session, data, faculties, programmes, may }: {
   };
 
   return (
-    <Panel title="GST fee · General Studies & Entrepreneurship" right={general ? `${naira(general.amount)} for ${session}${rules.length > 1 ? ` · ${rules.length} rules` : ""}` : `Not yet stated for ${session}`}>
+    <Panel title="GST fee · General Studies & Entrepreneurship" right={general ? `${naira(general.amount)} for ${session}${rules.length > 1 ? ` · ${rules.length} rules` : ""}` : rules.length ? `${rules.length} rule${rules.length === 1 ? "" : "s"} for ${session} · none for every undergraduate` : `Not yet stated for ${session}`}>
       <PBody>
         {problem ? <ProblemNotice problem={problem} /> : null}
-        <div className="sub2">Paid once per session, owed only where a GST or EPS course requires it (never by level alone). One payment covers GST and EPS. Unpaid, the student&rsquo;s GST and EPS courses are locked at registration. Confirmed payments keep their amount.{data ? ` Paid so far for ${session}: ${num(data.paid.students)} students, ${naira(data.paid.amount)}.` : ""}</div>
+        <div className="sub2">Paid once per session, owed only where a GST or EPS course requires it (never by level alone). One payment covers GST and EPS. Unpaid, the student&rsquo;s GST and EPS courses are locked at registration. Confirmed payments keep their amount. {cce.line}{data ? ` Paid so far for ${session}: ${num(data.paid.students)} students, ${naira(data.paid.amount)}.` : ""}</div>
         <div className="mt-2"><GstGapsNote gaps={data?.gaps} session={session} office={null} may={false} /></div>
         {st ? (
           <div className="mt-2">
@@ -177,10 +178,11 @@ export function GstFeePanel({ session, data, faculties, programmes, may }: {
         {!general && rules.length === 0 ? <Note kind="info" title={`No GST fee for ${session}`}>Until it is stated nothing is owed and nothing is locked.</Note> : null}
         {may ? (
           <>
+            {cce.warn ? <Note kind="bad" title={cce.warn.title}>{cce.warn.body}</Note> : null}
             <div className="grid grid--4 mt-2">
               <Field id="gf-amount" label="GST fee (₦)" required><input id="gf-amount" type="number" min={0} step="0.01" className="ctl tnum" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="10000" /></Field>
               <Field id="gf-level" label="Level" hint="Blank = every level"><select id="gf-level" className="ctl" value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}><option value="">All levels</option>{[100, 200, 300, 400, 500, 600].map((l) => <option key={l} value={l}>{l} Level</option>)}</select></Field>
-              <Field id="gf-mode" label="Entry mode" hint="Blank = all entrants"><select id="gf-mode" className="ctl" value={form.entryMode} onChange={(e) => setForm({ ...form, entryMode: e.target.value })}><option value="">All entrants</option>{Object.entries(MODE).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+              <Field id="gf-mode" label="Entry mode" hint="Blank = all entrants, CCE included"><select id="gf-mode" className="ctl" value={form.entryMode} onChange={(e) => setForm({ ...form, entryMode: e.target.value })}><option value="">All entrants</option>{Object.entries(MODE).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
               <Field id="gf-from" label="Effective from" hint="Blank = today"><input id="gf-from" type="date" className="ctl" value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} /></Field>
               <Field id="gf-fac" label="Faculty" hint="Blank = every faculty"><select id="gf-fac" className="ctl" value={form.facultyCode} onChange={(e) => setForm({ ...form, facultyCode: e.target.value })}><option value="">All faculties</option>{faculties.map((f) => <option key={f.code} value={f.code}>{f.name}</option>)}</select></Field>
               <Field id="gf-prog" label="Programme" hint="Blank = every programme"><select id="gf-prog" className="ctl" value={form.programmeCode} onChange={(e) => setForm({ ...form, programmeCode: e.target.value })}><option value="">All programmes</option>{programmes.filter((p) => !p.category || p.category === "UNDER GRADUATE").map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</select></Field>

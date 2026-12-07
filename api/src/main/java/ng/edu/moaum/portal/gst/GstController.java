@@ -64,7 +64,7 @@ class GstController {
      *  V691: or those with a GST/EPS course registered while the GST fee is unpaid (finance.gst_registered_unpaid) */
     private static final Set<String> ELIGIBILITY = Set.of("ALL", "REQUIRED", "CARRYOVER", "COMPLETED", "NOT_APPLICABLE", "REVIEW", "UNPAID_REGISTERED");
     private static final Set<String> STATUSES = Set.of("ACTIVE", "PROBATION", "ADMITTED");
-    private static final Set<String> MODES = Set.of("UTME", "DIRECT_ENTRY", "TRANSFER", "JUPEB", "SANDWICH");
+    private static final Set<String> MODES = Set.of("UTME", "DIRECT_ENTRY", "TRANSFER", "JUPEB", "SANDWICH", "CCE");   // V805: CCE too
 
     private final JdbcClient jdbc;
     private final GstPopulationKeeper population;
@@ -106,6 +106,8 @@ class GstController {
         out.put("session", s);
         out.put("keptAt", kept);   // V577: the population as last worked out
         out.put("sessions", jdbc.sql("SELECT name, state FROM policy.academic_session ORDER BY name DESC").query().listOfRows());
+        // V805: the session the Centre for Continuing Education stands in, whose GST fee its students pay
+        out.put("cceSession", jdbc.sql("SELECT policy.route_session('CCE') AS s").query().singleRow().get("s"));
         out.put("setting", setting());
         out.put("rules", rules(s, false));
         out.put("history", rules(s, true));
@@ -122,6 +124,10 @@ class GstController {
                        count(*) FILTER (WHERE p.required AND p.pay_state = 'EXEMPT') AS exempt,
                        count(*) FILTER (WHERE p.required AND p.pay_state IN ('NOT_PAID', 'PENDING')) AS owing,
                        count(*) FILTER (WHERE p.required AND p.pay_state = 'NOT_STATED') AS not_stated,
+                       -- V805: of them, the CCE students and the rest (what a rule for all entrants would price besides the CCE students)
+                       count(*) FILTER (WHERE p.required AND p.pay_state = 'NOT_STATED' AND p.entry_mode = 'CCE') AS not_stated_cce,
+                       count(*) FILTER (WHERE p.required AND p.pay_state = 'NOT_STATED' AND p.entry_mode IS DISTINCT FROM 'CCE') AS not_stated_other,
+                       count(*) FILTER (WHERE p.required AND p.entry_mode = 'CCE') AS applicable_cce,
                        count(*) FILTER (WHERE p.review) AS review,
                        coalesce(sum(p.fee - p.paid) FILTER (WHERE p.required AND p.pay_state IN ('NOT_PAID', 'PENDING')), 0) AS outstanding,
                        count(*) FILTER (WHERE p.gst_required) AS gst_required,
@@ -228,7 +234,7 @@ class GstController {
         }
         String mode = blank(body.entryMode()) == null ? null : body.entryMode().trim().toUpperCase().replace(' ', '_');
         if (mode != null && !MODES.contains(mode)) {
-            throw new DomainRuleViolation("GST_FEE_ENTRY_MODE", "An entry mode is UTME, Direct Entry, Transfer, JUPEB or Sandwich, or blank for all.", new DomainRuleViolation.Remedy("Choose one or leave it blank.", "Bursary"));
+            throw new DomainRuleViolation("GST_FEE_ENTRY_MODE", "An entry mode is UTME, Direct Entry, Transfer, JUPEB, Sandwich or CCE, or blank for all.", new DomainRuleViolation.Remedy("Choose one or leave it blank.", "Bursary"));
         }
         AuditContext ctx = AuditContextHolder.required();
         jdbc.sql("SELECT finance.state_gst_fee(:s, :a, :l, :m, :f, :p, :d, :n, :by, :office)")

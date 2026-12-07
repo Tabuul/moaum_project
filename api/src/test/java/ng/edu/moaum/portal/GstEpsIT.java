@@ -122,6 +122,108 @@ class GstEpsIT {
         assertThat(it.anon(HttpMethod.GET, "/api/v1/gst/GST/dashboard?session=" + SESSION, null).getStatusCode().value()).isEqualTo(401);
     }
 
+    /**
+     * V805: a CCE student, in the Centre's session, owes the GST fee for a GST course the Centre runs as its class (a full-time class of
+     * it owes them nothing), pays it on the GST &amp; EPS page, and is priced by the rule the Bursar states for entry mode CCE, which leaves
+     * the full-time student at the general rule; the GST desk counts the CCE student. The Centre's session is set to the test's own for
+     * the test and put back after it, as the CCE tests do.
+     */
+    @Test
+    void aCceStudentOwesTheGstFeeOnTheCentresClassAtTheRuleThatNamesCce() {
+        int n = it.freeDraw(1000, 10000, k -> List.of("MOAUM/ADM/11/" + String.format("%06d", k), "MOAUM/GSC/11/" + k, "ZZGSTCCE" + k));
+        UUID c = UUID.randomUUID();
+        it.db(() -> jdbc.sql("""
+                INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, study_mode,
+                                            entry_session, entry_level, current_level, status, matriculated_at)
+                VALUES (:id, :adm, :mat, :s, 'Invented', :p, 'CCE', 'PART_TIME', :ses, 100, 100, 'ACTIVE', now())
+                """).param("id", c).param("adm", "MOAUM/ADM/11/" + String.format("%06d", n)).param("mat", "MOAUM/GSC/11/" + n)
+                .param("s", "ZZGSTCCE" + n).param("p", PROGRAMME).param("ses", SESSION).update());
+        String cceStudent = TestTokens.token(c, List.of("student"));
+        String academic = ItSupport.token("academic");
+        ResponseEntity<Map> mapped = it.call(academic, HttpMethod.PUT, "/api/v1/cce/session-mapping",
+                Map.of("offset", -1, "override", SESSION, "reason", "integration test: the CCE session " + SESSION));
+        assertThat(mapped.getStatusCode().value()).as(String.valueOf(mapped.getBody())).isEqualTo(200);
+        try {
+            // only a full-time class of the run's GST course: the CCE student does not owe it and is not shown it to pay for (judged by the
+            // run's own course: the courses of earlier runs, kept on the same database by the nightly second pass, are other courses);
+            // the CCE student's own page reads the Centre's session when no session is asked for
+            Map<String, Object> before = it.get(cceStudent, "/api/v1/me/gst").getBody();
+            assertThat(before.get("session")).isEqualTo(SESSION);
+            assertThat(l(before.get("courses"))).as(String.valueOf(before)).anySatisfy(r -> {
+                assertThat(r.get("code")).isEqualTo(gstCode);
+                assertThat(r.get("status")).isEqualTo("NOT_OFFERED");
+                assertThat(r.get("counts")).isEqualTo(false);
+            });
+            assertThat(l(before.get("payable"))).noneSatisfy(p -> assertThat(p.get("course_code")).isEqualTo(gstCode));
+
+            // the Centre runs the GST course as its class: owed on it; no rule stated yet, so counted with no fee stated — among the
+            // CCE students on the fee page, which names the Centre's session, and on the desk
+            UUID centreClass = UUID.randomUUID();
+            it.db(() -> jdbc.sql("INSERT INTO catalogue.offering (id, course_code, session, semester, stream) VALUES (:id, :c, :s, 1, 'CCE')")
+                    .param("id", centreClass).param("c", gstCode).param("s", SESSION).update());
+            Map<String, Object> page = it.get(bursar, "/api/v1/gst/fee?session=" + SESSION + "&refresh=true").getBody();
+            assertThat(page.get("cceSession")).isEqualTo(SESSION);
+            Map<String, Object> standing = m(page.get("standing"));
+            long notStated = ((Number) standing.get("not_stated")).longValue(), notStatedCce = ((Number) standing.get("not_stated_cce")).longValue();
+            assertThat(notStatedCce).as(String.valueOf(standing)).isGreaterThanOrEqualTo(1);
+            assertThat(notStated).isEqualTo(notStatedCce + ((Number) standing.get("not_stated_other")).longValue());
+            assertThat(((Number) standing.get("applicable_cce")).longValue()).isGreaterThanOrEqualTo(notStatedCce);
+            Map<String, Object> unstated = it.get(gst, "/api/v1/gst/GST/students?session=" + SESSION + "&q=ZZGSTCCE" + n).getBody();
+            assertThat(l(unstated.get("rows"))).as(String.valueOf(unstated)).anySatisfy(r -> {
+                assertThat(r.get("student_id")).isEqualTo(c.toString());
+                assertThat(r.get("pay_state")).isEqualTo("NOT_STATED");
+                assertThat(r.get("required")).isEqualTo(true);
+            });
+
+            // the Bursar states a rule for entry mode CCE: the CCE students with no fee stated are priced by it, the rest are not; then the
+            // general rule; a mode that is not an entry mode is refused
+            long notStatedOther = ((Number) standing.get("not_stated_other")).longValue(), applicableCce = ((Number) standing.get("applicable_cce")).longValue();
+            ResponseEntity<Map> cceRule = it.call(bursar, HttpMethod.PUT, "/api/v1/gst/fee", Map.of("session", SESSION, "amount", 7000, "entryMode", "CCE"));
+            assertThat(cceRule.getStatusCode().value()).as(String.valueOf(cceRule.getBody())).isEqualTo(200);
+            assertThat(l(cceRule.getBody().get("rules"))).anySatisfy(r -> {
+                assertThat(r.get("entry_mode")).isEqualTo("CCE");
+                assertThat(new BigDecimal(String.valueOf(r.get("amount")))).isEqualByComparingTo("7000");
+            });
+            Map<String, Object> priced = m(it.get(bursar, "/api/v1/gst/fee?session=" + SESSION + "&refresh=true").getBody().get("standing"));
+            assertThat(((Number) priced.get("not_stated_cce")).longValue()).as(String.valueOf(priced)).isLessThanOrEqualTo(notStatedCce - 1);
+            assertThat(((Number) priced.get("not_stated_other")).longValue()).isEqualTo(notStatedOther);
+            assertThat(((Number) priced.get("applicable_cce")).longValue()).isEqualTo(applicableCce);
+            assertThat(it.call(bursar, HttpMethod.PUT, "/api/v1/gst/fee", Map.of("session", SESSION, "amount", 10000)).getStatusCode().value()).isEqualTo(200);
+            assertThat(it.call(bursar, HttpMethod.PUT, "/api/v1/gst/fee", Map.of("session", SESSION, "amount", 7000, "entryMode", "PART_TIME")).getBody().get("code"))
+                    .isEqualTo("GST_FEE_ENTRY_MODE");
+
+            // owed at the CCE rule on the Centre's class, shown, paid on a reference for that amount
+            Map<String, Object> owed = it.get(cceStudent, "/api/v1/me/gst").getBody();
+            assertThat(l(owed.get("courses"))).as(String.valueOf(owed)).anySatisfy(r -> {
+                assertThat(r.get("code")).isEqualTo(gstCode);
+                assertThat(r.get("status")).isEqualTo("OUTSTANDING");
+                assertThat(r.get("counts")).isEqualTo(true);
+                assertThat(String.valueOf(r.get("offering_id"))).isEqualTo(centreClass.toString());
+            });
+            Map<String, Object> ent = m(owed.get("entitlement"));
+            assertThat(ent.get("state")).as(String.valueOf(owed)).isEqualTo("NOT_PAID");
+            assertThat(ent.get("required")).isEqualTo(true);
+            assertThat(new BigDecimal(String.valueOf(ent.get("fee")))).isEqualByComparingTo("7000");
+            assertThat(l(owed.get("payable"))).anySatisfy(p -> assertThat(p.get("course_code")).isEqualTo(gstCode));
+            ResponseEntity<Map> ref = it.call(cceStudent, HttpMethod.POST, "/api/v1/me/gst/reference", Map.of("session", SESSION));
+            assertThat(ref.getStatusCode().value()).as(String.valueOf(ref.getBody())).isEqualTo(200);
+            String reference = String.valueOf(ref.getBody().get("reference"));
+            assertThat(jdbc.sql("SELECT amount FROM finance.payment_reference WHERE reference = :r").param("r", reference).query(BigDecimal.class).single()).isEqualByComparingTo("7000");
+
+            // the full-time student stays at the general rule; the GST desk counts the CCE student at the CCE rule
+            assertThat(new BigDecimal(String.valueOf(m(myGst().get("entitlement")).get("fee")))).isEqualByComparingTo("10000");
+            Map<String, Object> list = it.get(gst, "/api/v1/gst/GST/students?session=" + SESSION + "&q=ZZGSTCCE" + n + "&refresh=true").getBody();
+            assertThat(l(list.get("rows"))).as(String.valueOf(list)).anySatisfy(r -> {
+                assertThat(r.get("student_id")).isEqualTo(c.toString());
+                assertThat(r.get("entry_mode")).isEqualTo("CCE");
+                assertThat(new BigDecimal(String.valueOf(r.get("fee")))).isEqualByComparingTo("7000");
+                assertThat(r.get("pay_state")).isEqualTo("PENDING");
+            });
+        } finally {
+            it.call(academic, HttpMethod.PUT, "/api/v1/cce/session-mapping", Map.of("offset", -1, "reason", "integration test: back to one session behind"));
+        }
+    }
+
     @Test
     void anUnpaidStudentIsHeldAtGstAndEpsAndFreedByTheOneConfirmedPayment() {
         // nothing stated: nothing to pay, the GST course registers

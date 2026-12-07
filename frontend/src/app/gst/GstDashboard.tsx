@@ -14,7 +14,7 @@ import { Field } from "@/components/proto/blocks";
 import { Donut, GroupBars, HBars, VZ } from "@/components/proto/vz";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import { notifyProblem } from "@/components/proto/Toast";
-import { OFFICE_WORD, QUICK, STAGE_WORD, dayOf, gstQuery, naira, num, pct, type GstDashboardData, type GstFilters, type GstGroup } from "@/lib/gst";
+import { OFFICE_WORD, QUICK, STAGE_WORD, dayOf, gstQuery, gstRuleScope, naira, num, pct, type GstDashboardData, type GstFilters, type GstGroup } from "@/lib/gst";
 import { EXAM_WORD, whenAt, type CbtSummary } from "@/lib/cbt";
 import { GstGapsNote } from "@/components/gst/GstGapsNote";
 
@@ -37,7 +37,8 @@ export function GstDashboard({ data, filters, base, actingOffice, cbt }: { data:
   const t = data.totals;
   const r = data.results;
   const rules = data.fee.rules;
-  const general = rules.find((x) => !x.level && !x.entry_mode && !x.faculty_code && !x.programme_code) ?? rules[0] ?? null;
+  // V805: a fee is named only for the rule that reaches every undergraduate; scoped rules alone (a rule for CCE, say) are listed by scope
+  const general = rules.find((x) => !x.level && !x.entry_mode && !x.faculty_code && !x.programme_code) ?? null;
   const filtered = (["fac", "dept", "prog", "level", "sex", "status", "course", "payment", "registration"] as const).some((k) => f[k]);
   const opts = data.options;
   const departments = opts.departments.filter((d) => !f.fac || d.faculty_code === f.fac);
@@ -124,7 +125,12 @@ export function GstDashboard({ data, filters, base, actingOffice, cbt }: { data:
           Stated by the Bursary{general.stated_by ? ` · ${general.stated_by}` : ""} · effective {dayOf(general.effective_from)}. {data.fee.setting.covers_eps ? "One payment covers GST and EPS." : "EPS is not covered by the GST payment."}
           {data.fee.setting.required_for_gst_eps ? " GST/EPS course registration is held until it is paid." : " Registration is not held on it."}{data.fee.setting.required_for_all ? " The whole registration is held on it." : ""}
         </Note>
-      ) : null}
+      ) : (
+        <Note kind="info" title={`${rules.length} GST fee rule${rules.length === 1 ? "" : "s"} for ${data.session}, none for every undergraduate`}>
+          {rules.map((x) => `${gstRuleScope(x)}: ${naira(x.amount)}`).join(" · ")}. A student no rule reaches has no fee stated, owes nothing and is not held.
+          {data.fee.setting.required_for_gst_eps ? " For a student a rule reaches, GST/EPS course registration is held until it is paid." : " Registration is not held on it."}{data.fee.setting.required_for_all ? " The whole registration is held on it." : ""}
+        </Note>
+      )}
       <GstGapsNote gaps={data.gaps} session={data.session} office={o} may={actingOffice === o.toLowerCase() || actingOffice === "super"} />
       {data.reach && (!data.reach.length || data.reach.some((r) => !r.email && !r.phone)) ? (
         <Note kind="bad" title={data.reach.length ? `${data.reach.filter((r) => !r.email && !r.phone).length} of the ${o} office's ${data.reach.length} holder${data.reach.length === 1 ? "" : "s"} cannot be told of course moves or requests` : `Nobody holds the ${o} office, so nobody is told of course moves or requests`}>

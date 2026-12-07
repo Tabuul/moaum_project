@@ -70,6 +70,13 @@ For each undergraduate in good standing (status ADMITTED, ACTIVE or PROBATION; p
    is required, or EPS is required and the GST payment covers EPS (`finance.gst_setting.covers_eps`). There is no EPS
    fee, as before.
 
+Since V366: the student's own session is the one the level is read from (V733: a College-run programme's student may stand in
+a session of their own; V805: a CCE student stands in the Centre's session, `policy.route_session('CCE')`, or the later session
+they entered in, as the portal stands them, and is read at their level there alone — any other session at the level of their
+registration in it, and a later session they have not registered in owes nothing, not even a carry-over); a course *runs* for a student when it runs on
+their stream — the full-time classes for a full-time student, the Centre's classes for a CCE student (V380 had left CCE
+students out; V805 brings them in: docs/cce.md section P); and a spillover student owes nothing for the programme's courses (V711).
+
 Reason codes (per office): `…_REQUIRED_COURSE_OFFERING`, `…_REQUIRED_CARRYOVER`, `…_REQUIRED_REGISTERED`,
 `…_ALREADY_COMPLETED`, `…_COURSE_NOT_OFFERED`, `…_NOT_APPLICABLE`; and `PROGRAMME_NOT_ELIGIBLE`,
 `STUDENT_NOT_ACTIVE`, `EPS_NOT_COVERED_BY_GST_FEE`. Course status: OUTSTANDING, REGISTERED, COMPLETED, FAILED,
@@ -316,7 +323,8 @@ can register your courses"* who could not pay it. It asked that a student who se
 nearly doubled the engine's rows and its whole-register time (2.5 s to 24 s), and it listed both curricula's sets as owed.
 - `finance.gst_payable_courses(student, session)` gives the GST/EPS courses the registration page shows the student. These
   are the programme's courses at the student's level (whatever the curriculum while the curricula are open), offered in the
-  session in the student's stream and not already passed. It covers undergraduates in good standing, never CCE.
+  session in the student's stream and not already passed. It covers undergraduates in good standing (from V805 the CCE students too, on
+  the Centre's classes: docs/cce.md section P).
 - `finance.new_gst_reference` issues the fee to a student who owes it, or who is shown such a course.
 - `finance.renew_reference` renews an expired GST reference on the same terms.
 - `registration.gst_gate` holds such a course, not yet owed, until the fee is paid. The student is asked to pay at the course

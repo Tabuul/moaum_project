@@ -196,9 +196,9 @@ attendance screen for full-time classes keeps `registration.attendance`.
 
 **Fees.** An uploaded fee structure replaces only the lines of its own kind (`finance.import_fee_structure`): a CCE structure the
 CCE lines, a full-time structure every other line; the Bursar's page states CCE lines (entry mode CCE), filters full-time and CCE
-lines, uploads a cross-tab as the CCE structure, and clears one kind (`?kind=CCE|FULL_TIME`). The GST/EPS fee is the full-time
-students' (`finance.gst_eps_rows`, `gst_population`, the GST runs read full-time classes only); a CCE student's GST and EPS
-courses are registered without it. The student's dashboard and registration screen say when the CCE fees are not yet stated.
+lines, uploads a cross-tab as the CCE structure, and clears one kind (`?kind=CCE|FULL_TIME`). Until V805 the GST/EPS fee was the
+full-time students' (`finance.gst_eps_rows`, `gst_population`, the GST runs read full-time classes only) and a CCE student's GST and
+EPS courses were registered without it; from V805 a CCE student owes and pays it as every undergraduate does (section P). The student's dashboard and registration screen say when the CCE fees are not yet stated.
 
 **Screens.** The CCE desk: `/cce/calendar` (and the course load), `/cce/classes`, `/cce/timetable`, `/cce/registrations`,
 `/cce/attendance`, `/cce/school-fees` (the Bursar's too); a lecturer's `/cce/teaching` (CCE Evening Classes: the classes, the
@@ -222,8 +222,8 @@ reason of `SESSION_ARCHIVE_REFUSED`.
 registration, as every other; the Centre allocates the lecturers of its classes; a CCE class's register lists the students whose
 registration is submitted, approved or locked (so the first lectures are marked before approval); the CCE calendar and the
 attendance policy are the Centre's or the Academic Office's, the CCE course load the Academic Office's; no minimum attendance
-and no CCE course load are invented; the four evening periods are seeded as editable data; the GST/EPS fee does not reach a
-CCE student (the Bursary states any such charge as a CCE line).
+and no CCE course load are invented; the four evening periods are seeded as editable data; the GST/EPS fee did not reach a
+CCE student (the Bursary was to state any such charge as a CCE line) — reversed by V805 on the owner's word (section P).
 
 **Kept apart on purpose until phase 2b.** Examination sessions, the score sheets they release, CBT offerings and the
 allocation's automatic sheet stay on full-time classes (`stream = 'REGULAR'`); results of CCE classes, CBT for CCE, cohort
@@ -517,11 +517,75 @@ route** (`ref.programme_route`), which a programme whose students were merely up
   differ from it, and the level desk shows both — check the level there when a list looks like the wrong year's.
 - **Left out, said.** ICT Support's read-only view and the Registry's late-registration desk never open classes: until the student first reads their own
   registration page (or the Centre presses *Open the classes*) they show an open gate and an empty list for a CCE student, and for a semester the Centre
-  has closed on its calendar no page opens anything — ask the Centre to open its classes. A GST or EPS course the student has already passed is not hidden from a CCE student's list as it is from a full-time one (the
-  GST/EPS fee, and the reading that hides a passed course, are the full-time students'; `add by code` still refuses it); the Summer semester and the
+  has closed on its calendar no page opens anything — ask the Centre to open its classes. A GST or EPS course the student has already passed was not hidden from a CCE student's list as it is from a full-time one (the
+  GST/EPS fee, and the reading that hides a passed course, were the full-time students'; `add by code` still refused it) — from V805 it is hidden alike (section P); the Summer semester and the
   SIWES fee remain as V756 and V777 left them for the Centre's students.
 
 **Tests.** check.sql — the V794 block (six properties: the closed CCE session and a programme on no route; the calendar and the window; "classes … are
 set up" only where none can open, the Centre's session; the full-time student as before; the Centre's button; the functions carrying the change) with the
 new functions broken in turn (the carry-over leg of the shared reading is pinned by its text here and by the carry-over integration tests), and the V380 property's gate expectation moved (the semester open and the student's classes able to open: the gate is open);
 `CceOwnClassesIT` (the whole of it through the API in a CCE session the undergraduate calendar has closed).
+
+## P. The GST fee reaches CCE students (V805)
+
+**Asked.** The owner's word of 7 December 2026, "GST PAYMENT SHOULD INCLUDE CCE PROGRAMME TOO", with a screenshot of the Bursar's GST
+fee rule (*State the GST fee for 2024/2025*; the entry modes All entrants, UTME, Direct Entry, Transfer, JUPEB and Sandwich, no CCE).
+V380 had left the Centre's students out of the GST/EPS fee on purpose (section F); V805 brings them in.
+
+**Now.**
+- **Owed as by everyone.** A CCE student owes the GST fee for the GST/EPS courses of their programme at their level, their GST/EPS
+  carry-overs and the GST/EPS courses they register, exactly as a full-time undergraduate in good standing (`finance.gst_eps_rows`): a
+  course passed before is not owed, a student in spillover owes nothing for the programme's courses, and one shown on the registration
+  page or added as a carry-over is paid for first (`gst_payable_courses`, `gst_carry_payable`). The 400 Level exception of V645 (a final-year
+  student who owes only for a lower-level GST course registers the rest unpaid) holds for them too (`registration.gst_history_only`).
+- **On the Centre's classes.** A course is offered to a CCE student when the session runs it as a class of the Centre (stream CCE), the
+  classes a CCE student registers on; a full-time class of it owes them nothing, and a class of the Centre owes a full-time student
+  nothing. The Centre's classes open as the student reads the registration page or the Centre presses *Open the classes* (section O), so a
+  CCE student is first asked for the fee there.
+- **In the Centre's session.** A CCE student stands in the Centre's session (`policy.route_session('CCE')`, one behind the University's
+  by default) — or in the later session they entered in, as the portal stands them (`StudentPortalService.sessionOf`) — so the fee they
+  owe and pay is the one stated for that session, read at their level on the record. Any other session is read at the level of their
+  registration there, as a past session is read for everyone: the Centre may open its classes a session ahead (the University's own,
+  where a general rule usually stands), and a CCE student owes nothing there until registering in it — not even a carry-over the Centre
+  runs there.
+- **The fee.** The most specific live rule of the session prices a CCE student, as everyone. The Bursar states the Centre's fee on *Fee
+  Setup → GST fee* for the Centre's session with **entry mode CCE** (now offered; `finance.gst_fee` and `finance.state_gst_fee` accept it):
+  such a rule reaches no full-time student. A rule with no entry mode (*Every undergraduate*) prices CCE students too, and, stated for the
+  Centre's session, it also prices every full-time student who owes GST in that session (their registrations of it), as it always did —
+  so the panel names the Centre's session and, on it (when it is not the University's current one), warns before such a rule with how many
+  full-time students owing GST there have no fee stated (once a rule for CCE is in effect, it says the CCE students stay at it). The
+  Bursar's panel and the GST/EPS desk name a fee for the session only when a rule reaches every undergraduate; with scoped rules alone (a
+  rule for CCE, say) they list the rules by scope. As for every entry mode, a level, faculty or programme rule outranks an entry-mode
+  rule: to price CCE students of one level apart, state a rule for that level with entry mode CCE. With no rule for the Centre's session
+  nothing is owed and nothing is held (*No GST fee stated*), as for everyone.
+- **What follows.** The registration gate (the GST/EPS course, and every course where the Bursary requires the fee for the whole
+  registration), the GST & EPS page and its reference, the GST & EPS examination permit, the CBT and the GST/EPS desk's students
+  (`gst_population`) all read the same answer, so a CCE student is held, asked, counted and freed by the one payment as a full-time student
+  is. A GST or EPS course the student has passed is hidden from their registration list as from a full-time one's. The desk is read a
+  session at a time: choose the Centre's session there to see the CCE students' fee.
+- **Left to the full-time classes.** The GST/EPS desk's course table (`finance.gst_course_stats`) and its note of courses *not opened*
+  (`catalogue.gst_offering_gaps`) read the full-time classes, as they always did — the Centre's classes stay on the CCE desk, with their
+  lecturers and sheets (section F). The note now says a course not opened is one its *full-time* students owe nothing for.
+- **What stands.** No payment is moved and no entry is taken off. A CCE student's registration already approved stands. One still
+  submitted is approved as it stands where the Head of Department approves; under automatic approval (V491 set the Centre's session to it)
+  it is approved only when it passes every rule, so one carrying an unpaid GST/EPS course is kept for review with GST_PAYMENT_REQUIRED
+  when it is judged again (*Judge the waiting registrations now*, *Validate again*, the switch to automatic) until the fee is paid, as a
+  full-time student's is (docs/course-registration-approval.md).
+  An unpaid GST/EPS course on a registration is owed, holds the GST & EPS examination permit and shows on the desk's *registered, not paid*
+  list (V690, V691). A draft is gated again whenever it is saved (a removal included) or submitted, as everyone's. The desk's kept
+  population is marked out of date by the migration, so its next read counts the CCE students.
+- **No CCE line doubles it.** The GST fee is paid on GST & EPS; a CCE school-fee line that carried a GST item would charge it twice, so the
+  Bursary ends any such line.
+
+**Tests.** check.sql — the V805 block (one property: the general rule then the CCE rule; an unknown mode refused; a full-time class alone
+owes the CCE student nothing and a Centre's class alone owes the full-time student nothing; owed, held at the GST course and at every course,
+shown, offered as a carry-over a level above, issued the CCE rule's amount and freed once paid; the desk at the CCE rule; in the Centre's
+session behind the University's, read at the student's level, as a full-time student of a session of their own (V733) is; in the session
+after it, owing nothing until registered there, a carry-over included, and owing it once registered; an entrant of that later session
+standing in it; the 400 Level exception, with the Centre's session behind and ahead of the University's, in the session after it, and
+reading the level of a registration in a session not the student's own (drafted at 300, the record at 400); in spillover owing nothing),
+broken in turn by 18 altered copies of the edits, every one failing it; the V380 property's GST expectation restated;
+`GstEpsIT.aCceStudentOwesTheGstFeeOnTheCentresClassAtTheRuleThatNamesCce` (the Centre's session set to the test's own and put back; the CCE
+rule through the API; the fee page's Centre's session and its counts of the CCE students and the rest with no fee stated, before and after
+the rule for CCE; the CCE student's own GST & EPS page opening on the Centre's session, the course owed on the Centre's class, the reference
+and the desk row; run twice on one database); `lib/gst-cce.test.ts` (the panel's words, a rule for CCE in effect, the scope words).

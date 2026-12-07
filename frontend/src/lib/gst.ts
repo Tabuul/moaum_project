@@ -41,10 +41,14 @@ export interface GstGap { course_code: string; title: string; level: number; sem
 /** V366: the Bursary's standing for a session — who owes the fee because a GST/EPS course requires it, who does not */
 export interface GstStanding {
   undergraduates: number; applicable: number; not_applicable: number; paid: number; exempt: number; owing: number; not_stated: number; review: number; outstanding: number;
+  /** V805: of not_stated, the CCE students and the rest; the CCE students the fee concerns */
+  not_stated_cce?: number; not_stated_other?: number; applicable_cce?: number;
   gst_required: number; eps_required: number; carryover: number;
 }
 export interface GstFeePage {
   session: string; sessions: { name: string; state: string }[]; setting: GstSetting; rules: GstFeeRule[]; history: GstFeeRule[]; paid: { students: number; amount: number };
+  /** V805: the session the Centre for Continuing Education stands in (policy.route_session('CCE')) */
+  cceSession?: string | null;
   standing?: GstStanding;
   gaps?: GstGap[];
 }
@@ -224,4 +228,52 @@ export const dayOf = (iso: string | null | undefined) => (iso ? new Date(iso).to
 /** V577: the refresh asked for in the address (KeptAt's Refresh), passed on to the API; read on the server */
 export function refreshParam(p: Record<string, string | string[] | undefined>): string {
   return p.refresh === "1" ? "&refresh=true" : "";
+}
+
+/** V314: the words for a GST fee rule's entry mode, and a rule's scope as the panel and the desk show it (V805: CCE among the modes) */
+export const GST_ENTRY_MODE_WORD: Record<string, string> = { UTME: "UTME", DIRECT_ENTRY: "Direct Entry", TRANSFER: "Transfer", JUPEB: "JUPEB", SANDWICH: "Sandwich", CCE: "CCE" };
+export function gstRuleScope(r: Pick<GstFeeRule, "programme" | "faculty" | "level" | "entry_mode">): string {
+  return [r.programme ? `Programme: ${r.programme}` : null, r.faculty ? `Faculty: ${r.faculty}` : null, r.level ? `${r.level} Level` : null,
+          r.entry_mode ? GST_ENTRY_MODE_WORD[r.entry_mode] ?? r.entry_mode : null].filter(Boolean).join(" · ") || "Every undergraduate";
+}
+
+/** V805: whether a rule for entry mode CCE alone (no level, faculty or programme) prices the CCE students today: live and in effect */
+export function cceRuleLiveOf(rules: Pick<GstFeeRule, "entry_mode" | "level" | "faculty_code" | "programme_code" | "effective_from">[], today: string): boolean {
+  return rules.some((r) => r.entry_mode === "CCE" && !r.level && !r.faculty_code && !r.programme_code && String(r.effective_from ?? "").slice(0, 10) <= today);
+}
+
+/** V805: what the GST fee panel says about the Centre for Continuing Education. A CCE student owes the fee of the session they stand in —
+ *  the Centre's (`cceSession`), or the later session they entered in; a rule for entry mode CCE prices them alone, while a rule with no
+ *  entry mode, level, faculty or programme stated for the Centre's session reaches them (unless a rule for CCE is in effect, `cceRuleLive`)
+ *  and also the full-time students who owe GST in it — so, on that session when it is not the University's current one (the Centre one
+ *  behind by default), the Bursar is warned before stating one, with how many full-time students owing GST there have no fee stated. */
+export function cceFeeWords(session: string, cceSession: string | null | undefined, currentSession: string | null | undefined,
+                            standing?: Pick<GstStanding, "not_stated_cce" | "not_stated_other"> | null,
+                            cceRuleLive = false): { line: string; warn: { title: string; body: string } | null } {
+  const where = cceSession
+    ? `the session the Centre for Continuing Education is in (${cceSession}), or the later session they entered in`
+    : "the session the Centre for Continuing Education is in, or the later session they entered in";
+  const line = cceRuleLive
+    ? `CCE students owe it too, for ${where}: here at the rule for entry mode CCE; a rule for all entrants prices the full-time students who owe GST in ${session}, and a level, faculty or programme rule outranks the CCE rule.`
+    : cceSession
+      ? `CCE students owe it too, for ${where}: a rule for entry mode CCE prices them alone; a rule for all entrants of ${cceSession} reaches them and also the full-time students who owe GST in ${cceSession}.`
+      : `CCE students owe it too, for ${where}: a rule for entry mode CCE prices them alone.`;
+  if (!cceSession || session !== cceSession || session === currentSession) return { line, warn: null };
+  const other = Number(standing?.not_stated_other ?? 0);
+  const cce = Number(standing?.not_stated_cce ?? 0);
+  const fullTime = standing
+    ? ` (${other.toLocaleString("en-NG")} full-time student${other === 1 ? "" : "s"} owing GST in ${session} ${other === 1 ? "has" : "have"} no fee stated`
+    : "";
+  const title = `${session} is the session of the Centre for Continuing Education`;
+  if (cceRuleLive) {
+    return { line, warn: { title, body: `A rule stated for ${session} with no entry mode, level, faculty or programme prices the full-time students who owe GST in ${session}${fullTime ? fullTime + ")" : ""}; the CCE students stay at the rule for entry mode CCE, which a level, faculty or programme rule would outrank.` } };
+  }
+  const counted = standing ? `${fullTime}, beside ${cce.toLocaleString("en-NG")} CCE student${cce === 1 ? "" : "s"})` : "";
+  return {
+    line,
+    warn: {
+      title,
+      body: `A rule stated for ${session} with no entry mode prices the CCE students and also the full-time students who owe GST in ${session}${counted}. To charge the CCE students alone, choose entry mode CCE.`,
+    },
+  };
 }
