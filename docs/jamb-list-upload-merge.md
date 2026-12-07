@@ -35,7 +35,12 @@ Each candidate in a chunk is read against the session's live list first (`CapsIn
   Academic Office recommends the correction, the Registrar's office approves it). From V757 (13 November 2026) that finding no
   longer holds the commit: the list commits, the batch records how many admitted candidates were left to correct
   (`caps_batch.committed_admitted_left`), the screen names them after the commit, and the finding stays on the reconciliation
-  until each is corrected. Committing changes no candidate's programme. The other findings (an admission JAMB did not approve, a
+  until each is corrected. The named candidates can be downloaded from the note above their table, **Excel** (every candidate on the list,
+  not the page of ten, as a workbook headed with the University's letterhead, the session, the total and how many corrections await
+  approval) or **PDF** (landscape, the same columns across as many pages as it takes, "Page X of Y"): JAMB number, candidate, the
+  programme offered, the programme CAPS now says with its code, and whether a correction awaits approval. The PDF is drawn by
+  `/admissions/caps/to-correct/pdf?session=` from the API's admitted-to-correct reconciliation (held to the office's scope), and both
+  downloads are recorded on the export log. Committing changes no candidate's programme. The other findings (an admission JAMB did not approve, a
   candidate JAMB moved who has not followed yet, a course code the University does not run, a Direct Entry candidate at the
   wrong level) still refuse the commit.
 - **Batch counts.** Each batch keeps `rows_updated` and `rows_unchanged`; `rows_added` is the rows it put on the list. The upload

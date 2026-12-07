@@ -16,6 +16,9 @@ import { notify , notifyProblem } from "@/components/proto/Toast";
 import { useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { xlsxRows } from "@/lib/xlsx";
+import { brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
+import { formatDocDateTime } from "@/lib/document/institution";
+import { TO_CORRECT_HEAD, toCorrectFileName, toCorrectHeading, toCorrectLine, type AdmittedToCorrect } from "@/lib/caps-to-correct";
 import { CAPS_DEMO } from "@/lib/caps-demo";
 import {
   blockingFindings,
@@ -126,12 +129,8 @@ function esc(s: string | null | undefined): string {
   return s ?? "";
 }
 
-/** V757: an admitted candidate whose course JAMB changed after the offer — left as offered, corrected on Programme Changes */
-export interface AdmittedToCorrect {
-  jamb_reg_no: string; name: string; offered: string; caps: string; caps_code: string;
-  /** an admission correction is recommended and awaits the Registrar's office */
-  correction_pending: boolean;
-}
+/** V757: an admitted candidate whose course JAMB changed after the offer — left as offered, corrected on Programme Changes (lib/caps-to-correct) */
+export type { AdmittedToCorrect };
 
 export function CapsIntake({
   session,
@@ -376,6 +375,34 @@ export function CapsIntake({
       }
     } finally {
       setFollowing(false);
+    }
+  }
+  /* the admitted candidates whose course JAMB changed, as a branded workbook (all of them, not the page of ten) or a PDF the server draws */
+  const [exporting, setExporting] = useState<"XLSX" | "PDF" | null>(null);
+  async function downloadToCorrect(format: "XLSX" | "PDF") {
+    if (exporting) return;
+    setExporting(format);
+    try {
+      if (format === "XLSX") {
+        const h = toCorrectHeading(session, admittedToCorrect, null, formatDocDateTime(new Date()));
+        const blob = await brandedXlsx(h.title, TO_CORRECT_HEAD, admittedToCorrect.map(toCorrectLine),
+          { sheetName: "Course changed after offer", serial: docSerial("ATC"), sub: h.sub, meta: h.meta });
+        downloadBlob(blob, toCorrectFileName(session, "xlsx"));
+        notify(`${admittedToCorrect.length.toLocaleString()} candidate${admittedToCorrect.length === 1 ? "" : "s"} downloaded as Excel`);
+      } else {
+        const r = await fetch(`/admissions/caps/to-correct/pdf?session=${encodeURIComponent(session)}`, { cache: "no-store" });
+        if (!r.ok) {
+          const j = await r.json().catch(() => null);
+          notifyProblem(j ?? { status: r.status, title: r.statusText });
+          return;
+        }
+        downloadBlob(await r.blob(), toCorrectFileName(session, "pdf"));
+        notify("The list downloaded as PDF");
+      }
+    } catch {
+      notifyProblem({ status: 0, title: "The download could not be prepared. Check the connection and try again." });
+    } finally {
+      setExporting(null);
     }
   }
   const undecided = reconciliation.find((x) => x.finding.endsWith("not yet decided"));
@@ -848,7 +875,13 @@ export function CapsIntake({
         {admittedToCorrect.length ? (
           <>
             <Note kind="info" title={`${admittedToCorrect.length.toLocaleString()} admitted candidate${admittedToCorrect.length === 1 ? "" : "s"} whose course JAMB changed after the offer`}
-              action={<LinkBtn kind="secondary" href={`/admissions/programme-changes?session=${encodeURIComponent(session)}`}>Programme Changes</LinkBtn>}>
+              action={<span className="row row--inline row--tight">
+                <Btn kind="secondary" size="sm" busy={exporting === "XLSX"} busyLabel="Preparing Excel…" disabled={!!exporting} onClick={() => void downloadToCorrect("XLSX")}
+                  title="Every candidate on this list, as an Excel workbook">Excel</Btn>
+                <Btn kind="secondary" size="sm" busy={exporting === "PDF"} busyLabel="Preparing PDF…" disabled={!!exporting} onClick={() => void downloadToCorrect("PDF")}
+                  title="Every candidate on this list, as a PDF">PDF</Btn>
+                <LinkBtn kind="secondary" href={`/admissions/programme-changes?session=${encodeURIComponent(session)}`}>Programme Changes</LinkBtn>
+              </span>}>
               They keep the programme offered until the admission is corrected: the Academic Office recommends the correction on Programme Changes and the
               Registrar&rsquo;s office approves it. They do not hold the list&rsquo;s commit.
             </Note>
