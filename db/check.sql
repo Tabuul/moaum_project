@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1181
+\set EXPECTED 1190
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -24586,7 +24586,7 @@ BEGIN
         same := split_part(finance.payment_reallocation_check((SELECT id FROM finance.payment_reference WHERE reference = p0), 'SCHOOL_FEES', S, NULL)->'refusals'->>0, ':', 1);
         not_verified := split_part(finance.payment_reallocation_check((SELECT id FROM finance.payment_reference WHERE reference = pend), 'SCHOOL_FEES', S, NULL)->'refusals'->>0, ':', 1);
         refunded := split_part(finance.payment_reallocation_check((SELECT id FROM finance.payment_reference WHERE reference = refd), 'SCHOOL_FEES', S, NULL)->'refusals'->>0, ':', 1);
-        unsupported := split_part(finance.payment_reallocation_check(tpay, 'HOSTEL_FEE', S, NULL)->'refusals'->>0, ':', 1);
+        unsupported := split_part(finance.payment_reallocation_check(tpay, 'WALLET_TOP_UP', S, NULL)->'refusals'->>0, ':', 1);   -- V809: every other purpose is a destination
         unknown_ses := split_part(finance.payment_reallocation_check(tpay, 'SCHOOL_FEES', '2999/3000', NULL)->'refusals'->>0, ':', 1);
         gst_short := split_part(finance.payment_reallocation_check((SELECT id FROM finance.payment_reference WHERE reference = small), 'GST_FEE', S, NULL)->'refusals'->>0, ':', 1);
         def_short := split_part(finance.payment_reallocation_check((SELECT id FROM finance.payment_reference WHERE reference = small), 'DEFERMENT_FEE', S, NULL)->'refusals'->>0, ':', 1);
@@ -56572,6 +56572,337 @@ BEGIN
                fee_gen_cce, r_mode, r_bad, mode_kept, fee_cce, fee_ft, a_cce, a_ft, req_a, pay_a, b_cce, b_ft, b_off_cce, b_off_ft,
                ent_b.required, ent_b.state, ent_b.fee, gate_gst, gate_core, payable, carry2, ref1, ref_amt, paid_gate_gst, paid_gate_core, paid_state,
                pop_cce, pop_ft, old_cce, old_ft, old_ftm, next_none, next_req, next_reg, next4_none, next4_hist, next4_reg, next4_hist_reg, next4_core, ent5_o, ent5_c, hist4, hist_only, hist_core, hist_ahead, lv6, lv6_hist, lv6_core, lv7, lv7_hist, lv7_core, old_spill));
+END $$;
+
+-- ── V809. Payment reallocation & correction: every purpose a destination, and the GST, deferment and transfer payments movable. The
+-- University's word of 7 December 2026: "allow bursar to change any payment … from gst to siwes, from inter-department transfer to another
+-- purpose, from deferment to another purpose, activate all the options". Before V809 only School fees, the GST fee and the Deferment fee
+-- were destinations, and a GST payment the Bursary had decided, the fee of a deferment request already made and the fee of a transfer
+-- application that stands were refused (REALLOC_LINKED). The block undoes its own writes.
+CREATE OR REPLACE FUNCTION pg_temp.k809_pay(p_st uuid, p_s text, p_amt numeric, p_purpose text) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE r text;
+BEGIN
+    r := finance.new_purpose_reference(p_st, p_s, p_amt, p_purpose);
+    PERFORM finance.confirm_payment(r, 'BANK_BRANCH', 'teller for check V809');
+    RETURN (SELECT id FROM finance.payment_reference WHERE reference = r);
+END $f$;
+-- initiated by the Students Account Officer, decided by a Bursar officer (the second): the id of the correction and what the decision returned
+CREATE OR REPLACE FUNCTION pg_temp.k809_move(p_pay uuid, p_code text, p_s text, p_sem int, p_o1 uuid, p_o2 uuid) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE x uuid; d jsonb;
+BEGIN
+    PERFORM set_config('moaum.actor_id', p_o1::text, true);
+    PERFORM set_config('moaum.actor_office', 'studentaccounts', true);
+    x := finance.initiate_payment_reallocation(p_pay, p_code, p_s, p_sem, 'WRONG_PURPOSE', 'The student paid under the wrong purpose, as the teller shows', 'Teller 809', true);
+    PERFORM set_config('moaum.actor_id', p_o2::text, true);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    d := finance.decide_payment_reallocation(x, 'APPROVE', NULL, true);
+    RETURN d || jsonb_build_object('x', x);
+END $f$;
+-- the reversal: the Bursar initiates, the other Bursar officer decides
+CREATE OR REPLACE FUNCTION pg_temp.k809_back(p_x uuid, p_o2 uuid, p_o3 uuid) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE rv uuid;
+BEGIN
+    PERFORM set_config('moaum.actor_id', p_o2::text, true);
+    PERFORM set_config('moaum.actor_office', 'bursar', true);
+    rv := finance.initiate_payment_reallocation(NULL, NULL, NULL, NULL, 'OTHER', 'The correction was made on the wrong payment; taken back', NULL, true, p_x);
+    PERFORM set_config('moaum.actor_id', p_o3::text, true);
+    RETURN finance.decide_payment_reallocation(rv, 'APPROVE', NULL, true);
+END $f$;
+CREATE OR REPLACE FUNCTION pg_temp.k809_student(p_n int, p_s text, p_prog text) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE id uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at)
+    VALUES (id, 'MOAUM/ADM/00/99' || (8090 + p_n), 'MOAUM/CHK/00/' || (8090 + p_n), 'CHECKV809', 'Realloc ' || p_n, p_prog, 'UTME', p_s, 100, 100, 'ACTIVE', now());
+    RETURN id;
+END $f$;
+CREATE OR REPLACE FUNCTION pg_temp.k809_keys(m jsonb, pat text) RETURNS text LANGUAGE sql AS $f$
+    SELECT coalesce(string_agg(k || '=' || left(v::text, 120), ' | ' ORDER BY k), '') FROM jsonb_each(m) e(k, v) WHERE k ~ pat
+$f$;
+DO $$
+DECLARE S text := '2651/2652'; S2 text := '2652/2653'; prog text; prog2 text; dept text; msg text;
+        o1 uuid := gen_random_uuid(); o2 uuid := gen_random_uuid(); o3 uuid := gen_random_uuid();
+        st uuid; st2 uuid; st3 uuid; st4 uuid; st5 uuid; st6 uuid; st7 uuid; st8 uuid; st9 uuid;
+        m jsonb := '{}'::jsonb; p uuid; p2 uuid; p3 uuid; r jsonb; r2 jsonb; chk jsonb; chk2 jsonb; x text; app uuid; app2 uuid; app3 uuid; req uuid; imp uuid; lgp uuid;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.reason', 'check V809', true);
+        PERFORM set_config('moaum.actor_id', o2::text, true);
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES
+            (o1, 'CHK-V809-1', 'CHECKV809', 'Accounts'), (o2, 'CHK-V809-2', 'CHECKV809', 'Bursar'), (o3, 'CHK-V809-3', 'CHECKV809', 'Deputy');
+        PERFORM assessment.ensure_session(S);
+        PERFORM assessment.ensure_session(S2);
+        INSERT INTO policy.semester (id, session, number) SELECT gen_random_uuid(), y.s, n FROM (VALUES (S), (S2)) y(s), generate_series(1, 2) n
+         WHERE NOT EXISTS (SELECT 1 FROM policy.semester q WHERE q.session = y.s AND q.number = n);
+        SELECT code, dept_code INTO prog, dept FROM ref.programme WHERE category = 'UNDER GRADUATE' AND NOT coalesce(archived, false) ORDER BY code LIMIT 1;
+        SELECT code INTO prog2 FROM ref.programme WHERE category = 'UNDER GRADUATE' AND NOT coalesce(archived, false) AND code <> prog ORDER BY code LIMIT 1;
+        st := pg_temp.k809_student(1, S, prog);  st2 := pg_temp.k809_student(2, S, prog); st3 := pg_temp.k809_student(3, S, prog);
+        st4 := pg_temp.k809_student(4, S, prog); st5 := pg_temp.k809_student(5, S, prog); st6 := pg_temp.k809_student(6, S, prog);
+        st7 := pg_temp.k809_student(7, S, prog); st8 := pg_temp.k809_student(8, S, prog); st9 := pg_temp.k809_student(9, S, prog);
+        INSERT INTO finance.fee_schedule (session, item, amount, level, programme_code) VALUES
+            (S, 'School fees (check V809)', 180000, 100, prog), (S2, 'School fees (check V809)', 200000, 100, prog);
+        -- the session's GST course, owed by the students; the GST fee stated; the SIWES registration fee published for the session
+        INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES ('GST 809', 'Check Communication', 2, 1, 100, dept, 'GST', 'LIVE');
+        INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES ('GST 809', prog, 100, 'GST');
+        INSERT INTO catalogue.offering (id, course_code, session, semester) VALUES (gen_random_uuid(), 'GST 809', S, 1);
+        PERFORM finance.state_gst_fee(S, 4000, NULL, NULL, NULL, NULL, NULL, 'check', gen_random_uuid(), 'bursar');
+        INSERT INTO finance.siwes_fee (session, amount, state, note, stated_by, stated_office, published_by, published_office, published_at)
+        VALUES (S, 4000, 'PUBLISHED', 'check V809', o2, 'bursar', o2, 'bursar', now());
+
+        -- ═══ (1) the destinations: every purpose that has a label but the wallet top-up; the label of each reads back as that purpose ═══
+        INSERT INTO finance.payment_purpose (code, label, gl_account, ord, active) VALUES ('ZZ_NEW_PURPOSE', 'Zz check purpose', '4090', 990, true);   -- added by the Bursary, no label yet
+        SELECT m || jsonb_build_object('n_dest', count(*), 'n_off', count(*) FILTER (WHERE NOT supported), 'off', string_agg(code, ',' ORDER BY code) FILTER (WHERE NOT supported))
+          INTO m FROM finance.reallocation_destinations();
+        m := m || jsonb_build_object('round_trip', (SELECT coalesce(string_agg(d.code || '→' || finance.purpose_code_of(finance.reallocation_purpose_text(d.code, S, NULL)), ',' ORDER BY d.code), '')
+                                                       FROM finance.reallocation_destinations() d
+                                                      WHERE d.supported AND finance.purpose_code_of(finance.reallocation_purpose_text(d.code, S, NULL)) <> d.code));
+        p := pg_temp.k809_pay(st, S, 1000, 'Other check V809 small');
+        m := m || jsonb_build_object('wallet', split_part(finance.payment_reallocation_check(p, 'WALLET_TOP_UP', S, NULL)->'refusals'->>0, ':', 1),
+                                     'no_label', split_part(finance.payment_reallocation_check(p, 'ZZ_NEW_PURPOSE', S, NULL)->'refusals'->>0, ':', 1));
+
+        -- ═══ (2) SIWES: the fee published, paid in one, one payment for the session; the payment stands as a SIWES payment; reversed ═══
+        m := m || jsonb_build_object('short', split_part(finance.payment_reallocation_check(p, 'SIWES_FEE', S, NULL)->'refusals'->>0, ':', 1));
+        p2 := pg_temp.k809_pay(st, S, 4000, 'Other check V809 siwes');
+        m := m || jsonb_build_object('not_stated', split_part(finance.payment_reallocation_check(p2, 'SIWES_FEE', S2, NULL)->'refusals'->>0, ':', 1));
+        chk := finance.payment_reallocation_check(p2, 'SIWES_FEE', S, NULL);
+        r := pg_temp.k809_move(p2, 'SIWES_FEE', S, NULL, o1, o2);
+        m := m || jsonb_build_object('siwes_ok', chk->>'ok', 'siwes_outcome', chk->'destination'->>'outcome', 'siwes_status', r->>'status',
+                                     'siwes_label', (SELECT purpose FROM finance.payment_reference WHERE id = p2),
+                                     'siwes_standing', (SELECT count(*) FROM finance.siwes_paid(st, S) y WHERE y.reference_id = p2));
+        p3 := pg_temp.k809_pay(st, S, 4000, 'Other check V809 second siwes');
+        m := m || jsonb_build_object('second', split_part(finance.payment_reallocation_check(p3, 'SIWES_FEE', S, NULL)->'refusals'->>0, ':', 1));
+        -- a second SIWES payment of the session is a credit that holds nothing: leaving, it leaves the fee as paid as it was
+        x := finance.new_purpose_reference(st, S, 4000, 'SIWES registration fee ' || S);
+        PERFORM finance.confirm_payment(x, 'BANK_BRANCH', 'teller for check V809');
+        chk2 := finance.payment_reallocation_check((SELECT id FROM finance.payment_reference WHERE reference = x), 'SCHOOL_FEES', S, 1);
+        m := m || jsonb_build_object('dup_paid_after', chk2->'source'->>'paidAfter', 'dup_paid_now', chk2->'source'->'account'->>'paid');
+        r2 := pg_temp.k809_back((r->>'x')::uuid, o2, o3);
+        m := m || jsonb_build_object('siwes_back', r2->>'status', 'siwes_after_back', (SELECT count(*) FROM finance.siwes_paid(st, S) y WHERE y.reference_id = p2));
+
+        -- ═══ (3) from GST to SIWES: a GST payment the Bursary decided on the review, and one an old-portal GST payment was reconciled to ═══
+        p := pg_temp.k809_pay(st2, S, 4000, 'GST fee ' || S);
+        INSERT INTO finance.gst_payment_review (reference, student_id, session, decision, note, decided_by, decided_office)
+        SELECT q.reference, st2, S, 'KEEP', 'check V809: kept', o2, 'bursar' FROM finance.payment_reference q WHERE q.id = p;
+        m := m || jsonb_build_object('gst_before', (SELECT entitled FROM finance.gst_entitlement(st2, S)));
+        chk := finance.payment_reallocation_check(p, 'SIWES_FEE', S, NULL);
+        r := pg_temp.k809_move(p, 'SIWES_FEE', S, NULL, o1, o2);
+        m := m || jsonb_build_object('gst_ok', chk->>'ok', 'gst_warn', chk->'warnings'->>0, 'gst_status', r->>'status',
+                                     'gst_flags', (SELECT array_to_string(flags, ',') FROM finance.payment_reallocation WHERE id = (r->>'x')::uuid),
+                                     'gst_after', (SELECT entitled FROM finance.gst_entitlement(st2, S)),
+                                     'gst_siwes', (SELECT count(*) FROM finance.siwes_paid(st2, S) y WHERE y.reference_id = p));
+        p := pg_temp.k809_pay(st6, S, 4000, 'GST fee ' || S);
+        imp := gen_random_uuid(); lgp := gen_random_uuid();
+        INSERT INTO finance.legacy_gst_import (id, reference) VALUES (imp, 'CHK-V809-IMP');
+        INSERT INTO finance.legacy_gst_payment (id, import_id, row_no, raw) VALUES (lgp, imp, 1, '{}'::jsonb);
+        INSERT INTO finance.legacy_gst_reconciliation (payment_id, import_id, status, student_id, payment_reference_id) VALUES (lgp, imp, 'RECONCILED', st6, p);
+        chk := finance.payment_reallocation_check(p, 'SIWES_FEE', S, NULL);
+        r := pg_temp.k809_move(p, 'SIWES_FEE', S, NULL, o1, o2);
+        m := m || jsonb_build_object('rec_ok', chk->>'ok', 'rec_warn', chk->'warnings'->>0, 'rec_status', r->>'status',
+                                     'rec_flags', (SELECT array_to_string(flags, ',') FROM finance.payment_reallocation WHERE id = (r->>'x')::uuid));
+
+        -- ═══ (4) from an inter-departmental transfer: the fee of an application that stands, the old-portal list's row; reversed ═══
+        p := pg_temp.k809_pay(st3, S, 100000, 'Inter-departmental transfer to B.Sc. CHECK V809');
+        app := gen_random_uuid();
+        INSERT INTO people.transfer_application (id, student_id, session, from_programme_code, from_level, to_programme_code, reason, mode_of_entry, state)
+        VALUES (app, st3, S, prog, 100, prog2, 'Check V809', 'UTME', 'APPLIED');
+        INSERT INTO people.transfer_payment (application_id, payment_id, source) VALUES (app, p, 'PORTAL');
+        INSERT INTO people.legacy_transfer_payment (payment_id, student_id, session_label, item, item_kind, amount, status, application_id, match_method)
+        VALUES (p, st3, S, 'check V809', 'TRANSFER', 100000, 'LINKED', app, 'MANUAL');
+        m := m || jsonb_build_object('tr_before', (SELECT paid_total FROM people.transfer_entitlement(app)));
+        chk := finance.payment_reallocation_check(p, 'SCHOOL_FEES', S, 1);
+        r := pg_temp.k809_move(p, 'SCHOOL_FEES', S, 1, o1, o2);
+        m := m || jsonb_build_object('tr_ok', chk->>'ok', 'tr_warn', chk->'warnings'->>0, 'tr_status', r->>'status',
+                                     'tr_after', (SELECT paid_total FROM people.transfer_entitlement(app)),
+                                     'tr_link', (SELECT count(*) FROM people.transfer_payment WHERE payment_id = p),
+                                     'tr_list', (SELECT status FROM people.legacy_transfer_payment WHERE payment_id = p),
+                                     'tr_flags', (SELECT array_to_string(flags, ',') FROM finance.payment_reallocation WHERE id = (r->>'x')::uuid),
+                                     'tr_school', (finance.position(st3, S)).paid);
+        r2 := pg_temp.k809_back((r->>'x')::uuid, o2, o3);
+        m := m || jsonb_build_object('tr_back', r2->>'status', 'tr_back_paid', (SELECT paid_total FROM people.transfer_entitlement(app)),
+                                     'tr_back_link', (SELECT count(*) FROM people.transfer_payment WHERE payment_id = p AND application_id = app),
+                                     'tr_back_list', (SELECT status FROM people.legacy_transfer_payment WHERE payment_id = p),
+                                     'tr_back_label', (SELECT purpose FROM finance.payment_reference WHERE id = p));
+        -- an old-portal payment awaiting its application: set aside as NOT_COUNTED and put back as it was
+        p := pg_temp.k809_pay(st7, S, 7000, 'Other check V809 awaiting');
+        INSERT INTO people.legacy_transfer_payment (payment_id, student_id, session_label, item, item_kind, amount, status, match_method)
+        VALUES (p, st7, S, 'check V809', 'TRANSFER', 7000, 'AWAITING_APPLICATION', 'IMPORT_MATRIC_PAYREF');
+        chk := finance.payment_reallocation_check(p, 'EXAMINATION', S, NULL);
+        r := pg_temp.k809_move(p, 'EXAMINATION', S, NULL, o1, o2);
+        m := m || jsonb_build_object('aw_warn', chk->'warnings'->>0, 'aw_after', (SELECT status FROM people.legacy_transfer_payment WHERE payment_id = p));
+        r2 := pg_temp.k809_back((r->>'x')::uuid, o2, o3);
+        m := m || jsonb_build_object('aw_back', (SELECT status || '/' || coalesce(match_method, '') FROM people.legacy_transfer_payment WHERE payment_id = p));
+
+        -- ═══ (5) the same, otherwise: a completed transfer keeps what paid for it; a withdrawn one's link is set aside and said; the fee of the transfer
+        -- ═══     itself stays a transfer fee when only its session moves (the link stays, nothing is said), an old-portal one is set aside whatever it becomes ═══
+        p := pg_temp.k809_pay(st4, S, 100000, 'Inter-departmental transfer to B.Sc. CHECK V809 effected');
+        app2 := gen_random_uuid();
+        INSERT INTO people.transfer_application (id, student_id, session, from_programme_code, from_level, to_programme_code, reason, mode_of_entry, state)
+        VALUES (app2, st4, S, prog, 100, prog2, 'Check V809', 'UTME', 'EFFECTED');
+        INSERT INTO people.transfer_payment (application_id, payment_id, source) VALUES (app2, p, 'PORTAL');
+        chk := finance.payment_reallocation_check(p, 'SCHOOL_FEES', S, 1);
+        m := m || jsonb_build_object('eff_refusal', split_part(chk->'refusals'->>0, ':', 1), 'eff_link', (SELECT count(*) FROM people.transfer_payment WHERE payment_id = p));
+        p := pg_temp.k809_pay(st5, S, 100000, 'Inter-departmental transfer to B.Sc. CHECK V809 withdrawn');
+        app3 := gen_random_uuid();
+        INSERT INTO people.transfer_application (id, student_id, session, from_programme_code, from_level, to_programme_code, reason, mode_of_entry, state)
+        VALUES (app3, st5, S, prog, 100, prog2, 'Check V809', 'UTME', 'WITHDRAWN');
+        INSERT INTO people.transfer_payment (application_id, payment_id, source) VALUES (app3, p, 'PORTAL');
+        chk := finance.payment_reallocation_check(p, 'TRANSFER_FEE', S2, NULL);      -- its session moves; it stays a transfer fee
+        chk2 := finance.payment_reallocation_check(p, 'SCHOOL_FEES', S, 1);          -- it becomes school fees
+        r := pg_temp.k809_move(p, 'TRANSFER_FEE', S2, NULL, o1, o2);
+        m := m || jsonb_build_object('wd_stay_warn', jsonb_array_length(coalesce(chk->'warnings', '[]'::jsonb)),
+                                     'wd_stay_ok', chk->>'ok', 'wd_become_warn', chk2->'warnings'->>0,
+                                     'wd_stay_status', r->>'status', 'wd_stay_link', (SELECT count(*) FROM people.transfer_payment WHERE payment_id = p),
+                                     'wd_stay_label', (SELECT purpose FROM finance.payment_reference WHERE id = p));
+        p := pg_temp.k809_pay(st8, S, 100000, 'Other check V809 old portal link');
+        app := gen_random_uuid();
+        INSERT INTO people.transfer_application (id, student_id, session, from_programme_code, from_level, to_programme_code, reason, mode_of_entry, state)
+        VALUES (app, st8, S, prog, 100, prog2, 'Check V809', 'UTME', 'APPLIED');
+        INSERT INTO people.transfer_payment (application_id, payment_id, source) VALUES (app, p, 'OLD_PORTAL');
+        INSERT INTO people.legacy_transfer_payment (payment_id, student_id, session_label, item, item_kind, amount, status, application_id, match_method)
+        VALUES (p, st8, S, 'check V809', 'TRANSFER', 100000, 'LINKED', app, 'MANUAL');
+        chk := finance.payment_reallocation_check(p, 'TRANSFER_FEE', S, NULL);
+        r := pg_temp.k809_move(p, 'TRANSFER_FEE', S, NULL, o1, o2);
+        m := m || jsonb_build_object('op_warn', chk->>'warnings', 'op_link', (SELECT count(*) FROM people.transfer_payment WHERE payment_id = p),
+                                     'op_list', (SELECT status FROM people.legacy_transfer_payment WHERE payment_id = p));
+        r2 := pg_temp.k809_back((r->>'x')::uuid, o2, o3);
+        m := m || jsonb_build_object('op_back_link', (SELECT count(*) FROM people.transfer_payment WHERE payment_id = p AND application_id = app AND source = 'OLD_PORTAL'),
+                                     'op_back_list', (SELECT status FROM people.legacy_transfer_payment WHERE payment_id = p));
+
+        -- ═══ (6) from deferment: the fee of a request already made stays with it; the fee of a draft is set aside, and put back ═══
+        p := pg_temp.k809_pay(st9, S, 15000, 'Deferment application fee');
+        INSERT INTO people.deferment (reference, student_id, kind, session, reason_code, state)
+        VALUES ('DEF-8099-00001', st9, 'SESSION', S, (SELECT code FROM people.deferment_reason ORDER BY code LIMIT 1), 'SUBMITTED') RETURNING id INTO req;
+        INSERT INTO people.deferment_fee (student_id, session, reference, amount, state, confirmed_at, used_by)
+        SELECT st9, S, q.reference, 15000, 'CONFIRMED', q.confirmed_at, req FROM finance.payment_reference q WHERE q.id = p;
+        chk := finance.payment_reallocation_check(p, 'SCHOOL_FEES', S, 1);
+        r := pg_temp.k809_move(p, 'SCHOOL_FEES', S, 1, o1, o2);
+        m := m || jsonb_build_object('df_ok', chk->>'ok', 'df_warn', chk->'warnings'->>0, 'df_status', r->>'status',
+                                     'df_flags', (SELECT array_to_string(flags, ',') FROM finance.payment_reallocation WHERE id = (r->>'x')::uuid),
+                                     'df_state', (SELECT state FROM people.deferment_fee WHERE used_by = req), 'df_school', (finance.position(st9, S)).paid);
+        -- a request only opened (a draft) is the same: it keeps its fee, so that it can still be submitted
+        p := pg_temp.k809_pay(st, S, 15000, 'Deferment application fee');
+        INSERT INTO people.deferment (reference, student_id, kind, session, reason_code, state)
+        VALUES ('DEF-8099-00002', st, 'SESSION', S, (SELECT code FROM people.deferment_reason ORDER BY code LIMIT 1), 'DRAFT') RETURNING id INTO req;
+        INSERT INTO people.deferment_fee (student_id, session, reference, amount, state, confirmed_at, used_by)
+        SELECT st, S, q.reference, 15000, 'CONFIRMED', q.confirmed_at, req FROM finance.payment_reference q WHERE q.id = p;
+        chk := finance.payment_reallocation_check(p, 'SCHOOL_FEES', S, 1);
+        r := pg_temp.k809_move(p, 'SCHOOL_FEES', S, 1, o1, o2);
+        m := m || jsonb_build_object('dr_warn', chk->'warnings'->>0, 'dr_status', r->>'status', 'dr_state', (SELECT state FROM people.deferment_fee WHERE used_by = req));
+
+        -- ═══ (7) a purpose that keeps a record of its own: counted, said so, never created; and put back; a carried credit and a hostel payment of the portal not moved ═══
+        p := pg_temp.k809_pay(st2, S, 30000, 'Other check V809 hostel');
+        chk := finance.payment_reallocation_check(p, 'HOSTEL_FEE', S, NULL);
+        r := pg_temp.k809_move(p, 'HOSTEL_FEE', S, NULL, o1, o2);
+        m := m || jsonb_build_object('hs_ok', chk->>'ok', 'hs_warn', chk->'warnings'->>0, 'hs_status', r->>'status',
+                                     'hs_label', (SELECT purpose FROM finance.payment_reference WHERE id = p),
+                                     'hs_flags', (SELECT array_to_string(flags, ',') FROM finance.payment_reallocation WHERE id = (r->>'x')::uuid),
+                                     'hs_back_ok', finance.payment_reallocation_check(p, NULL, S, NULL, (r->>'x')::uuid, 'Other check V809 hostel')->>'ok');
+        r2 := pg_temp.k809_back((r->>'x')::uuid, o2, o3);
+        m := m || jsonb_build_object('hs_back', r2->>'status', 'hs_label_back', (SELECT purpose FROM finance.payment_reference WHERE id = p));
+        p := pg_temp.k809_pay(st2, S, 30000, 'Hostel accommodation ' || S || ' 00000000');   -- a hostel payment the portal wrote: its own request's
+        m := m || jsonb_build_object('hs_orig', split_part(finance.payment_reallocation_check(p, 'SCHOOL_FEES', S, 1)->'refusals'->>0, ':', 1));
+        p := pg_temp.k809_pay(st2, S, 9000, 'Other check V809 carried');
+        UPDATE finance.payment_reference SET channel = 'CARRIED' WHERE id = p;
+        m := m || jsonb_build_object('carried', split_part(finance.payment_reallocation_check(p, 'EXAMINATION', S, NULL)->'refusals'->>0, ':', 1));
+
+        -- ═══ (8) the Summer Semester: held as the student's open Summer credit in the session it is put on — a move to another session, and a payment put on
+        -- ═══     the Summer, taken back and put on another, are held there too; the credit follows a move back ═══
+        p := pg_temp.k809_pay(st6, S, 5000, 'Other check V809 summer');
+        r := pg_temp.k809_move(p, 'SUMMER_SEMESTER', S, NULL, o1, o2);
+        m := m || jsonb_build_object('su_status', r->>'status', 'su_label', (SELECT purpose FROM finance.payment_reference WHERE id = p),
+                                     'su_credit', (SELECT string_agg(c.session || ':' || c.state, ',' ORDER BY c.session) FROM registration.summer_credit c WHERE c.reference_id = p));
+        r2 := pg_temp.k809_back((r->>'x')::uuid, o2, o3);
+        m := m || jsonb_build_object('su_back', r2->>'status', 'su_credit_after', (SELECT string_agg(c.session || ':' || c.state, ',' ORDER BY c.session) FROM registration.summer_credit c WHERE c.reference_id = p));
+        r := pg_temp.k809_move(p, 'SUMMER_SEMESTER', S2, NULL, o1, o2);       -- the same payment, put on the Summer of another session
+        m := m || jsonb_build_object('su2_status', r->>'status', 'su2_credit', (SELECT string_agg(c.session || ':' || c.state, ',' ORDER BY c.session, c.state) FROM registration.summer_credit c WHERE c.reference_id = p));
+        p := pg_temp.k809_pay(st7, S, 6000, 'Summer semester fees, ' || S || ': check V809');   -- a Summer payment the portal confirmed: its credit stands in S
+        m := m || jsonb_build_object('su3_before', (SELECT string_agg(c.session || ':' || c.state, ',' ORDER BY c.session, c.state) FROM registration.summer_credit c WHERE c.reference_id = p));
+        r2 := pg_temp.k809_move(p, 'SUMMER_SEMESTER', S2, NULL, o1, o2);      -- ... moved to the Summer of the other session
+        m := m || jsonb_build_object('su3_status', r2->>'status', 'su3_label', (SELECT purpose FROM finance.payment_reference WHERE id = p),
+                                     'su3_credit', (SELECT string_agg(c.session || ':' || c.state, ',' ORDER BY c.session, c.state) FROM registration.summer_credit c WHERE c.reference_id = p));
+
+        -- ═══ (9) the identity card replacement fee is stated, paid in one and one payment pays one card; an examination fee is a classification, the ledger told ═══
+        p := pg_temp.k809_pay(st3, S, 1000, 'Other check V809 id short');
+        UPDATE finance.fee_setting SET id_card_replacement_fee = NULL WHERE id = 1;
+        m := m || jsonb_build_object('id_not_stated', split_part(finance.payment_reallocation_check(p, 'ID_CARD', S, NULL)->'refusals'->>0, ':', 1));
+        UPDATE finance.fee_setting SET id_card_replacement_fee = 3000 WHERE id = 1;
+        m := m || jsonb_build_object('id_short', split_part(finance.payment_reallocation_check(p, 'ID_CARD', S, NULL)->'refusals'->>0, ':', 1));
+        p := pg_temp.k809_pay(st3, S, 3000, 'Other check V809 id card');
+        r := pg_temp.k809_move(p, 'ID_CARD', S, NULL, o1, o2);
+        m := m || jsonb_build_object('id_status', r->>'status', 'id_paid', (SELECT count(*) FROM credentials.id_card_replacement_payments(st3)));
+        INSERT INTO credentials.identity_card (student_id, card_no, issued_by, valid_to, replacement_payment_id) VALUES (st3, 'MOAUM/ID/26/80901', o2, current_date + 365, p);
+        m := m || jsonb_build_object('id_card_refusal', split_part(finance.payment_reallocation_check(p, 'EXAMINATION', S, NULL)->'refusals'->>0, ':', 1));
+        p := pg_temp.k809_pay(st4, S, 7000, 'School fees ' || S);
+        PERFORM finance.gl_post(current_date, 'Fee receipt', 'AUTO', 'PAYMENT', (SELECT reference FROM finance.payment_reference WHERE id = p), jsonb_build_array(
+            jsonb_build_object('account', '1010', 'debit', 7000, 'session', S),
+            jsonb_build_object('account', finance.gl_income_account(finance.payment_category('School fees ' || S)), 'credit', 7000, 'session', S)));
+        chk := finance.payment_reallocation_check(p, 'EXAMINATION', S, NULL);
+        r := pg_temp.k809_move(p, 'EXAMINATION', S, NULL, o1, o2);
+        m := m || jsonb_build_object('ex_ledger', chk->'ledger', 'ex_status', r->>'status',
+                                     'ex_label', (SELECT purpose FROM finance.payment_reference WHERE id = p),
+                                     'ex_code', finance.purpose_code_of((SELECT purpose FROM finance.payment_reference WHERE id = p)),
+                                     'ex_memo', (SELECT mm.code FROM finance.category_memo mm WHERE mm.kind = '' AND mm.purpose = (SELECT purpose FROM finance.payment_reference WHERE id = p)),
+                                     'ex_journal', (SELECT count(DISTINCT j.id) || '/' || coalesce(string_agg(DISTINCT g.account, ',' ORDER BY g.account), '')
+                                                      FROM finance.gl_journal j JOIN finance.gl_posting g ON g.journal_id = j.id
+                                                     WHERE j.source_type = 'REALLOCATION' AND j.source_ref = (SELECT realloc_ref FROM finance.payment_reallocation WHERE id = (r->>'x')::uuid)));
+        -- on the ledger, but booked to the income account the destination is booked to as well: nothing to reclassify
+        p := pg_temp.k809_pay(st4, S, 6000, 'Other check V809 same account');
+        PERFORM finance.gl_post(current_date, 'Fee receipt', 'AUTO', 'PAYMENT', (SELECT reference FROM finance.payment_reference WHERE id = p), jsonb_build_array(
+            jsonb_build_object('account', '1010', 'debit', 6000, 'session', S),
+            jsonb_build_object('account', finance.gl_income_account(finance.payment_category('Other check V809 same account')), 'credit', 6000, 'session', S)));
+        m := m || jsonb_build_object('same_ledger', finance.payment_reallocation_check(p, 'EXAMINATION', S, NULL)->'ledger');
+        p := pg_temp.k809_pay(st4, S, 800, 'Other check V809 unposted');
+        m := m || jsonb_build_object('unposted_ledger', finance.payment_reallocation_check(p, 'EXAMINATION', S, NULL)->'ledger');
+        RAISE EXCEPTION 'the V809 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT;
+        IF msg <> 'the V809 check undoes its writes' THEN RAISE; END IF;
+    END;
+    PERFORM pg_temp.assert('V809 (1): every purpose that has a label is a destination but the wallet top-up (refused REALLOC_PURPOSE_UNSUPPORTED), a purpose the Bursary added with no label yet is not offered, and the label of every one reads back as that purpose',
+        coalesce((m->>'n_off')::int = 2 AND m->>'off' = 'WALLET_TOP_UP,ZZ_NEW_PURPOSE' AND m->>'round_trip' = '' AND m->>'wallet' = 'REALLOC_PURPOSE_UNSUPPORTED'
+                 AND m->>'no_label' = 'REALLOC_PURPOSE_UNSUPPORTED', false), pg_temp.k809_keys(m, '^(n_|off|round|wallet|no_label)'));
+    PERFORM pg_temp.assert('V809 (2): a payment moved onto the SIWES registration fee — refused short (REALLOC_SIWES_SHORT) and for a session with no published fee (REALLOC_SIWES_NOT_STATED), accepted at the fee, standing as the session''s SIWES payment under the SIWES label, a second one refused (REALLOC_SIWES_PAID), the second SIWES payment of a session leaving the fee as paid as it was, and put back by a reversal',
+        coalesce(m->>'short' = 'REALLOC_SIWES_SHORT' AND m->>'not_stated' = 'REALLOC_SIWES_NOT_STATED' AND m->>'siwes_ok' = 'true' AND m->>'siwes_outcome' = 'FULLY_PAID'
+                 AND m->>'siwes_status' = 'COMPLETED' AND m->>'siwes_label' = 'SIWES registration fee ' || S AND (m->>'siwes_standing')::int = 1
+                 AND m->>'second' = 'REALLOC_SIWES_PAID' AND (m->>'dup_paid_after')::numeric = 4000 AND (m->>'dup_paid_now')::numeric = 4000
+                 AND m->>'siwes_back' = 'COMPLETED' AND (m->>'siwes_after_back')::int = 0, false), pg_temp.k809_keys(m, '^(short|not_stated|siwes|second|dup)'));
+    PERFORM pg_temp.assert('V809 (3): from the GST fee to the SIWES fee — a GST payment the Bursary decided on the review, and one an old-portal GST payment was reconciled to, are no longer refused but warned (LINKED_GST_DECIDED saying what was decided, LINKED_GST_RECONCILED), kept in the correction''s flags; the GST fee they paid is no more, the SIWES fee stands',
+        coalesce(m->>'gst_ok' = 'true' AND m->>'gst_warn' LIKE 'LINKED_GST_DECIDED: % (kept)%' AND m->>'gst_status' = 'COMPLETED' AND m->>'gst_flags' LIKE '%LINKED_GST_DECIDED%'
+                 AND m->>'gst_before' = 'true' AND m->>'gst_after' = 'false' AND (m->>'gst_siwes')::int = 1
+                 AND m->>'rec_ok' = 'true' AND m->>'rec_warn' LIKE 'LINKED_GST_RECONCILED:%' AND m->>'rec_status' = 'COMPLETED' AND m->>'rec_flags' LIKE '%LINKED_GST_RECONCILED%', false), pg_temp.k809_keys(m, '^(gst|rec)'));
+    PERFORM pg_temp.assert('V809 (4): from an inter-departmental transfer to another purpose — the fee of an application that stands, and an old-portal transfer payment, are no longer refused but warned (LINKED_TRANSFER); the correction sets the link aside (the application no longer counts the payment, the old-portal list reads NOT_COUNTED, the correction says so) and school fees count it; a reversal puts the label, the link and the list back — a payment awaiting its application as it was',
+        coalesce(m->>'tr_ok' = 'true' AND m->>'tr_warn' LIKE 'LINKED_TRANSFER:%' AND (m->>'tr_before')::numeric = 100000 AND m->>'tr_status' = 'COMPLETED'
+                 AND (m->>'tr_after')::numeric = 0 AND (m->>'tr_link')::int = 0 AND m->>'tr_list' = 'NOT_COUNTED'
+                 AND m->>'tr_flags' LIKE '%LINKED_TRANSFER%' AND m->>'tr_flags' LIKE '%TRANSFER_LINK_SET_ASIDE%' AND (m->>'tr_school')::numeric = 100000
+                 AND m->>'tr_back' = 'COMPLETED' AND (m->>'tr_back_paid')::numeric = 100000 AND (m->>'tr_back_link')::int = 1 AND m->>'tr_back_list' = 'LINKED'
+                 AND m->>'tr_back_label' = 'Inter-departmental transfer to B.Sc. CHECK V809'
+                 AND m->>'aw_warn' LIKE 'LINKED_TRANSFER:%' AND m->>'aw_after' = 'NOT_COUNTED' AND m->>'aw_back' = 'AWAITING_APPLICATION/IMPORT_MATRIC_PAYREF', false), pg_temp.k809_keys(m, '^(tr_|aw_)'));
+    PERFORM pg_temp.assert('V809 (5): a completed transfer keeps what paid for it (refused, the link untouched); the link of a withdrawn application is warned of and set aside; a transfer fee that only changes session keeps its link and says nothing; an old-portal one is set aside whatever it becomes and put back by a reversal',
+        coalesce(m->>'eff_refusal' = 'REALLOC_LINKED' AND (m->>'eff_link')::int = 1
+                 AND m->>'wd_stay_ok' = 'true' AND (m->>'wd_stay_warn')::int = 0 AND m->>'wd_become_warn' LIKE 'LINKED_TRANSFER:%(withdrawn)%'
+                 AND m->>'wd_stay_status' = 'COMPLETED' AND (m->>'wd_stay_link')::int = 1 AND m->>'wd_stay_label' = 'Inter-departmental transfer fee ' || S2
+                 AND m->>'op_warn' LIKE '%LINKED_TRANSFER:%' AND (m->>'op_link')::int = 0 AND m->>'op_list' = 'NOT_COUNTED'
+                 AND (m->>'op_back_link')::int = 1 AND m->>'op_back_list' = 'LINKED', false), pg_temp.k809_keys(m, '^(eff|wd|op)'));
+    PERFORM pg_temp.assert('V809 (6): from the deferment fee of a request already made, or only opened, to school fees — warned (LINKED_DEFERMENT_REQUEST), not refused, the request keeping its confirmed fee (a draft is submitted only on one)',
+        coalesce(m->>'df_ok' = 'true' AND m->>'df_warn' LIKE 'LINKED_DEFERMENT_REQUEST:%already made%' AND m->>'df_status' = 'COMPLETED' AND m->>'df_flags' LIKE '%LINKED_DEFERMENT_REQUEST%'
+                 AND m->>'df_state' = 'CONFIRMED' AND (m->>'df_school')::numeric = 15000
+                 AND m->>'dr_warn' LIKE 'LINKED_DEFERMENT_REQUEST:%' AND m->>'dr_status' = 'COMPLETED' AND m->>'dr_state' = 'CONFIRMED', false), pg_temp.k809_keys(m, '^(df|dr)'));
+    PERFORM pg_temp.assert('V809 (7): onto a purpose that keeps a record of its own (a hostel bed) — counted under it and said not to create the record (DESTINATION_NO_RECORD in the flags), put back; a hostel payment the portal wrote and a carried-forward credit are not moved',
+        coalesce(m->>'hs_ok' = 'true' AND m->>'hs_warn' LIKE 'DESTINATION_NO_RECORD:%' AND m->>'hs_status' = 'COMPLETED' AND m->>'hs_label' = 'Hostel accommodation ' || S
+                 AND m->>'hs_flags' LIKE '%DESTINATION_NO_RECORD%' AND m->>'hs_back_ok' = 'true' AND m->>'hs_back' = 'COMPLETED' AND m->>'hs_label_back' = 'Other check V809 hostel'
+                 AND m->>'hs_orig' = 'REALLOC_LINKED' AND m->>'carried' = 'REALLOC_CARRIED', false), pg_temp.k809_keys(m, '^(hs|carried)'));
+    PERFORM pg_temp.assert('V809 (8): onto the Summer Semester — held as the student''s open Summer credit in the session it is put on (a payment put on the Summer, taken back and put on another session, or moved from one Summer session to the other, is held in the new one and not in the old), the credit settled as moved when the payment leaves',
+        coalesce(m->>'su_status' = 'COMPLETED' AND m->>'su_label' = 'Summer semester fees, ' || S AND m->>'su_credit' = S || ':OPEN'
+                 AND m->>'su_back' = 'COMPLETED' AND m->>'su_credit_after' = S || ':APPLIED'
+                 AND m->>'su2_status' = 'COMPLETED' AND m->>'su2_credit' = S || ':APPLIED,' || S2 || ':OPEN'
+                 AND m->>'su3_before' = S || ':OPEN' AND m->>'su3_status' = 'COMPLETED' AND m->>'su3_label' = 'Summer semester fees, ' || S2 AND m->>'su3_credit' = S || ':APPLIED,' || S2 || ':OPEN', false), pg_temp.k809_keys(m, '^su'));
+    PERFORM pg_temp.assert('V809 (9): onto the identity card replacement fee — refused unless the Bursary has stated it and the payment covers it, then counted at once as the card''s reader reads it, and not moved on once a card is printed on it; onto the examination fee — read back as that purpose by the reports, the correction says before it is made that the ledger moves the income from 4010 to 4090 (Dr 4010 Cr 4090, no bank line) and says nothing is moved for a payment not on the ledger, or booked to the same income account',
+        coalesce(m->>'id_not_stated' = 'REALLOC_ID_CARD_NOT_STATED' AND m->>'id_short' = 'REALLOC_ID_CARD_SHORT' AND m->>'id_status' = 'COMPLETED' AND (m->>'id_paid')::int = 1
+                 AND m->>'id_card_refusal' = 'REALLOC_LINKED'
+                 AND m->>'ex_status' = 'COMPLETED' AND m->>'ex_label' = 'Examination fee ' || S AND m->>'ex_code' = 'EXAMINATION' AND m->>'ex_memo' = 'EXAMINATION'
+                 AND m->>'ex_journal' = '1/4010,4090' AND (m->'ex_ledger'->>'moves')::boolean AND m->'ex_ledger'->>'from' = '4010' AND m->'ex_ledger'->>'to' = '4090'
+                 AND NOT (m->'unposted_ledger'->>'posted')::boolean AND NOT (m->'unposted_ledger'->>'moves')::boolean
+                 AND (m->'same_ledger'->>'posted')::boolean AND NOT (m->'same_ledger'->>'moves')::boolean AND m->'same_ledger'->>'from' = m->'same_ledger'->>'to', false), pg_temp.k809_keys(m, '^(id_|ex_|unposted)'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

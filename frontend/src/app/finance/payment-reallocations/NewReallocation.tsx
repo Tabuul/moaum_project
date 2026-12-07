@@ -5,9 +5,10 @@
  *   1. the payment — found on the server by its reference, receipt or old-portal number, or the student's matriculation, JAMB,
  *      admission or application number or name, narrowed by session and status; only a verified payment that may be corrected is
  *      chosen;
- *   2. where it belongs — the purpose (the University's catalogue: the ones the finance engine keeps an account of may be chosen,
- *      the others say how they are paid), the session (the calendar's, each with the student's own level in it and whether school
- *      fees are stated), the semester of that session; the faculty, department and programme are the student's, never typed;
+ *   2. where it belongs — the purpose (the University's catalogue: every purpose but the wallet top-up may be chosen, V809; the
+ *      server says how each counts, and whether the finance engine keeps an account of it), the session (the calendar's, each with
+ *      the student's own level in it and whether school fees are stated), the semester of that session; the faculty, department and
+ *      programme are the student's, never typed;
  *   3. the financial calculation, the server's: the destination's fee, what is already paid towards it, the amount reallocated and
  *      the balance to pay or the surplus, and the obligation the payment leaves;
  *   4. what was wrong, the reason, the evidence, then the preview with the confirmation, and SUBMIT FOR APPROVAL.
@@ -20,7 +21,7 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { notifyProblem } from "@/components/proto/Toast";
 import { formatDocDateTime } from "@/lib/document/institution";
 import {
-  OUTCOME_WORDS, REASON_CODES, REASON_WORDS, evidenceRefusal, periodSemesters, periodWords, reasonOk, refusalParts,
+  OUTCOME_WORDS, REASON_CODES, REASON_WORDS, checkWarnings, destinationHasAccount, evidenceRefusal, ledgerWords, periodSemesters, periodWords, reasonOk, refusalParts,
   type Destination, type FoundPayment, type Period, type ReallocCheck, type ReallocDetail, type ReasonCode,
 } from "@/lib/payment-reallocations";
 import { fileAsDataUrl, reallocGet, reallocPost } from "./realloc-call";
@@ -37,17 +38,23 @@ export function Calculation({ check }: { check: ReallocCheck }) {
         <div className="eyebrow">The obligation it meets</div>
         <b>{d.label ?? d.code}</b> <Pil kind={kind}>{word}</Pil>
         <div className="sub2">{d.purpose} · {periodWords(d.session, d.semester, d.level)}</div>
-        <table className="tbl tbl--data" style={{ marginTop: 8 }}>
-          <tbody>
-            <tr><td>Destination fee</td><td className="num tnum">{d.fee == null ? "—" : money(Number(d.fee))}</td></tr>
-            <tr><td>Already paid towards it</td><td className="num tnum">{d.paidBefore == null ? "—" : money(Number(d.paidBefore))}</td></tr>
-            <tr><td>Amount reallocated</td><td className="num tnum">{money(Number(d.applied))}</td></tr>
-            <tr><td>Total paid after</td><td className="num tnum">{d.paidAfter == null ? "—" : money(Number(d.paidAfter))}</td></tr>
-            {d.surplus != null && Number(d.surplus) > 0
-              ? <tr><td><b>Surplus</b></td><td className="num tnum"><b>{money(Number(d.surplus))}</b></td></tr>
-              : <tr><td><b>Balance to pay</b></td><td className="num tnum"><b>{d.balance == null ? "—" : money(Number(d.balance))}</b></td></tr>}
-          </tbody>
-        </table>
+        {destinationHasAccount(d) ? (
+          <table className="tbl tbl--data" style={{ marginTop: 8 }}>
+            <tbody>
+              <tr><td>Destination fee</td><td className="num tnum">{d.fee == null ? "—" : money(Number(d.fee))}</td></tr>
+              <tr><td>Already paid towards it</td><td className="num tnum">{d.paidBefore == null ? "—" : money(Number(d.paidBefore))}</td></tr>
+              <tr><td>Amount reallocated</td><td className="num tnum">{money(Number(d.applied))}</td></tr>
+              <tr><td>Total paid after</td><td className="num tnum">{d.paidAfter == null ? "—" : money(Number(d.paidAfter))}</td></tr>
+              {d.surplus != null && Number(d.surplus) > 0
+                ? <tr><td><b>Surplus</b></td><td className="num tnum"><b>{money(Number(d.surplus))}</b></td></tr>
+                : <tr><td><b>Balance to pay</b></td><td className="num tnum"><b>{d.balance == null ? "—" : money(Number(d.balance))}</b></td></tr>}
+            </tbody>
+          </table>
+        ) : (
+          <div className="sub2" style={{ marginTop: 8 }}>
+            The finance engine keeps no account of this purpose, so there is no fee or balance to show. The whole {money(Number(d.applied))} is counted under it in the receipts, the reports and the ledger.
+          </div>
+        )}
       </div>
       {s ? (
         <div className="card" style={{ padding: 12, minWidth: 0 }}>
@@ -244,7 +251,7 @@ export function NewReallocation({ destinations, onClose, onDone, returned, retur
           <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
             <Field id="ra-purpose" label="Purpose">
               <select id="ra-purpose" className="ctl" value={purpose} disabled={mode === "PERIOD"} onChange={(e) => { setPurpose(e.target.value); setCheck(null); }}>
-                {destinations.map((d) => <option key={d.code} value={d.code} disabled={!d.supported}>{d.label}{d.supported ? "" : " — paid through its own request"}</option>)}
+                {destinations.map((d) => <option key={d.code} value={d.code} disabled={!d.supported}>{d.label}{d.supported ? "" : " — credited by its own top-up"}</option>)}
               </select>
             </Field>
             <Field id="ra-session" label="Session" hint="With the student's level in it">
@@ -272,6 +279,11 @@ export function NewReallocation({ destinations, onClose, onDone, returned, retur
               {stale ? <Note kind="info" title="The destination changed">Calculate again before you go on.</Note> : null}
               {!check.ok ? <Note kind="bad" title="The payment cannot be moved there">{check.refusals.map((x) => <div key={x}>{refusalParts(x).words}</div>)}</Note> : null}
               <Calculation check={check} />
+              {check.ok && checkWarnings(check).length ? (
+                <Note kind="info" title="Read before you submit — what this correction leaves, sets aside or does not do">
+                  {checkWarnings(check).map((w) => <div key={w.code + w.words}>{w.words}</div>)}
+                </Note>
+              ) : null}
               {check.ok && check.destination?.outcome === "OVERPAID" ? (
                 <Note kind="info" title="The payment is more than the obligation">
                   The surplus of {money(Number(check.destination.surplus))} is not absorbed: after the correction it is an overpayment for the Bursary to carry forward or refund on Refunds &amp; Credits.
@@ -311,21 +323,23 @@ export function NewReallocation({ destinations, onClose, onDone, returned, retur
                   <tr><td>Session</td><td>{src.session}</td><td>{check.destination.session}</td></tr>
                   <tr><td>Semester</td><td>{periodWords("", src.semester).replace(/^, /, "") || "—"}</td><td>{periodWords("", check.destination.semester).replace(/^, /, "") || "—"}</td></tr>
                   <tr><td>Level</td><td className="tnum">{src.level ?? "—"}</td><td className="tnum">{check.destination.level ?? "—"}</td></tr>
-                  <tr><td>Amount</td><td className="tnum">{money(Number(pay.amount))}</td><td className="tnum">Fee {check.destination.fee == null ? "—" : money(Number(check.destination.fee))}</td></tr>
+                  <tr><td>Amount</td><td className="tnum">{money(Number(pay.amount))}</td><td className="tnum">{destinationHasAccount(check.destination) ? `Fee ${money(Number(check.destination.fee))}` : "No account kept"}</td></tr>
                 </tbody>
               </table>
               <table className="tbl tbl--data" style={{ marginTop: 8 }}>
                 <tbody>
                   <tr><td>Amount reallocated</td><td className="num tnum">{money(Number(check.destination.applied))}</td></tr>
-                  <tr><td>{Number(check.destination.surplus ?? 0) > 0 ? "Surplus" : "Balance remaining"}</td><td className="num tnum"><b>{money(Number(Number(check.destination.surplus ?? 0) > 0 ? check.destination.surplus : check.destination.balance ?? 0))}</b></td></tr>
-                  <tr><td>Revenue impact</td><td className="num">No new cash receipt — the ledger moves the income between accounts</td></tr>
+                  {destinationHasAccount(check.destination)
+                    ? <tr><td>{Number(check.destination.surplus ?? 0) > 0 ? "Surplus" : "Balance remaining"}</td><td className="num tnum"><b>{money(Number(Number(check.destination.surplus ?? 0) > 0 ? check.destination.surplus : check.destination.balance ?? 0))}</b></td></tr>
+                    : <tr><td>Balance remaining</td><td className="num">None kept — the finance engine keeps no account of this purpose</td></tr>}
+                  <tr><td>Revenue impact</td><td className="num">{ledgerWords(check.ledger)}</td></tr>
                   <tr><td>Payment status</td><td className="num">Verified, unchanged</td></tr>
                   <tr><td>Entitlement</td><td className="num">Pending until a Bursar officer approves and the correction is executed</td></tr>
                 </tbody>
               </table>
               <label className="row row--inline" style={{ gap: 8, alignItems: "flex-start", marginTop: 8 }}>
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-                <span>I have checked this payment and confirm it belongs to {check.destination.purpose} ({check.destination.session}).</span>
+                <span>I have checked this payment and confirm it belongs to {check.destination.purpose} ({check.destination.session}){checkWarnings(check).length ? ", and I have read what the correction leaves, sets aside or does not do" : ""}.</span>
               </label>
             </div>
           ) : null}

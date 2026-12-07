@@ -17,7 +17,7 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { notify, notifyProblem } from "@/components/proto/Toast";
 import { formatDocDateTime } from "@/lib/document/institution";
 import {
-  EVENT_WORDS, FLAG_WORDS, REASON_WORDS, STATUS_WORDS, evidenceRefusal, periodWords, reasonOk, refusalParts,
+  EVENT_WORDS, FLAG_WORDS, RECORDED_FLAGS, REASON_WORDS, STATUS_WORDS, checkWarnings, evidenceRefusal, periodWords, reasonOk, refusalParts,
   type Account, type Destination, type Period, type ReallocCheck, type ReallocDetail,
 } from "@/lib/payment-reallocations";
 import { Calculation, NewReallocation } from "./NewReallocation";
@@ -124,9 +124,14 @@ export function ReallocationView({ detail, office, destinations, onClose, onChan
           {detail.refusalsNow.map((r) => <div key={r}>{refusalParts(r).words}</div>)}
         </Note>
       ) : null}
+      {(pending || returned) && checkWarnings({ warnings: detail.warningsNow }).length ? (
+        <Note kind="info" title="Read before you decide — what this correction leaves, sets aside or does not do">
+          {checkWarnings({ warnings: detail.warningsNow }).map((w) => <div key={w.code + w.words}>{w.words}</div>)}
+        </Note>
+      ) : null}
       {returned && x.returned_note ? <Note kind="info" title={`Returned for correction by ${x.returned_name ?? "the Bursar"}, ${formatDocDateTime(x.returned_at)}`}>{x.returned_note}</Note> : null}
       {x.failure ? <Note kind="bad" title="Why it failed">{refusalParts(x.failure).words}</Note> : null}
-      {flags.map((f) => <Note key={f} kind="info" title="To follow up">{FLAG_WORDS[f] ?? f}</Note>)}
+      {flags.map((f) => <Note key={f} kind="info" title={RECORDED_FLAGS.has(f) ? "Recorded with this correction" : "To follow up"}>{FLAG_WORDS[f] ?? f}</Note>)}
       {x.reversed_by_ref ? <Note kind="info" title={`Reversed by ${x.reversed_by_ref}`}>The payment is back on the purpose and session it carried before this correction.</Note> : null}
 
       <table className="tbl tbl--data">
@@ -212,7 +217,7 @@ export function ReallocationView({ detail, office, destinations, onClose, onChan
       {act === "approve" ? (
         <div className="card" style={{ padding: 12, marginTop: 10 }}>
           <b>Approve and execute</b>
-          <div className="sub2">The payment counts at once as {x.to_purpose} ({x.to_session}). Its reference, amount, date and gateway record are unchanged; the ledger moves the income with no new cash.</div>
+          <div className="sub2">The payment counts at once as {x.to_purpose} ({x.to_session}). Its reference, amount, date and gateway record are unchanged; no new cash is received, and where the two purposes are booked to different income accounts the ledger moves the income.</div>
           <Field id="ra-note" label="Note" hint="Optional"><input id="ra-note" className="ctl" value={note} autoComplete="off" onChange={(e) => setNote(e.target.value)} /></Field>
           <label className="row row--inline" style={{ gap: 8, alignItems: "flex-start" }}>
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />

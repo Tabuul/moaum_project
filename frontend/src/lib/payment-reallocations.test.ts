@@ -2,8 +2,38 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   EMPTY_REALLOC_FILTERS, evidenceRefusal, OLD_LEVEL_HEAD, oldLevelLine, oldLevelTo, periodSemesters, periodWords, readReallocFilters, reallocLine, reallocQuery,
-  reasonOk, refusalParts, REALLOC_HEAD, type ReallocAtOldLevel, type ReallocRow,
+  reasonOk, refusalParts, REALLOC_HEAD, checkWarnings, destinationHasAccount, FLAG_WORDS, RECORDED_FLAGS, needsFollowUp, ledgerWords, type ReallocAtOldLevel, type ReallocRow,
 } from "./payment-reallocations.ts";
+
+test("V809: what the check tells without refusing is read as code and words, and a destination with no fee keeps no account", () => {
+  assert.deepEqual(checkWarnings({ warnings: ["LINKED_TRANSFER: the payment counted towards a transfer"] }), [{ code: "LINKED_TRANSFER", words: "The payment counted towards a transfer" }]);
+  assert.deepEqual(checkWarnings({}), []);
+  assert.deepEqual(checkWarnings(null), []);
+  assert.equal(destinationHasAccount({ fee: 4000 }), true);
+  assert.equal(destinationHasAccount({ fee: 0 }), true);
+  assert.equal(destinationHasAccount({ fee: null }), false);
+  assert.equal(destinationHasAccount(null), false);
+  // every flag a V809 correction can carry has its words
+  for (const f of ["LINKED_GST_RECONCILED", "LINKED_GST_DECIDED", "LINKED_DEFERMENT_REQUEST", "LINKED_TRANSFER", "TRANSFER_LINK_SET_ASIDE", "DESTINATION_NO_RECORD", "DESTINATION_SUMMER_CREDIT"]) {
+    assert.ok(FLAG_WORDS[f], f);
+    assert.ok(RECORDED_FLAGS.has(f), f);
+  }
+});
+
+test("V809: only what is for the Bursary to follow up is tagged so; the flags that record what was left or set aside are not", () => {
+  assert.equal(needsFollowUp("{}"), false);
+  assert.equal(needsFollowUp(null), false);
+  assert.equal(needsFollowUp(["LINKED_GST_DECIDED", "DESTINATION_NO_RECORD"]), false);
+  assert.equal(needsFollowUp("{LINKED_GST_DECIDED,SOURCE_GST_UNPAID}"), true);
+  assert.equal(needsFollowUp(["BALANCE_TO_PAY"]), true);
+});
+
+test("V809: what the ledger does is said before the correction is made", () => {
+  assert.match(ledgerWords({ posted: true, from: "4010", to: "4090", moves: true }), /from account 4010 to account 4090/);
+  assert.match(ledgerWords({ posted: true, from: "4090", to: "4090", moves: false }), /same income account \(4090\)/);
+  assert.match(ledgerWords({ posted: false, from: "4010", to: "4090", moves: false }), /not on the ledger yet/);
+  assert.equal(ledgerWords(null), "No new cash receipt");
+});
 
 test("a refusal is read as its code and its words", () => {
   assert.deepEqual(refusalParts("REALLOC_GST_SHORT: the GST fee is paid in one"), { code: "REALLOC_GST_SHORT", words: "The GST fee is paid in one" });

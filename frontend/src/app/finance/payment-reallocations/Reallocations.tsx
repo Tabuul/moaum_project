@@ -19,7 +19,7 @@ import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/export
 import { formatDocDateTime } from "@/lib/document/institution";
 import type { Problem } from "@/lib/api";
 import {
-  OLD_LEVEL_HEAD, REALLOC_HEAD, REALLOC_STATUSES, REASON_WORDS, STATUS_WORDS, oldLevelLine, oldLevelTo, periodWords, reallocLine, reallocQuery,
+  OLD_LEVEL_HEAD, REALLOC_HEAD, REALLOC_STATUSES, REASON_WORDS, STATUS_WORDS, needsFollowUp, oldLevelLine, oldLevelTo, periodWords, reallocLine, reallocQuery,
   type Destination, type ReallocAtOldLevel, type ReallocDetail, type ReallocFilters, type ReallocList, type ReallocStatus,
 } from "@/lib/payment-reallocations";
 import { NewReallocation } from "./NewReallocation";
@@ -120,8 +120,8 @@ export function Reallocations({ filters, list, destinations, office, initial, ol
   return (
     <>
       <Note kind="info" title="A correction moves a verified payment to the purpose, session or semester it was meant for">
-        The payment&apos;s reference, amount, date, receipt and gateway record never change, and nothing is paid twice: the ledger moves the income between accounts with no new cash.
-        The destination&apos;s fee, what is already paid towards it and the balance are the finance engine&apos;s; a balance is paid through the student&apos;s normal payment page.
+        The payment&apos;s reference, amount, date, receipt and gateway record never change, and nothing is paid twice: no new cash is received, and where the purposes are booked to different income accounts the ledger moves the income.
+        Every purpose but the wallet top-up may be chosen. Where the finance engine keeps an account of the destination (school fees, the GST fee, the deferment fee, the SIWES fee), its fee, what is already paid towards it and the balance are the engine&apos;s, and a balance is paid through the student&apos;s normal payment page; for the others the payment is counted under the purpose, and the screen says what is, and what is not, created for it.
         A Bursar officer other than the one who initiated the correction approves it, and it is executed at once — or nothing changes.
       </Note>
       {err ? <ProblemNotice problem={err} /> : null}
@@ -169,7 +169,7 @@ export function Reallocations({ filters, list, destinations, office, initial, ol
             <span key="f">{r.from_purpose}<div className="sub2">{periodWords(r.from_session, r.from_semester, r.from_level)}</div></span>,
             <span key="t">{r.to_purpose}<div className="sub2">{periodWords(r.to_session, r.to_semester, r.to_level)}</div></span>,
             <span key="b" className="tnum">{r.balance_after == null ? "—" : money(Number(r.balance_after))}{r.surplus && Number(r.surplus) > 0 ? <div className="sub2">surplus {money(Number(r.surplus))}</div> : null}</span>,
-            <span key="st"><Pil kind={STATUS_WORDS[r.status]?.[0] ?? "grey"}>{STATUS_WORDS[r.status]?.[1] ?? r.status}</Pil>{r.flags && r.flags !== "{}" ? <div className="sub2">To follow up</div> : null}</span>,
+            <span key="st"><Pil kind={STATUS_WORDS[r.status]?.[0] ?? "grey"}>{STATUS_WORDS[r.status]?.[1] ?? r.status}</Pil>{needsFollowUp(r.flags) ? <div className="sub2">To follow up</div> : null}</span>,
             <span key="i" className="sub2">{formatDocDateTime(r.initiated_at)}<div>{r.initiated_by_me ? "by you" : r.initiated_by ?? ""}</div></span>,
             <Btn key="o" kind="secondary" busyLabel="Opening..." onClick={() => show(r.id)}>Open</Btn>,
           ])} texts={list.rows.map((r) => `${r.realloc_ref} ${r.reference} ${r.matric_no ?? ""} ${r.name} ${r.from_purpose} ${r.to_purpose}`)} />

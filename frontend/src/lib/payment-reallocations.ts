@@ -54,8 +54,12 @@ export interface CheckDestination {
   fee?: number | null; paidBefore?: number | null; applied: number; paidAfter?: number | null; balance?: number | null; surplus?: number | null; outcome?: Outcome | null;
 }
 
+/** V809: whether the correction posts a ledger journal — the payment is on the ledger, and its income account (or session) changes */
+export interface CheckLedger { posted: boolean; from?: string | null; to?: string | null; moves: boolean }
+
 export interface ReallocCheck {
-  ok: boolean; refusals: string[]; payment?: CheckPayment; student?: CheckStudent; source?: CheckSource; destination?: CheckDestination | null;
+  ok: boolean; refusals: string[]; /** V809: what the payment stands behind, or what the destination does not do — told, not refused */ warnings?: string[];
+  /** V809 */ ledger?: CheckLedger | null; payment?: CheckPayment; student?: CheckStudent; source?: CheckSource; destination?: CheckDestination | null;
 }
 
 export interface FoundPayment {
@@ -87,7 +91,7 @@ export interface ReallocDetail {
     before_state?: { source?: Account | null; destination?: Account | null; received: number } | null;
     after_state?: { source?: Account | null; destination?: Account | null; received: number } | null; flags?: string[] | string | null;
   };
-  student?: CheckStudent; source?: CheckSource; destination?: CheckDestination | null; refusalsNow?: string[];
+  student?: CheckStudent; source?: CheckSource; destination?: CheckDestination | null; refusalsNow?: string[]; /** V809 */ warningsNow?: string[];
   events: ReallocEvent[]; evidence: { id: string; filename: string; content_type: string; size_bytes: number; added_at: string; added_by?: string | null }[];
   paymentHistory: { ref: string; kind: string; status: string; from_what?: string | null; to_what?: string | null; initiated_at: string; executed_at?: string | null }[];
   result?: { status: string; failure?: string; flags?: string[]; balance?: number | null; surplus?: number | null };
@@ -137,7 +141,45 @@ export const FLAG_WORDS: Record<string, string> = {
   DESTINATION_OVERPAID: "The payment is more than the obligation — a surplus for the Bursary to carry forward or refund (Refunds & Credits)",
   SOURCE_REGISTRATION_UNCLEARED: "The student has a course registration in the session the payment left that their school fees no longer clear — for the Bursary to follow up",
   SOURCE_GST_UNPAID: "The student owes the GST fee of the session the payment left and no longer has it paid — for the Bursary to follow up",
+  // V809: what the payment stood behind, which the correction leaves or sets aside, and what the destination does not do
+  LINKED_GST_RECONCILED: "The payment was reconciled as an old-portal GST payment on Old GST Payments; that reconciliation was left as it stands",
+  LINKED_GST_DECIDED: "The Bursary had decided this GST payment on the GST fee review; that decision was left as it stands",
+  LINKED_DEFERMENT_REQUEST: "The payment was the fee of a deferment request; the request stands and keeps its record of the fee, which the correction did not touch",
+  LINKED_TRANSFER: "The payment counted towards an inter-departmental transfer; that link was set aside, so the transfer no longer counts it and its fee reads unpaid until it is paid again",
+  TRANSFER_LINK_SET_ASIDE: "The transfer link of the payment was set aside and is kept in this correction; reversing the correction puts it back",
+  DESTINATION_NO_RECORD: "The payment is counted under its new purpose in the reports and the ledger, but no hostel booking, transcript request, library settlement or transfer credit was created — the office that keeps that record finishes it there",
+  DESTINATION_SUMMER_CREDIT: "The payment is held as the student's open Summer credit for the session, as a Summer payment no charge uses is; it does not pay a Summer course by itself — the Bursary refunds it on the Summer credits desk, or moves it",
 };
+
+/** V809: the flags that only record what the correction left, set aside or did not do — nothing to follow up (the others are for the Bursary to follow up) */
+export const RECORDED_FLAGS = new Set([
+  "LINKED_GST_RECONCILED", "LINKED_GST_DECIDED", "LINKED_DEFERMENT_REQUEST", "LINKED_TRANSFER", "TRANSFER_LINK_SET_ASIDE",
+  "DESTINATION_NO_RECORD", "DESTINATION_SUMMER_CREDIT",
+]);
+
+/** V809: whether a correction's flags leave something for the Bursary to follow up (a balance, a surplus, a source left unpaid or uncleared) */
+export function needsFollowUp(flags: string[] | string | null | undefined): boolean {
+  const list = Array.isArray(flags) ? flags : typeof flags === "string" ? flags.replace(/[{}]/g, "").split(",").map((f) => f.trim()).filter(Boolean) : [];
+  return list.some((f) => !RECORDED_FLAGS.has(f));
+}
+
+/** V809: what the check says of the ledger before the correction is made */
+export function ledgerWords(l: CheckLedger | null | undefined): string {
+  if (!l) return "No new cash receipt";
+  if (l.moves) return `No new cash receipt — the ledger moves the income from account ${l.from ?? "—"} to account ${l.to ?? "—"}`;
+  if (!l.posted) return "No new cash receipt — the payment is not on the ledger yet; it is posted under its corrected purpose";
+  return `No new cash receipt — nothing to reclassify: both purposes are booked to the same income account (${l.from ?? "—"})`;
+}
+
+/** V809: what the check tells the officer without refusing the correction — each as the server words it */
+export function checkWarnings(c: Pick<ReallocCheck, "warnings"> | null | undefined): { code: string; words: string }[] {
+  return (c?.warnings ?? []).map(refusalParts);
+}
+
+/** V809: whether the finance engine keeps an account of what is owed on the destination (a fee, what is paid towards it, a balance) */
+export function destinationHasAccount(d: Pick<CheckDestination, "fee"> | null | undefined): boolean {
+  return d?.fee != null;
+}
 
 /** a refusal as the server words it ("REALLOC_GST_SHORT: the GST fee is …"): its code and its words */
 export function refusalParts(r: string): { code: string; words: string } {

@@ -82,7 +82,9 @@ class PaymentReallocationIT {
             // the purposes, the payment found, the student's sessions with their level
             List<Map> destinations = it.getList(sao, BASE + "/destinations").getBody();
             assertThat(destinations).anySatisfy(d -> assertThat(d).containsEntry("code", "SCHOOL_FEES").containsEntry("supported", true));
-            assertThat(destinations).anySatisfy(d -> assertThat(d).containsEntry("code", "HOSTEL_FEE").containsEntry("supported", false));
+            assertThat(destinations).anySatisfy(d -> assertThat(d).containsEntry("code", "HOSTEL_FEE").containsEntry("supported", true));   // V809: every purpose but the wallet top-up
+            assertThat(destinations).anySatisfy(d -> assertThat(d).containsEntry("code", "SIWES_FEE").containsEntry("supported", true));
+            assertThat(destinations).anySatisfy(d -> assertThat(d).containsEntry("code", "WALLET_TOP_UP").containsEntry("supported", false));
             List<Map> found = it.getList(sao, BASE + "/payments?q=" + matric).getBody();
             assertThat(found).anySatisfy(p -> assertThat(p).containsEntry("reference", ref).containsEntry("eligible", true));
             List<Map> periods = it.getList(sao, BASE + "/periods?payment=" + payment).getBody();
@@ -97,6 +99,18 @@ class PaymentReallocationIT {
             assertThat(((Number) dest.get("paidBefore")).doubleValue()).isEqualTo(50000);
             assertThat(((Number) dest.get("balance")).doubleValue()).isEqualTo(30000);
             assertThat(dest).containsEntry("outcome", "PART_PAID");
+            // V809: what the check tells without refusing, and whether the ledger moves (a payment the engine has nothing to say of: no warnings)
+            assertThat((List<?>) check.getBody().get("warnings")).as("warnings").isEmpty();
+            assertThat(check.getBody()).containsKey("ledger");
+            // V809: every purpose but the wallet top-up may be chosen; one the engine keeps no account of has no fee in the check
+            ResponseEntity<Map> exam = it.get(sao, BASE + "/check?payment=" + payment + "&purpose=EXAMINATION&session=" + session);
+            assertThat(exam.getStatusCode().value()).as(String.valueOf(exam.getBody())).isEqualTo(200);
+            assertThat(exam.getBody()).containsEntry("ok", true);
+            assertThat(((Map) exam.getBody().get("destination")).get("fee")).isNull();
+            assertThat(((Map) exam.getBody().get("destination")).get("purpose")).isEqualTo("Examination fee " + session);
+            ResponseEntity<Map> wallet = it.get(sao, BASE + "/check?payment=" + payment + "&purpose=WALLET_TOP_UP&session=" + session);
+            assertThat(wallet.getBody()).containsEntry("ok", false);
+            assertThat(String.valueOf(((List<?>) wallet.getBody().get("refusals")).get(0))).startsWith("REALLOC_PURPOSE_UNSUPPORTED");
 
             // initiated only by the Bursary's officers, with what was wrong and a reason that says why
             Map<String, Object> body = Map.of("payment", payment, "purpose", "SCHOOL_FEES", "session", session, "reasonCode", "WRONG_PURPOSE",

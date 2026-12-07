@@ -376,6 +376,7 @@ class PaymentReallocationController {
         out.put("destination", chk.get("destination"));
         if (open) {
             out.put("refusalsNow", chk.get("refusals"));
+            out.put("warningsNow", chk.get("warnings"));   // V809: what the payment stands behind and what the destination does not do — the deciding Bursar reads it too
         }
         out.put("events", jdbc.sql("""
                 SELECT e.action, e.note, e.at, e.actor_office, helpdesk.person_name(e.actor_id) AS actor
