@@ -35,7 +35,9 @@ import org.springframework.web.bind.annotation.RestController;
  * curriculum and every other student's registration are untouched; the entry is withdrawn and kept so, its snapshot on the
  * correction (RCR-YYYY-NNNNN) with how the course came onto the registration. A course that carries a result is held until the
  * Registrar or the Deputy Registrar — not the officer who asked — confirms it (the University's decision of 15 November 2026); the
- * mark then stays on its sheet as history. Only the Director of ICT's undo puts a course back. Every rule is the database's
+ * mark then stays on its sheet as history. Only the Director of ICT's undo puts a course back, with one exception (V808): a removal that a
+ * Summer Semester decision adopted is marked put back by the portal when the Academic Office reopens the course, the student chooses it again
+ * and pays it; the Director's own undo is held for such a removal while a selection names it. Every rule is the database's
  * (registration.request_entry_removal, decide_entry_removal, undo_entry_removal), which re-checks the acting office; nothing here
  * writes an entry.
  */

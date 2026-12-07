@@ -166,6 +166,8 @@ export function Corrections({ office, initialMatric }: { office: string | null; 
         The course, the curriculum and every other student&rsquo;s registration stay as they are. A course without a result is withdrawn at once. A course
         with a result (any mark, F or ABS included) keeps counting until the Registrar or the Deputy Registrar confirms its removal; the mark then stays on
         its sheet as history. A removal sticks: the student&rsquo;s own save or an old-portal upload does not bring the course back; only its undo here does.
+        One exception: a removal that a Summer Semester decision adopted is marked put back by the portal itself when the Academic Office reopens the course
+        and the student chooses it again and pays it; the undo here is held for such a removal while a Summer selection names it.
         Issued transcripts are flagged for review, and the student&rsquo;s change history lists every removal.
       </Note>
       <Tabs<Which> label="Course registration correction" value={tab} onChange={setTab} items={[

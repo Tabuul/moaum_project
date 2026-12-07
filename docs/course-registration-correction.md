@@ -139,7 +139,7 @@ second result, so it does not stop a removal: a class whose mark is only a rolle
 
 ## How a removal sticks
 
-Nothing puts the course back on that registration but the Director's undo:
+Nothing puts the course back on that registration but the Director's undo (the one exception, a paid Summer Semester course, is described after the list):
 
 - **The database** (`registration.entry_removal_holds`): while an applied removal stands, an entry's status cannot leave
   WITHDRAWN, nor can the entry be inserted again. A student's save, an office's add or a load is refused with `RCR_REMOVED`
@@ -154,6 +154,19 @@ Nothing puts the course back on that registration but the Director's undo:
   it: "a Course Registration Correction has been recorded on this course since the upload; left as it is".
 - **Duplicate results** (V702): a class with a removal pending or applied is not decided there (`DUP_REMOVAL`: "settle that
   first"). The duplicates list shows a class taken off as withdrawn.
+
+**The one exception: a paid Summer Semester course.** The Summer Semester's own decision on a paid course (Not outstanding or
+Reject) takes the entry off the registration by this route, or adopts a removal the Director made (V779), and while a selection
+names such a removal the Director's undo is refused (`SUMMER_REMOVAL_HELD`). The portal lets the removal go itself, and only one
+way: when the student has chosen the course again in the Summer and paid it (V807), `registration.summer_materialize` marks the
+removal UNDONE and the entry returns; the Director's page lists it as put back, with the reason "Summer Semester: the student chose
+the course again and paid it" and no name, because a student's own choice names no person. Since V808 this holds for the
+Director's own removal too, once a Summer decision has adopted it: the Academic Office reopens the course (the Reopen on the
+Summer queue, refused `SUMMER_NOT_IN_POOL` for a course the student's pool no longer holds), the student chooses it again, and
+when it is paid the portal marks the removal UNDONE with the reason "Summer Semester: the Academic Office reopened the course the
+Director of ICT had taken off, and the student chose it again and paid it". The Reopen alone puts nothing back, the Director's undo
+stays refused until the payment, and a student's save and an old-portal upload are still refused (`RCR_REMOVED`,
+`REMOVED_ON_RECORD`). See `docs/summer-semester.md`.
 
 ## A removed course counts nowhere
 

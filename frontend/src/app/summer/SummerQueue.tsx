@@ -6,7 +6,8 @@
  *  and its fee is held as a Summer credit (the portal applies it to another course of the same Summer the student owes or selects, V796; the
  *  Bursar settles what is never used); nothing is refunded automatically. The list is paged and
  *  filtered by the server (the offices that only read see it without the bars; a Head of Department sees their department's, a
- *  Dean their faculty's). */
+ *  Dean their faculty's). A decided course that the Summer decision itself took off a paid registration is not reopened here (the student chooses it again, V807); one the Director
+ *  of ICT had taken off is (V808): it goes back to pending and the credit pays it when the student chooses it again. */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -18,7 +19,7 @@ import { notify, notifyProblem } from "@/components/proto/Toast";
 import { useQueryNav } from "@/lib/query-nav";
 import type { Problem } from "@/lib/api";
 import {
-  BASIS_WORD, CHOSEN_OVER_PASS_LABEL, CHOSEN_OVER_PASS_TITLE, DECISION_WORD, FLAG_FILTER_WORD, STATE_FILTER_WORD, VERIFICATIONS, categoryPill, chunk, decisionPreview, defaultQueueState, deskHref, evidenceTone, evidenceWord, failedInWord, naira,
+  BASIS_WORD, CHOSEN_OVER_PASS_LABEL, CHOSEN_OVER_PASS_TITLE, DECISION_WORD, FLAG_FILTER_WORD, REOPEN_DIALOG_NOTE, STATE_FILTER_WORD, VERIFICATIONS, categoryPill, chunk, decisionPreview, defaultQueueState, deskHref, evidenceTone, evidenceWord, failedInWord, naira,
   num, plural, reasonOk, registrationCategoryWord, reviewReasonWord, selectionVerificationWord, sessionPath, verificationTone, viaWord,
   type SummerDecideAnswer, type SummerReconcileAnswer, type SummerSelectionRow, type SummerSelectionsView,
 } from "@/lib/summer";
@@ -108,7 +109,7 @@ function DecideDialog({ session, pending, onClose, onDone }: { session: string; 
       ) : pending.decision === "CONFIRM" ? (
         <div className="sub2">The selection is confirmed outstanding against the record. A course the student chose with a pass on record may be confirmed: it stays on the registration. A pass published after the course was selected cannot be confirmed: decide Not outstanding or Reject. A course the student says they passed is kept registered, not confirmed.</div>
       ) : (
-        <div className="sub2">The selection goes back to pending verification. A course already decided and paid cannot be reopened here: the student may choose it again, and it then comes back to pending verification.</div>
+        <div className="sub2">{REOPEN_DIALOG_NOTE}</div>
       )}
       {busy && pending.ids.length > 200 ? <div className="sub2 mt-1" role="status">{done} of {chunk(pending.ids, 200).length} groups of 200 decided…</div> : null}
       {problem ? <ProblemNotice problem={problem} /> : null}

@@ -14,7 +14,7 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { notify, notifyProblem } from "@/components/proto/Toast";
 import { day } from "@/lib/format";
 import {
-  CHOSEN_OVER_PASS_FLAG, CHOSEN_OVER_PASS_TITLE, REVIEW_ACTION_WORD, categoryPill, chargeStateWord, chosenOverPassNote, confirmOffered, evidenceTone, evidenceWord, failedInWord, keepOffered, naira, originSourceWord, registrationCategoryWord, reviewReasonWord, sessionPath,
+  CHOSEN_OVER_PASS_FLAG, CHOSEN_OVER_PASS_TITLE, REVIEW_ACTION_WORD, categoryPill, chargeStateWord, chosenOverPassNote, confirmOffered, evidenceTone, evidenceWord, failedInWord, keepOffered, naira, originSourceWord, registrationCategoryWord, reopenOffered, reviewReasonWord, sessionPath,
   selectionVerificationWord, verificationTone, viaWord, semesterWord, type SummerSelectionDetail, type SummerSelectionRow,
 } from "@/lib/summer";
 import { call, read, type DeskResult } from "./deskApi";
@@ -56,7 +56,7 @@ export function SelectionDetail({ session, id, maySet, onClose, onDecide, onChan
   const actions: [Decision, string, "primary" | "ghost" | "urgent"][] = sel ? ([
     ["KEEP", "Keep registered…", "primary"], ["CONFIRM", "Confirm", "primary"], ["NOT_OUTSTANDING", "Not outstanding…", "ghost"], ["REJECT", "Reject…", "urgent"], ["REOPEN", "Reopen", "ghost"],
   ] as [Decision, string, "primary" | "ghost" | "urgent"][]).filter(([x]) =>
-    !(x === "CONFIRM" && sel.state === "CONFIRMED_OUTSTANDING" && !sel.needs_review) && !(x === "REOPEN" && sel.state === "PENDING_VERIFICATION")
+    !(x === "CONFIRM" && sel.state === "CONFIRMED_OUTSTANDING" && !sel.needs_review) && !(x === "REOPEN" && !reopenOffered(sel))   // nothing to reopen on a pending selection; a Director-removed course the Office has not decided accepts only Not outstanding or Reject (V808)
     && !(x === "CONFIRM" && !confirmOffered(sel))   // a pass published after the choice cannot be confirmed (SUMMER_PASSED_CONFIRM): decide it Not outstanding or Reject
     && !(x === "KEEP" && !keepOffered(sel)) && !((x === "CONFIRM" || x === "REOPEN") && sel.claim_open)   // V798: a waiting claim is kept with a reason or decided
     && !(x === "NOT_OUTSTANDING" && sel.state === "NOT_OUTSTANDING") && !(x === "REJECT" && sel.state === "REJECTED")) : [];

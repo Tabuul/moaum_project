@@ -539,13 +539,14 @@ export function isDecided(c: Pick<SummerCourse, "verification">): boolean {
 }
 
 /** whether the database still closes a decided course to the student (it gives the reason DECIDED_REJECTED or DECIDED_NOT_OUTSTANDING and no box): nothing but the
- *  decision holds the course in the pool now (the Academic Office may authorise it), or someone other than the Summer decision took it off the registration */
+ *  decision holds the course in the pool now (the Academic Office may authorise it), or someone other than the Summer decision took it off the registration (the Director of
+ *  ICT's removal stands: the Academic Office reopens the course, V808, and the student then chooses it again) */
 export function decidedClosed(c: Pick<SummerCourse, "selectable" | "reason">): boolean {
   return c.selectable === false && (c.reason === "DECIDED_REJECTED" || c.reason === "DECIDED_NOT_OUTSTANDING");
 }
 /** what a row says beside the reason's own word when the database still closes a decided course: the page says it cannot be chosen again only of a course the database closed.
- *  It names the student's department, not the Academic Office: one closure (the Director of ICT's removal stands) is one neither office can reopen, and the department
- *  is the door that finds who can */
+ *  It names the student's department, not the Academic Office: one closure (the Director of ICT's removal stands) is one the Academic Office reopens (V808) at the department's request, and the department
+ *  is the door the student has to it (a closure the Office has not reopened stays closed to the student) */
 export const DECIDED_CLOSED_WORD = "It cannot be chosen again now. If you think this is wrong, ask your department.";
 
 /** whether the student may choose a decided course again from the picker: it is selectable, and the page lets the student select now (canSelect is false while registration is
@@ -1229,6 +1230,16 @@ export const DECISION_WORD: Record<string, { label: string; done: string; needsR
   KEEP: { label: "Keep registered", done: "kept on the registration", needsReason: true },
 };
 
+/** what the Reopen dialog says (V808). A decided course goes back to pending verification. The database refuses the Reopen of a PAID course that the Summer decision itself took off the
+ *  registration (SUMMER_DECIDED_PAID): the student's own choice is the way back (V807). A course the Director of ICT had taken off, whose removal the decision adopted, is reopened by the Academic
+ *  Office once it is decided: until then the course is flagged as taken off the registration and accepts only Not outstanding or Reject (SUMMER_ENTRY_REMOVED). The fee the decision held stays a Summer
+ *  credit and pays it when the student chooses it again, and the entry then returns and the Director's removal is marked undone. A course the student's pool no longer holds is refused until the
+ *  Office authorises it (SUMMER_NOT_IN_POOL). Neither the queue's rows nor the drawer's say which of the two a course is, so the dialog says both and the database answers per row */
+export const REOPEN_DIALOG_NOTE = "The selection goes back to pending verification. A paid course that the Summer decision itself (Not outstanding or Reject) took off the registration cannot be reopened here: "
+  + "the student chooses it again, and it then comes back to pending verification. A course the Director of ICT had taken off the registration can be reopened here once the Office has decided it "
+  + "Not outstanding or Rejected; until then it accepts only those two decisions. The student is told they may choose it again, and the fee held as a Summer credit pays it when they do; "
+  + "the course then returns to the registration and the Director's removal is marked undone. A course the student's pool no longer holds is refused until the Academic Office authorises it.";
+
 /** the Summer's own words of a review row's action in the selection's history */
 export const REVIEW_ACTION_WORD: Record<string, string> = {
   CONFIRMED: "Confirmed", NOT_OUTSTANDING: "Found not outstanding", REJECTED: "Rejected", REOPENED: "Reopened", CLARIFICATION_ASKED: "Clarification asked",
@@ -1443,6 +1454,14 @@ export function claimRefreshOn(problem: { code?: string | null }): boolean {
  *  registration (the database refuses both, SUMMER_PASSED_KEEP and SUMMER_ENTRY_REMOVED) */
 export function keepOffered(sel: { claim_open?: boolean; evidence?: Evidence | null; review_flag?: string | null }): boolean {
   return sel.claim_open === true && sel.evidence !== "RESULT_PASSED" && sel.review_flag !== "ENTRY_REMOVED" && sel.review_flag !== "PASSED_ON_RECORD";
+}
+
+/** whether the drawer offers Reopen on a selection (V808): a course the Director of ICT took off the registration and the Office has not yet decided is flagged ENTRY_REMOVED and accepts only
+ *  Not outstanding or Reject (SUMMER_ENTRY_REMOVED), so Reopen is not offered there; once decided (Not outstanding or Rejected) it is. A pending selection has nothing to reopen. The bulk bar
+ *  does not use this: it acts on many rows and the database answers per row */
+export function reopenOffered(sel: { state?: string | null; review_flag?: string | null }): boolean {
+  if (sel.state === "PENDING_VERIFICATION") return false;
+  return !(sel.review_flag === "ENTRY_REMOVED" && sel.state !== "NOT_OUTSTANDING" && sel.state !== "REJECTED");
 }
 
 /** a claim in the student's own words, by where it stands */

@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1174
+\set EXPECTED 1181
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -54911,6 +54911,204 @@ BEGIN
       coalesce(v_err IS NULL AND u_units = '3/3', false), format('err=%s | %s', v_err, u_units));
   PERFORM pg_temp.assert('V807: when the class has been examined, the student''s issued documents are flagged as the Director''s undo flags them when the course returns (a document issued after the rejection), and not when the class has no mark',
       coalesce(v_err IS NULL AND w_flag LIKE 'false/true/A course taken off the student''s registration was put back (RCR-%' AND u_flag = 'false', false), format('err=%s | %s | %s', v_err, w_flag, u_flag));
+END $$;
+
+-- ── V808: the Academic Office reopens a Summer course the Director of ICT took off the registration; the student chooses it again ──
+-- (1) the Office's Reopen of a decided course whose entry the Director's removal took off (Rejected or Not outstanding), what it refuses still, (2) the student's choosing it again puts the entry back, undoing the Director's removal, (3) the notice and the removal of the entry that came back
+DO $$
+DECLARE SP text := '9897/9898'; S text := '9898/9899'; who uuid := gen_random_uuid(); prog text := 'C98005'; dept text; v_err text := NULL;
+        f uuid; f2 uuid; g uuid; j jsonb; r jsonb; v_reg uuid; v_off uuid; ict_ref text; sel_f uuid;
+        m_open text; m_open2 text; m_switch2 text; m_still text; m_back text; m_rm text; m_notice text; m_again text; m_money text; m_page text; m_try text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason','check V808',true);
+    dept := pg_temp.v779_world(SP,S,prog);
+    -- F paid ZZV 301, the Director of ICT took the entry off, the Office rejected the course adopting that removal: the course is closed to F (V807)
+    f := pg_temp.v779_student('989701',prog,SP,400);
+    PERFORM pg_temp.v796_pay(f,S,ARRAY['ZZV 301'],who);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    FOR v_reg, v_off IN SELECT cr.id, o.id FROM registration.course_registration cr JOIN registration.entry en ON en.registration_id = cr.id JOIN catalogue.offering o ON o.id = en.offering_id
+                         WHERE cr.student_id = f AND cr.semester = 3 AND o.course_code = 'ZZV 301' LOOP
+        PERFORM registration.request_entry_removal(f, jsonb_build_array(jsonb_build_object('registrationId', v_reg, 'offeringId', v_off)), 'The course was counted by mistake');
+    END LOOP;
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v796_reject(ARRAY[f],ARRAY['ZZV 301']);
+    sel_f := (SELECT id FROM registration.summer_selection WHERE student_id = f AND course_code = 'ZZV 301');
+    ict_ref := (SELECT removal_ref FROM registration.summer_selection WHERE id = sel_f);
+    m_page := (SELECT x.status||'/'||x.verification||'/'||x.selectable||'/'||coalesce(x.reason,'-') FROM registration.summer_selectable(f,S) x WHERE x.course_code='ZZV 301');
+    -- what the Office still cannot do with it: Confirm it, take it from one decision to the other
+    r := registration.summer_verify(ARRAY[sel_f], 'CONFIRM', NULL, NULL);
+    m_still := 'confirm ' || (r ->> 'decided') || '/' || coalesce(r -> 'refused' -> 0 ->> 'code', '-');
+    r := registration.summer_verify(ARRAY[sel_f], 'NOT_OUTSTANDING', 'Found passed on the old records', NULL);
+    m_still := m_still || ' switch ' || (r ->> 'decided') || '/' || coalesce(r -> 'refused' -> 0 ->> 'code', '-');
+    -- the Office reopens it
+    r := registration.summer_verify(ARRAY[sel_f], 'REOPEN', NULL, NULL);
+    m_open := (r ->> 'decided') || '/' || jsonb_array_length(r -> 'refused') || ' | ' || pg_temp.v807_w(f,'ZZV 301') || ' | ref kept ' || (SELECT (removal_ref = ict_ref)::text FROM registration.summer_selection WHERE id = sel_f)
+              || ' | ' || pg_temp.v796_words(f);
+    m_page := m_page || ' >> ' || (SELECT x.status||'/'||x.verification||'/'||x.selectable||'/'||coalesce(x.reason,'-') FROM registration.summer_selectable(f,S) x WHERE x.course_code='ZZV 301');
+    m_notice := (SELECT count(*) FROM platform.notice WHERE about_id = f AND template_key = 'SUMMER_COURSE_REVIEWED' AND body LIKE '%ZZV 301: reopened by the Academic Office, you may choose it again%')::text;
+    -- F chooses it again: the credit of the earlier payment pays it, the entry comes back and the Director's removal is undone
+    PERFORM pg_temp.v793_as('student', f);
+    j := registration.summer_select(f,S,ARRAY['ZZV 301']);
+    PERFORM pg_temp.v793_as('academic', who);
+    m_back := pg_temp.v807_w(f,'ZZV 301') || ' | paidFromCredit ' || (j ->> 'paidFromCredit') || ' | money ' || pg_temp.v796_money(f) || ' | issues ' || (SELECT count(*) FROM registration.summer_issue WHERE student_id = f);
+    m_rm := (SELECT er.state || '/' || (er.undo_reason = 'Summer Semester: the Academic Office reopened the course the Director of ICT had taken off, and the student chose it again and paid it')::text || '/' || (er.undone_by IS NULL)::text FROM registration.entry_removal er WHERE er.ref = ict_ref)
+            || ' | selection ref ' || coalesce((SELECT removal_ref FROM registration.summer_selection WHERE id = sel_f), '-');
+    -- the Director removes the entry that came back: the selection is flagged as for any paid course
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    FOR v_reg, v_off IN SELECT cr.id, o.id FROM registration.course_registration cr JOIN registration.entry en ON en.registration_id = cr.id JOIN catalogue.offering o ON o.id = en.offering_id
+                         WHERE cr.student_id = f AND cr.semester = 3 AND o.course_code = 'ZZV 301' AND en.status NOT IN ('DROPPED','WITHDRAWN') LOOP
+        PERFORM registration.request_entry_removal(f, jsonb_build_array(jsonb_build_object('registrationId', v_reg, 'offeringId', v_off)), 'The course was counted by mistake again');
+    END LOOP;
+    PERFORM pg_temp.v793_as('academic', who);
+    m_again := pg_temp.v807_w(f,'ZZV 301');
+    -- F2: the same for a course the Office found NOT OUTSTANDING; G: a course the Summer decision itself took off is not reopened by the Office (the student's own choice is the way back)
+    f2 := pg_temp.v779_student('989702',prog,SP,400);
+    PERFORM pg_temp.v796_pay(f2,S,ARRAY['ZZV 301'],who);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    FOR v_reg, v_off IN SELECT cr.id, o.id FROM registration.course_registration cr JOIN registration.entry en ON en.registration_id = cr.id JOIN catalogue.offering o ON o.id = en.offering_id
+                         WHERE cr.student_id = f2 AND cr.semester = 3 AND o.course_code = 'ZZV 301' LOOP
+        PERFORM registration.request_entry_removal(f2, jsonb_build_array(jsonb_build_object('registrationId', v_reg, 'offeringId', v_off)), 'The course was counted by mistake');
+    END LOOP;
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = f2 AND course_code = 'ZZV 301'), 'NOT_OUTSTANDING', 'Found passed on the old records', NULL);
+    r := registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = f2 AND course_code = 'ZZV 301'), 'REJECT', 'Not offered this Summer at all', NULL);
+    m_switch2 := (r ->> 'decided') || '/' || coalesce(r -> 'refused' -> 0 ->> 'code', '-');
+    r := registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = f2 AND course_code = 'ZZV 301'), 'REOPEN', NULL, NULL);
+    PERFORM pg_temp.v793_as('student', f2); m_try := pg_temp.v793_try(f2,S,ARRAY['ZZV 301']); PERFORM pg_temp.v793_as('academic', who);
+    m_open2 := (r ->> 'decided') || '/' || jsonb_array_length(r -> 'refused') || ' | ' || m_try || ' | ' || pg_temp.v807_w(f2,'ZZV 301') || ' | money ' || pg_temp.v796_money(f2) || ' | issues ' || (SELECT count(*) FROM registration.summer_issue WHERE student_id = f2);
+    g := pg_temp.v779_student('989703',prog,SP,400);
+    PERFORM pg_temp.v796_pay(g,S,ARRAY['ZZV 301'],who);
+    PERFORM pg_temp.v796_reject(ARRAY[g],ARRAY['ZZV 301']);
+    r := registration.summer_verify(ARRAY(SELECT id FROM registration.summer_selection WHERE student_id = g AND course_code = 'ZZV 301'), 'REOPEN', NULL, NULL);
+    m_money := (r ->> 'decided') || '/' || coalesce(r -> 'refused' -> 0 ->> 'code', '-');
+    RAISE EXCEPTION 'the V808 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT; IF v_err = 'the V808 check undoes its writes' THEN v_err := NULL; END IF; END;
+  PERFORM pg_temp.assert('V808: the Academic Office reopens a decided course the Director of ICT took off the registration — it goes back to Pending (REOPENED by the Office), the student is told, the course is selectable again, its fee stays a Summer credit — and still refuses to confirm it or to take it from one decision to the other',
+      coalesce(v_err IS NULL AND m_still = 'confirm 0/SUMMER_DECIDED_PAID switch 0/SUMMER_DECIDED_PAID'
+               AND m_open LIKE '1/0 | PENDING_VERIFICATION/-/over=false/flag=-/ev=NO_RESULT | charge CANCELLED | entry WITHDRAWN/CURRENT | ref kept true | charges PROGRAMME:CANCELLED:false,ZZV 301:CANCELLED:false | credits DECISION/5000.00/OPEN,DECISION/50000.00/OPEN'
+               AND m_page = 'TAKEN_OFF/REJECTED/false/DECIDED_REJECTED >> OUTSTANDING/PENDING_VERIFICATION/true/-' AND m_notice = '1', false),
+      format('err=%s | %s | %s | %s | %s', v_err, m_still, m_open, m_page, m_notice));
+  PERFORM pg_temp.assert('V808: the student chooses the reopened course again: the credit of the earlier payment pays it, the entry comes back and the Director''s removal is marked UNDONE with the Academic Office''s reopening as the reason, the selection no longer names it, the money adds up and no issue is written',
+      coalesce(v_err IS NULL AND m_back = 'PENDING_VERIFICATION/-/over=false/flag=-/ev=NO_RESULT | charge CANCELLED,PAID | entry APPROVED/CURRENT | paidFromCredit 5000.00 | money true | issues 0'
+               AND m_rm = 'UNDONE/true/true | selection ref -', false),
+      format('err=%s | %s | %s', v_err, m_back, m_rm));
+  PERFORM pg_temp.assert('V808: the entry that came back is the Director''s to take off again — the selection is flagged ENTRY_REMOVED as for any paid course; a course found not outstanding is reopened the same way and is selectable and paid at once; a course the Summer decision itself took off is still not reopened by the Office',
+      coalesce(v_err IS NULL AND m_again LIKE 'PENDING_VERIFICATION/-/over=false/flag=ENTRY_REMOVED/ev=NO_RESULT | charge CANCELLED,PAID | entry WITHDRAWN/CURRENT'
+               AND m_open2 = '1/0 | selected 1 | PENDING_VERIFICATION/-/over=false/flag=-/ev=NO_RESULT | charge CANCELLED,PAID | entry APPROVED/CURRENT | money true | issues 0' AND m_money = '0/SUMMER_DECIDED_PAID' AND m_switch2 = '0/SUMMER_DECIDED_PAID', false),
+      format('err=%s | %s | %s | %s | %s', v_err, m_again, m_open2, m_money, m_switch2));
+END $$;
+
+-- (4) a Reopen the student's pool cannot honour is refused; the notice while the window is closed; a batch of Director-removed and ordinary courses told apart; the Registry-confirmed removal of a course with a mark
+DO $$
+DECLARE SP text := '9899/9900'; S text := '9900/9901'; who uuid := gen_random_uuid(); prog text := 'C98006'; dept text; v_err text := NULL;
+        h uuid; w uuid; m uuid; k uuid; r jsonb; j jsonb; v_reg uuid; v_off uuid; sel_h uuid; sel_w uuid; sel_k uuid; i int;
+        ict_ids uuid[] := ARRAY[]::uuid[]; ord_ids uuid[] := ARRAY[]::uuid[]; ict_students uuid[] := ARRAY[]::uuid[]; ord_students uuid[] := ARRAY[]::uuid[]; rid uuid;
+        m_pool text; m_pool2 text; m_closed text; m_batch text; m_reg text;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM set_config('moaum.reason','check V808',true);
+    dept := pg_temp.v779_world(SP,S,prog);
+    -- H: ZZV 410 was named by authorisation, paid, taken off by the Director and rejected by the Office; the authorisation is then withdrawn: nothing but the decided selection holds the course
+    h := pg_temp.v779_student('989801',prog,SP,400);
+    PERFORM registration.summer_authorise(S, h, ARRAY['ZZV 410'], 'Named by the Academic Office for the check', false);
+    PERFORM pg_temp.v796_pay(h,S,ARRAY['ZZV 410'],who);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    FOR v_reg, v_off IN SELECT cr.id, o.id FROM registration.course_registration cr JOIN registration.entry en ON en.registration_id = cr.id JOIN catalogue.offering o ON o.id = en.offering_id
+                         WHERE cr.student_id = h AND cr.semester = 3 AND o.course_code = 'ZZV 410' LOOP
+        PERFORM registration.request_entry_removal(h, jsonb_build_array(jsonb_build_object('registrationId', v_reg, 'offeringId', v_off)), 'The course was counted by mistake');
+    END LOOP;
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v796_reject(ARRAY[h],ARRAY['ZZV 410']);
+    PERFORM registration.summer_authorise(S, h, ARRAY['ZZV 410'], 'The naming is withdrawn for the check', true);
+    sel_h := (SELECT id FROM registration.summer_selection WHERE student_id = h AND course_code = 'ZZV 410');
+    r := registration.summer_verify(ARRAY[sel_h], 'REOPEN', NULL, NULL);
+    m_pool := (r ->> 'decided') || '/' || coalesce(r -> 'refused' -> 0 ->> 'code', '-') || ' | ' || (SELECT x.state || '/' || coalesce(x.removal_ref IS NOT NULL, false)::text FROM registration.summer_selection x WHERE x.id = sel_h)
+              || ' | notices ' || (SELECT count(*) FROM platform.notice WHERE about_id = h AND template_key = 'SUMMER_COURSE_REVIEWED' AND body LIKE '%reopened by the Academic Office%');
+    PERFORM registration.summer_authorise(S, h, ARRAY['ZZV 410'], 'Named again by the Academic Office for the check', false);
+    r := registration.summer_verify(ARRAY[sel_h], 'REOPEN', NULL, NULL);
+    m_pool2 := (r ->> 'decided') || '/' || jsonb_array_length(r -> 'refused') || ' | ' || (SELECT x.state FROM registration.summer_selection x WHERE x.id = sel_h) || ' | page '
+               || (SELECT x.selectable::text FROM registration.summer_selectable(h,S) x WHERE x.course_code = 'ZZV 410');
+    -- W: the Summer registration is closed when the Office reopens a Director-removed course: the notice says when the student may choose it
+    w := pg_temp.v779_student('989802',prog,SP,400);
+    PERFORM pg_temp.v796_pay(w,S,ARRAY['ZZV 301'],who);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    FOR v_reg, v_off IN SELECT cr.id, o.id FROM registration.course_registration cr JOIN registration.entry en ON en.registration_id = cr.id JOIN catalogue.offering o ON o.id = en.offering_id
+                         WHERE cr.student_id = w AND cr.semester = 3 AND o.course_code = 'ZZV 301' LOOP
+        PERFORM registration.request_entry_removal(w, jsonb_build_array(jsonb_build_object('registrationId', v_reg, 'offeringId', v_off)), 'The course was counted by mistake');
+    END LOOP;
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v796_reject(ARRAY[w],ARRAY['ZZV 301']);
+    PERFORM registration.summer_set_period(S, 'CLOSED', current_date - 1, current_date + 10, current_date + 20, current_date + 25, current_date + 30, NULL, NULL, NULL, 'check V808 closed');
+    sel_w := (SELECT id FROM registration.summer_selection WHERE student_id = w AND course_code = 'ZZV 301');
+    r := registration.summer_verify(ARRAY[sel_w], 'REOPEN', NULL, NULL);
+    m_closed := (r ->> 'decided') || '/' || jsonb_array_length(r -> 'refused') || ' | open ' || registration.summer_open(S) || ' | '
+                || (SELECT string_agg(left(n.body, 400), ' // ') FROM platform.notice n WHERE n.about_id = w AND n.template_key = 'SUMMER_COURSE_REVIEWED' AND n.channel = 'PORTAL');
+    PERFORM registration.summer_set_period(S, 'OPEN', current_date - 1, current_date + 10, current_date + 20, current_date + 25, current_date + 30, NULL, NULL, NULL, 'check V808 open again');
+    -- a batch: three Director-removed rejected courses and ordinary paid, confirmed ones, in one Reopen: the line goes to the Director-removed courses' students only (the ordinary ones are reopened as before)
+    FOR i IN 1 .. 3 LOOP
+        m := pg_temp.v779_student('9898' || (10 + i), prog, SP, 400);
+        INSERT INTO people.student_contact (student_id, email) VALUES (m, 'zz.v808.' || i || '@example.test') ON CONFLICT (student_id) DO UPDATE SET email = EXCLUDED.email;
+        PERFORM pg_temp.v796_pay(m,S,ARRAY['ZZV 301'],who);
+        PERFORM set_config('moaum.actor_office', 'ict', true);
+        FOR v_reg, v_off IN SELECT cr.id, o.id FROM registration.course_registration cr JOIN registration.entry en ON en.registration_id = cr.id JOIN catalogue.offering o ON o.id = en.offering_id
+                             WHERE cr.student_id = m AND cr.semester = 3 AND o.course_code = 'ZZV 301' LOOP
+            PERFORM registration.request_entry_removal(m, jsonb_build_array(jsonb_build_object('registrationId', v_reg, 'offeringId', v_off)), 'The course was counted by mistake');
+        END LOOP;
+        PERFORM pg_temp.v793_as('academic', who);
+        PERFORM pg_temp.v796_reject(ARRAY[m],ARRAY['ZZV 301']);
+        ict_students := ict_students || m;
+        ict_ids := ict_ids || (SELECT id FROM registration.summer_selection WHERE student_id = m AND course_code = 'ZZV 301');
+    END LOOP;
+    i := 0;
+    WHILE i < 25 AND (i < 4 OR NOT EXISTS (SELECT 1 FROM unnest(ord_ids) o WHERE o > (SELECT x FROM unnest(ict_ids) x ORDER BY x LIMIT 1))) LOOP
+        i := i + 1;
+        m := pg_temp.v779_student('9898' || (30 + i), prog, SP, 400);
+        PERFORM pg_temp.v779_result(m,'ZZV 401',SP,1,10,15);   -- an F: the results confirm the course at once, so the Reopen of it changes it
+        PERFORM pg_temp.v796_pay(m,S,ARRAY['ZZV 401'],who);
+        ord_students := ord_students || m;
+        ord_ids := ord_ids || (SELECT id FROM registration.summer_selection WHERE student_id = m AND course_code = 'ZZV 401');
+    END LOOP;
+    r := registration.summer_verify(ict_ids || ord_ids, 'REOPEN', NULL, NULL);
+    m_batch := (r ->> 'decided') || '/' || jsonb_array_length(r -> 'refused')
+               || ' | with the line ' || (SELECT count(*) FROM platform.notice n WHERE n.about_id = ANY (ict_students) AND n.template_key = 'SUMMER_COURSE_REVIEWED' AND n.channel = 'PORTAL' AND n.body LIKE '%reopened by the Academic Office, you may choose it again%')
+               || ' of ' || cardinality(ict_students)
+               || ' | ordinary with the line ' || (SELECT count(*) FROM platform.notice n WHERE n.about_id = ANY (ord_students) AND n.template_key = 'SUMMER_COURSE_REVIEWED' AND n.body LIKE '%reopened by the Academic Office%')
+               || ' | mixed ' || (cardinality(ict_ids) >= 3 AND i >= 4)::text || ' | the session said ' || (SELECT count(DISTINCT n.about_id) FROM platform.notice n WHERE n.about_id = ANY (ict_students) AND n.template_key = 'SUMMER_COURSE_REVIEWED' AND n.channel = 'EMAIL' AND n.subject LIKE '%' || S || '%')
+               || ' | ordinary now ' || (SELECT string_agg(DISTINCT x.state, ',') FROM registration.summer_selection x WHERE x.id = ANY (ord_ids));
+    -- K: the Director's removal of a course that carries a mark is confirmed by the Registry; the Office rejects the course adopting it, then reopens it: the student chooses it again, the credit pays it and the removal is undone
+    k := pg_temp.v779_student('989899',prog,SP,400);
+    PERFORM pg_temp.v796_pay(k,S,ARRAY['ZZV 301'],who);
+    PERFORM pg_temp.v779_result(k,'ZZV 301',S,3,20,30);
+    PERFORM set_config('moaum.actor_office', 'ict', true);
+    FOR v_reg, v_off IN SELECT cr.id, o.id FROM registration.course_registration cr JOIN registration.entry en ON en.registration_id = cr.id JOIN catalogue.offering o ON o.id = en.offering_id
+                         WHERE cr.student_id = k AND cr.semester = 3 AND o.course_code = 'ZZV 301' LOOP
+        PERFORM registration.request_entry_removal(k, jsonb_build_array(jsonb_build_object('registrationId', v_reg, 'offeringId', v_off)), 'The course was counted by mistake');
+    END LOOP;
+    PERFORM pg_temp.v793_as('registrar', gen_random_uuid());
+    FOR rid IN SELECT er.id FROM registration.entry_removal er WHERE er.student_id = k AND er.state = 'PENDING' LOOP
+        PERFORM registration.decide_entry_removal(rid, true, 'Confirmed by the Registry on the student''s file');
+    END LOOP;
+    PERFORM pg_temp.v793_as('academic', who);
+    PERFORM pg_temp.v796_reject(ARRAY[k],ARRAY['ZZV 301']);
+    sel_k := (SELECT id FROM registration.summer_selection WHERE student_id = k AND course_code = 'ZZV 301');
+    r := registration.summer_verify(ARRAY[sel_k], 'REOPEN', NULL, NULL);
+    m_reg := (r ->> 'decided') || '/' || jsonb_array_length(r -> 'refused') || ' | ' || (SELECT er.state || '/' || (er.decision_note IS NOT NULL)::text FROM registration.entry_removal er WHERE er.student_id = k ORDER BY er.requested_at LIMIT 1);
+    PERFORM pg_temp.v793_as('student', k); j := registration.summer_select(k,S,ARRAY['ZZV 301']); PERFORM pg_temp.v793_as('academic', who);
+    m_reg := m_reg || ' | ' || pg_temp.v807_w(k,'ZZV 301') || ' | paidFromCredit ' || (j ->> 'paidFromCredit') || ' | issues ' || (SELECT count(*) FROM registration.summer_issue WHERE student_id = k)
+             || ' | removal ' || (SELECT er.state FROM registration.entry_removal er WHERE er.student_id = k ORDER BY er.requested_at LIMIT 1);
+    RAISE EXCEPTION 'the V808 (2) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT; IF v_err = 'the V808 (2) check undoes its writes' THEN v_err := NULL; END IF; END;
+  PERFORM pg_temp.assert('V808: a Reopen the student''s pool cannot honour is refused (SUMMER_NOT_IN_POOL) and changes nothing — the course stays rejected, still names the removal, no line is sent — and once the Academic Office names the course again the Reopen is accepted and the course is selectable',
+      coalesce(v_err IS NULL AND m_pool = '0/SUMMER_NOT_IN_POOL | REJECTED/true | notices 0' AND m_pool2 = '1/0 | PENDING_VERIFICATION | page true', false), format('err=%s | %s | %s', v_err, m_pool, m_pool2));
+  PERFORM pg_temp.assert('V808: while the Summer registration is closed the student is told the course may be chosen when it opens, not that it may be chosen now',
+      coalesce(v_err IS NULL AND m_closed LIKE '1/0 | open false | %ZZV 301: reopened by the Academic Office; you may choose it when the Summer registration is open%' AND m_closed NOT LIKE '%you may choose it again%', false), format('err=%s | %s', v_err, m_closed));
+  PERFORM pg_temp.assert('V808: in one Reopen of Director-removed and ordinary paid courses the line goes to the students of the Director-removed courses only, with the session, and every course is reopened',
+      coalesce(v_err IS NULL AND m_batch LIKE '% | with the line 3 of 3 | ordinary with the line 0 | mixed true | the session said 3 | ordinary now PENDING_VERIFICATION', false), format('err=%s | %s', v_err, m_batch));
+  PERFORM pg_temp.assert('V808: the Registry-confirmed removal of a course that carries a mark is adopted by the Office''s decision and reopened like the Director''s own: the student chooses the course again, the credit pays it, the entry returns and the removal is undone, with the money adding up and no issue',
+      coalesce(v_err IS NULL AND m_reg = '1/0 | APPLIED/true | PENDING_VERIFICATION/-/over=false/flag=-/ev=NO_RESULT | charge CANCELLED,PAID | entry APPROVED/CURRENT | paidFromCredit 5000.00 | issues 0 | removal UNDONE', false), format('err=%s | %s', v_err, m_reg));
 END $$;
 
 -- ── V800. The postgraduate offer letter signed by the Secretary of the Postgraduate School, the name and the signature as settings.

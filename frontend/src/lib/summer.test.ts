@@ -12,7 +12,7 @@ import {
   CHOSEN_OVER_PASS_FLAG, CHOSEN_OVER_PASS_LABEL, CHOSEN_OVER_PASS_NOTE, CHOSEN_OVER_PASS_TITLE, NAMED_BY_OFFICE_WORD, PASSED_HELD_WORD, PASSED_SELECTABLE_WORD,
   chosenOverPassNote, confirmOffered, namedByOffice, originAsked, passedHeld, passedSelectable, passedTickedLine,
   CHOOSE_AGAIN_HERE_WORD, CHOOSE_AGAIN_NOTE, CHOOSE_AGAIN_NOTE_EITHER, CHOOSE_AGAIN_NOTE_RESULTS, DECIDED_CLOSED_WORD, canSelectNow, chooseAgainIntro, chooseAgainNote, chooseAgainNoted, chooseAgainOffered, creditMayPayLine,
-  decidedAgainBy, decidedByResults, decidedClosed, decidedTickedLine, decidedWord, isDecided,
+  decidedAgainBy, decidedByResults, decidedClosed, decidedTickedLine, decidedWord, isDecided, REOPEN_DIALOG_NOTE, reopenOffered,
   type MySummer, type SummerClaim, type SummerCourse, type SummerPeriod, type SummerSelectionRow, type SummerSummary,
 } from "./summer.ts";
 import { bffResponseHeaders } from "./bff-headers.ts";
@@ -831,12 +831,66 @@ test("V807: where the database still closes a decided course its reason's own wo
     assert.equal(chooseAgainOffered(closed), false, reason);
     assert.ok(courseReasonWord(reason).endsWith("by the Academic Office"), reason);
   }
-  // the word names the student's department, not the Academic Office: a course closed because the Director of ICT's removal stands is one neither office can reopen
+  // the word names the student's department, not the Academic Office: a course closed because the Director of ICT's removal stands is the Academic Office's to reopen (V808), at the department's request
   assert.equal(DECIDED_CLOSED_WORD, "It cannot be chosen again now. If you think this is wrong, ask your department.");
   assert.ok(!/Academic Office/.test(DECIDED_CLOSED_WORD));
+  assert.ok(!/reopen|no office|nobody|no one/i.test(DECIDED_CLOSED_WORD), "the closed word never says that nobody can reopen the course (V808)");
   // a selectable course never reads closed, whatever it carries
   assert.equal(decidedClosed(course("OK 1", { verification: "REJECTED", selectable: true, reason: null })), false);
   assert.equal(decidedClosed(course("OK 2", { selectable: false, reason: "ALREADY_SELECTED" })), false);
+});
+
+/* ───────────────────────── V808 · the Academic Office reopens a course the Director of ICT took off ───────────────────────── */
+
+test("V808: the Reopen dialog says which decided paid course the Office can reopen (the Director of ICT's removal) and which it cannot (the Summer decision's own)", () => {
+  assert.equal(REOPEN_DIALOG_NOTE,
+    "The selection goes back to pending verification. A paid course that the Summer decision itself (Not outstanding or Reject) took off the registration cannot be reopened here: "
+    + "the student chooses it again, and it then comes back to pending verification. A course the Director of ICT had taken off the registration can be reopened here once the Office has decided it "
+    + "Not outstanding or Rejected; until then it accepts only those two decisions. The student is told they may choose it again, and the fee held as a Summer credit pays it when they do; "
+    + "the course then returns to the registration and the Director's removal is marked undone. A course the student's pool no longer holds is refused until the Academic Office authorises it.");
+  // the sentence V807 left, which said no decided paid course can be reopened, is gone
+  assert.ok(!/already decided and paid cannot be reopened/.test(REOPEN_DIALOG_NOTE));
+  // it keeps the two cases apart: the cannot is said of the Summer decision's own removal only, and the can of the Director's
+  const sentences = REOPEN_DIALOG_NOTE.split(". ");
+  assert.equal(sentences.length, 5);
+  assert.equal(sentences[0], "The selection goes back to pending verification");
+  assert.match(sentences[1], /^A paid course that the Summer decision itself .* took off the registration cannot be reopened here: the student chooses it again/);
+  assert.ok(!/Director/.test(sentences[1]), "the cannot is not said of the Director's removal");
+  assert.match(sentences[2], /^A course the Director of ICT had taken off the registration can be reopened here once the Office has decided it Not outstanding or Rejected; until then it accepts only those two decisions$/);
+  assert.ok(!/cannot/.test(sentences[2]), "the Director's removal is said reopenable, with no cannot");
+  // the Reopen is said to need the decision first: an undecided course the Director took off accepts only Not outstanding or Reject
+  assert.match(sentences[2], /once the Office has decided it/);
+  assert.match(sentences[2], /only those two decisions/);
+  const directors = sentences[3];
+  // what the Office reads of the money: the held credit pays the course when the student chooses it again, and the entry returns
+  assert.match(directors, /fee held as a Summer credit pays it/);
+  assert.match(directors, /returns to the registration/);
+  // a course the pool no longer holds is refused until the Office authorises it (said in words, never the database code)
+  assert.equal(sentences[4], "A course the student's pool no longer holds is refused until the Academic Office authorises it.");
+  // the same word everywhere the Office decides: the dialog's label and the notice's verb for the decision are unchanged
+  assert.equal(DECISION_WORD.REOPEN.label, "Reopen");
+  assert.equal(DECISION_WORD.REOPEN.done, "reopened");
+  assert.equal(DECISION_WORD.REOPEN.needsReason, false);
+  // never the word carry-over, and no database code in the Office's sentence
+  assert.ok(!/carry-?over/i.test(REOPEN_DIALOG_NOTE));
+  assert.ok(!/SUMMER_/.test(REOPEN_DIALOG_NOTE));
+});
+
+test("V808: the drawer offers Reopen on a decided course, never on a pending one or on a Director-removed course the Office has not decided", () => {
+  // a decided course: Reopen, whether or not the decision still carries the flag
+  assert.equal(reopenOffered({ state: "NOT_OUTSTANDING", review_flag: null }), true);
+  assert.equal(reopenOffered({ state: "REJECTED", review_flag: null }), true);
+  assert.equal(reopenOffered({ state: "NOT_OUTSTANDING", review_flag: "ENTRY_REMOVED" }), true);
+  assert.equal(reopenOffered({ state: "REJECTED", review_flag: "ENTRY_REMOVED" }), true);
+  // a pending selection has nothing to reopen, flagged or not
+  assert.equal(reopenOffered({ state: "PENDING_VERIFICATION", review_flag: null }), false);
+  assert.equal(reopenOffered({ state: "PENDING_VERIFICATION", review_flag: "ENTRY_REMOVED" }), false);
+  // a confirmed course the Director took off accepts only Not outstanding or Reject (SUMMER_ENTRY_REMOVED): no Reopen until it is decided
+  assert.equal(reopenOffered({ state: "CONFIRMED_OUTSTANDING", review_flag: "ENTRY_REMOVED" }), false);
+  // a confirmed course with any other flag, or none, is reopened as ever
+  assert.equal(reopenOffered({ state: "CONFIRMED_OUTSTANDING", review_flag: null }), true);
+  assert.equal(reopenOffered({ state: "CONFIRMED_OUTSTANDING", review_flag: "PASSED_ON_RECORD" }), true);
+  assert.equal(reopenOffered({ state: "CONFIRMED_OUTSTANDING", review_flag: "EVIDENCE_CHANGED" }), true);
 });
 
 test("V807: a course that was not decided against is never given the decision's line, whatever else it carries", () => {

@@ -690,6 +690,8 @@ function RegisterForm({ s, v, siwesSemester = null, siwesFee = null, siwesShut =
 
       {locked && v.addDropOpen ? (() => {
         // a course taken off the registration (withdrawn) is not offered again here: only its undo by the Directorate of ICT puts it back
+        // (V808's exception: a removal that a Summer Semester decision adopted is marked put back by the portal when the Academic Office reopens the course
+        // and the student chooses it again and pays it, on the Summer page; the Director's undo is held for such a removal while a selection names it)
         const activeIds = new Set((reg?.entries ?? []).filter((e) => e.status !== "DROPPED").map((e) => e.offeringId));
         // V611: a carry-over the student declared is dropped as it was added; one the results state is repeated
         // V789: unless a transfer cleared it and it is not owed again: the student drops it (registration.student_drop)
