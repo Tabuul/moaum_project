@@ -517,7 +517,14 @@ class WalletPastFeesIT {
         ResponseEntity<Map> garbled = withdraw(t, "this year", 10000);
         assertThat(garbled.getStatusCode().value()).isEqualTo(422);
         assertThat(garbled.getBody()).containsEntry("code", "WALLET_REFUND_SESSION");
-        ResponseEntity<Map> madeUp = withdraw(t, "1111/1112", 10000);
+        // a session of the right shape that the calendar does not hold: one of 1000/1001 to 1099/1100 that no row names — never a fixed one, because other tests
+        // draw their own years at random (TransferCarryOverClearanceIT and PassedCarryOverIT draw from 1100 to 1700) and a calendar that held the fixed name
+        // answered "owed" instead of "not a session", failing this test in one CI run in a few hundred
+        String notOnTheCalendar = jdbc.sql("""
+                SELECT c.name FROM (SELECT n || '/' || (n + 1) AS name FROM generate_series(1000, 1099) n) c
+                 WHERE NOT EXISTS (SELECT 1 FROM policy.academic_session a WHERE a.name = c.name) ORDER BY c.name LIMIT 1
+                """).query(String.class).single();
+        ResponseEntity<Map> madeUp = withdraw(t, notOnTheCalendar, 10000);
         assertThat(madeUp.getStatusCode().value()).as(String.valueOf(madeUp.getBody())).isEqualTo(422);
         assertThat(madeUp.getBody()).containsEntry("code", "WALLET_REFUND_SESSION");
 
