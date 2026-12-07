@@ -155,3 +155,16 @@ test("a course found not outstanding or rejected is struck out; a pending or con
   assert.equal(strikes(confirmation({ rows: [row("CSC 402"), row("CSC 401", { verification: "CONFIRMED_OUTSTANDING" })] })), 0);
   assert.equal(strikes(confirmation({ rows: [row("A 1", { verification: "NOT_OUTSTANDING", registration_status: "TAKEN_OFF", decision_reason: "A pass is on record: 2023/2024 first semester" }), row("B 2", { verification: "REJECTED", registration_status: "TAKEN_OFF", decision_reason: "Not a course of your programme" })] })), 2);
 });
+
+test("V807: a course the Academic Office decided against that the student chose again is pending, not struck out, and carries no earlier reason", () => {
+  primeInstitution(inst);
+  const strikes = (c: SummerConfirmation) => summerConfirmationPdf(c, inst, QR).pages.flatMap((p) => p.ops).filter((o) => o.startsWith("0.35 G 0.7 w")).length;
+  // as the server sends it once the course is chosen again: Pending verification, the decision's reason cleared (the Office's history keeps it), selected, or registered once paid
+  for (const registration_status of ["SELECTED", "REGISTERED"] as const) {
+    const c = confirmation({ rows: [row("ENG 203B", { registration_status, verification: "PENDING_VERIFICATION", verified_via: null, decision_reason: null })] });
+    assert.equal(strikes(c), 0, registration_status);
+    const t = text(summerConfirmationPdf(c, inst, QR).finish());
+    assert.ok(t.includes("(Pending verification) Tj"), registration_status);
+    assert.ok(!t.includes("Reason:"), `${registration_status}: no earlier reason is printed`);
+  }
+});

@@ -108,7 +108,7 @@ function DecideDialog({ session, pending, onClose, onDone }: { session: string; 
       ) : pending.decision === "CONFIRM" ? (
         <div className="sub2">The selection is confirmed outstanding against the record. A course the student chose with a pass on record may be confirmed: it stays on the registration. A pass published after the course was selected cannot be confirmed: decide Not outstanding or Reject. A course the student says they passed is kept registered, not confirmed.</div>
       ) : (
-        <div className="sub2">The selection goes back to pending verification. A course already decided and paid cannot be reopened.</div>
+        <div className="sub2">The selection goes back to pending verification. A course already decided and paid cannot be reopened here: the student may choose it again, and it then comes back to pending verification.</div>
       )}
       {busy && pending.ids.length > 200 ? <div className="sub2 mt-1" role="status">{done} of {chunk(pending.ids, 200).length} groups of 200 decided…</div> : null}
       {problem ? <ProblemNotice problem={problem} /> : null}

@@ -288,7 +288,11 @@ export const NOT_FINAL_OR_SPILLOVER_HINT = "The Academic Office may authorise a 
  *  semesters held in the First or Second Semester of the session is selectable: V735's once-a-session rule lets a Summer entry repeat it; nor is a course whose result of
  *  the session is awaited, since V787, an elective included since V797: that is the evidence's word, EVIDENCE_WORD, not a reason; nor is a course
  *  with a pass on record, since V799: it is selectable, chosen over the pass and decided by the Academic Office, and EVIDENCE_WORD says "Result on
- *  record: passed" — no word is kept for the old reason PASSED, so a stale answer would print its raw code) */
+ *  record: passed" — no word is kept for the old reason PASSED, so a stale answer would print its raw code. V807: a course the Academic Office
+ *  rejected or found not outstanding is selectable again and has no reason; DECIDED_REJECTED and DECIDED_NOT_OUTSTANDING are still given in the two
+ *  cases where choosing it again is not the student's to do — nothing but the decision holds the course in the student's pool now (the programme no
+ *  longer offers it, the authorisation was revoked, the elective rule was withdrawn: it can come back only if the Academic Office authorises it), or
+ *  someone other than the Summer decision took it off the registration — so their words stay; decidedWord says the decision of every other row) */
 export const COURSE_REASON_WORD: Record<string, string> = {
   COURSE_UNKNOWN: "Not in the course catalogue",
   COURSE_ENDED: "The course has ended; ask your department",
@@ -527,6 +531,123 @@ export function originAsked(c: Pick<SummerCourse, "evidence">): boolean {
   return c.evidence !== "RESULT_PASSED";
 }
 
+/* ───────────────────────── V807 · a course the Academic Office decided against may be chosen again ───────────────────────── */
+
+/** a course the Academic Office decided against: found not outstanding (an officer's decision, or the portal's own reading of the results) or rejected */
+export function isDecided(c: Pick<SummerCourse, "verification">): boolean {
+  return c.verification === "NOT_OUTSTANDING" || c.verification === "REJECTED";
+}
+
+/** whether the database still closes a decided course to the student (it gives the reason DECIDED_REJECTED or DECIDED_NOT_OUTSTANDING and no box): nothing but the
+ *  decision holds the course in the pool now (the Academic Office may authorise it), or someone other than the Summer decision took it off the registration */
+export function decidedClosed(c: Pick<SummerCourse, "selectable" | "reason">): boolean {
+  return c.selectable === false && (c.reason === "DECIDED_REJECTED" || c.reason === "DECIDED_NOT_OUTSTANDING");
+}
+/** what a row says beside the reason's own word when the database still closes a decided course: the page says it cannot be chosen again only of a course the database closed.
+ *  It names the student's department, not the Academic Office: one closure (the Director of ICT's removal stands) is one neither office can reopen, and the department
+ *  is the door that finds who can */
+export const DECIDED_CLOSED_WORD = "It cannot be chosen again now. If you think this is wrong, ask your department.";
+
+/** whether the student may choose a decided course again from the picker: it is selectable, and the page lets the student select now (canSelect is false while registration is
+ *  closed, the fees are not published or the student is not eligible, and the row would promise a tick it does not offer) */
+export function chooseAgainOffered(c: Pick<SummerCourse, "verification" | "selectable">, canSelect = true): boolean {
+  return canSelect && c.selectable === true && isDecided(c);
+}
+
+/** the line of a row for a course the Academic Office decided against: who decided, and that the student may choose it again where the picker offers it. A decision
+ *  made by the portal itself, from the results, says so. Null for every other course, and for one the database still closes (its reason's own word says it, DECIDED_CLOSED_WORD
+ *  the rest). Without canSelect the decision is still said, and the invitation is not */
+export function decidedWord(c: Pick<SummerCourse, "verification" | "verified_via" | "selectable" | "reason">, canSelect = true): string | null {
+  if (!isDecided(c) || decidedClosed(c)) return null;
+  const said = c.verification === "REJECTED" ? "Rejected by the Academic Office"
+    : c.verified_via === "RESULTS" ? "Found not outstanding from your results" : "Found not outstanding by the Academic Office";
+  return chooseAgainOffered(c, canSelect) ? `${said}: you may choose it again` : said;
+}
+
+/** the sentence My selections adds under a decided course the student may choose again (the picker is above it) */
+export const CHOOSE_AGAIN_HERE_WORD = "You may choose it again in the course lists above.";
+/** the sentence the page's note adds about the courses the Academic Office decided against, said only where one of them may be chosen again now, by who decides it again:
+ *  the Academic Office (CHOOSE_AGAIN_NOTE), the results alone (a course the results show the student failed, CHOOSE_AGAIN_NOTE_RESULTS) or either, course by course (CHOOSE_AGAIN_NOTE_EITHER) */
+export const CHOOSE_AGAIN_NOTE = "You may choose such a course again from the course lists below while registration is open; the Academic Office then decides it again.";
+export const CHOOSE_AGAIN_NOTE_RESULTS = "You may choose such a course again from the course lists below while registration is open. Your results show you failed it, so the portal then confirms it from your results.";
+export const CHOOSE_AGAIN_NOTE_EITHER = "You may choose such a course again from the course lists below while registration is open; it is then decided again: by your results where they show you failed it, otherwise by the Academic Office.";
+
+/** whether the results show the student failed a course the Academic Office decided against (the row's evidence is RESULT_FAILED): chosen again, its selection is pending only
+ *  until the page's own reconcile reads the results (registration.summer_reconcile_core, rule b), which confirms it by them with no officer, so the Academic Office does not decide
+ *  it again. Every other course goes back to the Academic Office */
+export function decidedByResults(c: Pick<SummerCourse, "evidence">): boolean {
+  return c.evidence === "RESULT_FAILED";
+}
+
+/** who decides again the courses given, each a course the Academic Office decided against: RESULTS where the results show the student failed every one (the portal confirms
+ *  them from the results), OFFICE where they show it of none (the Academic Office decides each again), EITHER where they show it of some; null for no course */
+export type DecidedAgain = "RESULTS" | "OFFICE" | "EITHER";
+export function decidedAgainBy(courses: Pick<SummerCourse, "evidence">[]): DecidedAgain | null {
+  if (!courses.length) return null;
+  const failed = courses.filter(decidedByResults).length;
+  return failed === 0 ? "OFFICE" : failed === courses.length ? "RESULTS" : "EITHER";
+}
+
+/** whether the student may select now: Summer open, the fees published and the student eligible (the picker's own test; the card on the dashboard reads the same three) */
+export function canSelectNow(d: Pick<MySummer, "period" | "fee" | "eligibility">): boolean {
+  return !!d.period?.open_now && !!d.fee && !!d.eligibility?.eligible;
+}
+
+/** the page's note about the courses the Academic Office decided against, where the student may select now and at least one of them can be chosen again; it says who decides
+ *  a course again by what the results show of the ones that can be chosen (null where the note is not said) */
+export function chooseAgainNote(d: Pick<MySummer, "period" | "fee" | "eligibility" | "courses">): string | null {
+  if (!canSelectNow(d)) return null;
+  const by = decidedAgainBy((d.courses ?? []).filter((c) => chooseAgainOffered(c)));
+  return by === "RESULTS" ? CHOOSE_AGAIN_NOTE_RESULTS : by === "EITHER" ? CHOOSE_AGAIN_NOTE_EITHER : by === "OFFICE" ? CHOOSE_AGAIN_NOTE : null;
+}
+
+/** whether the page's note says a decided course may be chosen again: the student may select now and at least one course the Academic Office decided against can be chosen again */
+export function chooseAgainNoted(d: Pick<MySummer, "period" | "fee" | "eligibility" | "courses">): boolean {
+  return chooseAgainNote(d) !== null;
+}
+
+/** what the picker's intro and the electives' intro add about the courses the Academic Office decided against that can be chosen again now (offered: those courses; a leading
+ *  space, or nothing where none is offered): who decides each again follows what the results show of them. A word for the picker ("course") and for the electives ("elective") */
+export function chooseAgainIntro(kind: "course" | "elective", offered: Pick<SummerCourse, "evidence">[]): string {
+  const by = decidedAgainBy(offered);
+  if (!by) return "";
+  const what = kind === "elective" ? "An elective it rejected or found not outstanding" : "A course the Academic Office rejected or found not outstanding";
+  return by === "OFFICE" ? ` ${what} can be chosen again; the Academic Office then decides it again.`
+    : by === "RESULTS" ? ` ${what} can be chosen again. Your results show you failed it, so the portal then confirms it from your results.`
+    : ` ${what} can be chosen again, and is then decided again: by your results where they show you failed it, otherwise by the Academic Office.`;
+}
+
+/** what the sticky bar says of the n courses ticked that the Academic Office decided against, of which byResults are ones the results show the student failed (decidedByResults):
+ *  those the portal confirms from the results, the others go back to the Academic Office, which decides each again; nothing of money (the credit line says that); empty when none
+ *  is ticked. Without byResults every one goes back to the Academic Office. Never the word carry-over */
+export function decidedTickedLine(n: number, byResults = 0): string {
+  if (!(n > 0)) return "";
+  const k = Math.min(Math.max(Math.trunc(byResults) || 0, 0), n);
+  const before = n === 1 ? "1 course you ticked was rejected or found not outstanding before." : `${n} courses you ticked were rejected or found not outstanding before.`;
+  if (k === 0) {
+    return n === 1
+      ? `${before} Choosing it again sends it back to the Academic Office, which decides it again.`
+      : `${before} Choosing them again sends them back to the Academic Office, which decides each of them again.`;
+  }
+  if (k === n) {
+    return n === 1
+      ? `${before} Your results show you failed it, so the portal confirms it from your results.`
+      : `${before} Your results show you failed them, so the portal confirms them from your results.`;
+  }
+  const others = n - k;
+  return `${before} Your results show you failed ${k === 1 ? "1 of them, so the portal confirms that course" : `${k} of them, so the portal confirms those courses`} from your results. `
+    + `Choosing ${others === 1 ? "the other sends it" : "the others sends them"} back to the Academic Office, which decides ${others === 1 ? "it" : "each of them"} again.`;
+}
+
+/** the sticky bar's line when the student holds a Summer credit while no programme fee is charged yet: a held credit pays here only where it is the fee of a course or the
+ *  programme fee that the Academic Office took off (a decision's credit), and only when the fee is the same; a credit of any other kind (a payment that arrived after what it
+ *  was for had changed) is used for nothing here. The line says which is which and never that the credit will pay: what it pays is the database's, and the toast after selecting
+ *  says what it did. Null when a programme fee is already charged or no credit is held */
+export function creditMayPayLine(account: Pick<SummerAccount, "programmeFeeState" | "credit"> | null | undefined): string | null {
+  if (!account || account.programmeFeeState || !(num(account.credit) > 0)) return null;
+  return `A Summer credit of ${naira(account.credit)} is held for you. If it is the fee of a course or the programme fee that the Academic Office took off, selecting a course may use it; any other credit is not used here.`;
+}
+
 export const NAMED_BY_OFFICE_WORD = "Named by the Academic Office";
 /** a course the Academic Office named that the student has passed is no longer owed, so it carries no Outstanding pill and "My outstanding" leaves it out; its row
  *  still says the Office named it (null for every other course, and for one the student already holds: the status pill and the Owed in column say it then) */
@@ -542,13 +663,13 @@ export function passedHeld(c: Pick<SummerCourse, "status" | "evidence" | "verifi
 }
 
 /** what the sticky bar says of the n courses ticked whose results show a pass: the Office decides each; a decision of "not outstanding" or "rejected" takes the course
- *  off and it cannot be chosen again this Summer; only a course already paid holds its fee (and the programme fee, when it was the last course) as a Summer credit,
- *  nothing refunded by itself, and an unpaid one is simply taken off (V779, V796); empty when none is ticked. Never the word carry-over */
+ *  off, and the student may choose it again (V807), when the Office decides it again; only a course already paid holds its fee (and the programme fee, when it was the
+ *  last course) as a Summer credit, nothing refunded by itself, and an unpaid one is simply taken off (V779, V796); empty when none is ticked. Never the word carry-over */
 export function passedTickedLine(n: number): string {
   if (!(n > 0)) return "";
   return n === 1
-    ? "1 course you ticked shows a pass on your record. The Academic Office decides it. If it finds it not outstanding or rejects it, the course is taken off and you cannot choose it again this Summer. If you have paid for it, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off."
-    : `${n} courses you ticked show a pass on your record. The Academic Office decides each of them. If it finds one not outstanding or rejects it, that course is taken off and you cannot choose it again this Summer. For a course you have paid for, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off.`;
+    ? "1 course you ticked shows a pass on your record. The Academic Office decides it. If it finds it not outstanding or rejects it, the course is taken off; you may choose it again, and the Academic Office then decides it again. If you have paid for it, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off."
+    : `${n} courses you ticked show a pass on your record. The Academic Office decides each of them. If it finds one not outstanding or rejects it, that course is taken off; you may choose it again, and the Academic Office then decides it again. For a course you have paid for, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off.`;
 }
 
 /** the Academic Office's label for a selection the student made although a pass was on record (registration.summer_selection.selected_over_pass): not a flag —
@@ -557,7 +678,7 @@ export const CHOSEN_OVER_PASS_LABEL = "CHOSEN OVER A PASS";
 export const CHOSEN_OVER_PASS_TITLE = "The student chose this course although a pass is on record";
 /** the drawer's Flag cell for such a row, and the note under the cells */
 export const CHOSEN_OVER_PASS_FLAG = "None: chosen over a pass";
-export const CHOSEN_OVER_PASS_NOTE = "The pass is in the results below. Confirm keeps the course on the registration; Not outstanding or Reject takes it off, and the student cannot choose it again this Summer.";
+export const CHOSEN_OVER_PASS_NOTE = "The pass is in the results below. Confirm keeps the course on the registration; Not outstanding or Reject takes it off, and the student may choose it again: it then comes back to Pending verification.";
 /** the drawer's note with the money, by the state of the course's own charge: only a PAID course holds a Summer credit (its fee, and the programme fee when it is the
  *  student's last course); an unpaid one has its charge cancelled and nothing is held; a course with no live charge holds nothing */
 export function chosenOverPassNote(chargeState: string | null | undefined): string {
@@ -592,8 +713,8 @@ export function registrationStatusWord(status: string): string {
 export interface PoolFilter { q?: string; level?: number | "all" | null; semester?: 1 | 2 | "all" | null; scope?: "all" | "outstanding" | "selected" }
 
 /** a course the picker's "Selected" filter shows: one selected, registered or taken off. A course the Academic Office decided before it
- *  was paid comes back from the server OUTSTANDING with its reason (DECIDED_NOT_OUTSTANDING, DECIDED_REJECTED) and is shown under All
- *  courses, not here; the filter and its count both read this */
+ *  was paid comes back from the server OUTSTANDING (V807: selectable, with the decision on the row; a course the database still closes
+ *  carries DECIDED_NOT_OUTSTANDING or DECIDED_REJECTED too) and is shown under All courses, not here; the filter and its count both read this */
 export function inSelectedScope(c: Pick<SummerCourse, "status">): boolean {
   return c.status !== "OUTSTANDING";
 }
@@ -1161,13 +1282,14 @@ export function filterElectives(electives: SummerCourse[], f: { q?: string; leve
   return filterPool(withLevel, { q: f.q, level: "all", semester: f.semester, scope: "all" });
 }
 
-/** the electives still to choose (offered, neither selected nor registered: each selectable or with its reason) and the ones the student
- *  holds (selected and unpaid, registered, or taken off by the Academic Office) */
+/** the electives still to choose (offered, neither selected nor registered: each selectable or with its reason; V807: an elective the Academic Office took off and the
+ *  student may choose again is one of them) and the ones the student holds (selected and unpaid, registered, or taken off by the Academic Office and closed to a new choice) */
 export function electiveSections(electives: SummerCourse[]): { available: SummerCourse[]; held: SummerCourse[] } {
   const by = (a: SummerCourse, b: SummerCourse) => (a.level ?? 9999) - (b.level ?? 9999) || a.course_code.localeCompare(b.course_code);
+  const toChoose = (c: SummerCourse) => c.status === "OUTSTANDING" || (c.status === "TAKEN_OFF" && c.selectable);
   return {
-    available: electives.filter((c) => c.status === "OUTSTANDING").sort(by),
-    held: electives.filter((c) => c.status !== "OUTSTANDING").sort(by),
+    available: electives.filter(toChoose).sort(by),
+    held: electives.filter((c) => !toChoose(c)).sort(by),
   };
 }
 
@@ -1185,8 +1307,8 @@ export interface TceView {
   /** what the cap is judged against: the units held, the units kept back and the units this call chooses that are not owed courses */
   load: number;
 }
-export function tceView(t: SummerTce | null | undefined, picked: Pick<SummerCourse, "units" | "source" | "basis" | "evidence">[] = [],
-                        pool: Pick<SummerCourse, "units" | "source" | "selectable" | "status" | "evidence">[] = []): TceView | null {
+export function tceView(t: SummerTce | null | undefined, picked: Pick<SummerCourse, "units" | "source" | "basis" | "evidence" | "verification">[] = [],
+                        pool: Pick<SummerCourse, "units" | "source" | "selectable" | "status" | "evidence" | "verification">[] = []): TceView | null {
   if (!t) return null;
   const pickedUnits = picked.reduce((s, c) => s + num(c.units), 0);
   // V799: a course the results show passed is in the TCE already, so ticking it adds nothing to the projection (the server leaves it out once it is held:
@@ -1203,7 +1325,8 @@ export function tceView(t: SummerTce | null | undefined, picked: Pick<SummerCour
   // while one is held; it keeps back the units of the courses the student owes (a detected failure, a course the Academic Office named) and has not selected, and
   // it never refuses an owed course. The page says it early; the server has the last word.
   // V799: a course the Academic Office named that the student has already passed is not owed, so no room is kept back for it (it counts as chosen load)
-  const owed = (c: Pick<SummerCourse, "source" | "evidence">) => (c.source === "CARRY_OVER" || c.source === "AUTHORISED") && c.evidence !== "RESULT_PASSED";
+  // V807: nor is one the Academic Office decided against (not outstanding, rejected): the Office holds it not owed, so it keeps no room back, and chosen again it is chosen load
+  const owed = (c: Pick<SummerCourse, "source" | "evidence" | "verification">) => (c.source === "CARRY_OVER" || c.source === "AUTHORISED") && c.evidence !== "RESULT_PASSED" && !isDecided(c);
   const reserved = pool.filter((c) => owed(c) && c.selectable && c.status === "OUTSTANDING").reduce((s, c) => s + num(c.units), 0);
   const chosenNotOwed = picked.filter((c) => !owed(c)).reduce((s, c) => s + num(c.units), 0);
   const load = t.unitsHeld + reserved + chosenNotOwed;

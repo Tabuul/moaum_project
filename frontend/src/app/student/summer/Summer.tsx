@@ -11,7 +11,7 @@ import { DTable } from "@/components/proto/DTable";
 import { onDay, when } from "../common";
 import { reasonHeader } from "@/lib/reason";
 import {
-  categoryPill, courseSemesterWord, failedInWord, incompleteResultsNote, naira, nextStep, notEligibleWord, num, periodForSentence, periodWords, plural,
+  categoryPill, chooseAgainNote, courseSemesterWord, failedInWord, incompleteResultsNote, naira, nextStep, notEligibleWord, num, periodForSentence, periodWords, plural,
   registrationCategoryWord, selectionVerificationWord, verificationTone, type MySummer,
 } from "@/lib/summer";
 import { Breakdown } from "./Breakdown";
@@ -105,6 +105,8 @@ export function Summer({ d, paid = null, name, number, sessions = [] }: { d: MyS
   const paidSum = num(s?.paid ?? a?.paid);
   const took = due > 0 || paidSum > 0 || (s?.selected ?? 0) > 0 || (s?.notOutstanding ?? 0) + (s?.rejected ?? 0) > 0;
   const incomplete = incompleteResultsNote(d);
+  // V807: said where the student may choose a course the Academic Office decided against again; it says who decides it then (the results, or the Office)
+  const againNote = chooseAgainNote(d);
   const printHref = d.session && (s?.selected ?? 0) > 0 ? `/student/summer/confirmation/pdf?session=${encodeURIComponent(d.session)}` : null;
   const selectedCount = s?.selected ?? 0;
   return (
@@ -134,7 +136,7 @@ export function Summer({ d, paid = null, name, number, sessions = [] }: { d: MyS
       {incomplete ? <Note kind="info" title="Your earlier results">{incomplete}</Note> : null}
       {(s?.clarifications ?? 0) > 0 ? <Note kind="info" title={`${plural(s?.clarifications ?? 0, "course")} the Academic Office asked you about`}>Answer in My selections below.</Note> : null}
       {(s?.notOutstanding ?? 0) + (s?.rejected ?? 0) > 0 ? (
-        <Note kind="info" title={`${plural((s?.notOutstanding ?? 0) + (s?.rejected ?? 0), "selection")} found not outstanding or rejected`}>See the reasons in My selections below. A course taken off your registration has its fee held for you as a Summer credit: it pays the next course you select, and any course you had selected and not paid, when its fee is the same; what is never used, the Bursary applies to your next Summer or refunds.</Note>
+        <Note kind="info" title={`${plural((s?.notOutstanding ?? 0) + (s?.rejected ?? 0), "selection")} found not outstanding or rejected`}>See the reasons in My selections below. A course taken off your registration has its fee held for you as a Summer credit: it pays the next course you select, and any course you had selected and not paid, when its fee is the same; what is never used, the Bursary applies to your next Summer or refunds.{againNote ? ` ${againNote}` : ""}</Note>
       ) : null}
       <Period d={d} />
       {e?.eligible || took ? <Breakdown d={d} /> : null}

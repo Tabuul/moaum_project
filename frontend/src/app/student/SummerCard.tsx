@@ -1,5 +1,5 @@
 import { LinkBtn, Note } from "@/components/proto/ui";
-import { cardTitle, countsLine, nextStep, num, plural, showSummerCard, type MySummerCard } from "@/lib/summer";
+import { canSelectNow, cardTitle, countsLine, nextStep, num, plural, showSummerCard, type MySummerCard } from "@/lib/summer";
 
 /** V735, V779: the Summer Semester on the dashboard — for a student it is for (eligible, with a Summer set and not closed) and for one
  *  who has anything selected, decided or registered in it: the step to take next, where their selections stand, the printed
@@ -20,7 +20,7 @@ export function SummerCard({ d }: { d: MySummerCard | null }) {
           }>
       {nextStep(d)}
       {s && (s.selected > 0 || decided > 0) ? <span className="blk sub2 tnum">{countsLine(s)}</span> : null}
-      {decided > 0 ? <span className="blk sub2">{plural(decided, "selection")} found not outstanding or rejected: see the reasons on the page.</span> : null}
+      {decided > 0 ? <span className="blk sub2">{plural(decided, "selection")} found not outstanding or rejected: see the reasons on the page{canSelectNow(d) ? ", and which of them you may choose again" : ""}.</span> : null}
     </Note>
   );
 }

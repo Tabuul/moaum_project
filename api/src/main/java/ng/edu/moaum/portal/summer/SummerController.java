@@ -272,7 +272,9 @@ class SummerController {
     }
 
     /** the courses chosen, with where the student says they owe each (optional): the database holds the pool and every rule (the
-     *  course must be one of the programme's, one owed or one authorised; not registered, not decided against; V799: a pass on record is
+     *  course must be one of the programme's, one owed or one authorised; not registered; V807: a course the Academic Office decided Not outstanding or
+     *  Rejected is chosen again and returns to Pending verification (the Office decides it again), unless nothing but that decision holds it in the pool
+     *  or someone other than the Summer decision took it off the registration; V799: a pass on record is
      *  no refusal — the selection is made over the pass, is Pending verification whatever brought the course in and whatever its earlier history (a
      *  course the student removed and chooses again over a pass goes back to Pending even if it stood confirmed) and is left alone by the portal for
      *  that pass; the Academic Office decides it) */

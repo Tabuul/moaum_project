@@ -487,12 +487,11 @@ class SummerVerificationIT {
                     .param("st", a).param("c", s.c2).query(Long.class).single()).isEqualTo(1);
             // the student reads the reason, the course is taken off, the other stands
             Map<String, Object> afterDecision = mine(ta, s);
-            assertThat(row(afterDecision, s.c2)).containsEntry("verification", "REJECTED").containsEntry("decision_reason", why).containsEntry("status", "TAKEN_OFF").containsEntry("selectable", false);
+            assertThat(row(afterDecision, s.c2)).containsEntry("verification", "REJECTED").containsEntry("decision_reason", why).containsEntry("status", "TAKEN_OFF").containsEntry("selectable", true);   // V807: the student may choose it again
             assertThat(row(afterDecision, s.c1)).containsEntry("verification", "CONFIRMED_OUTSTANDING").containsEntry("status", "REGISTERED");
             assertThat((Map<String, Object>) afterDecision.get("summary")).containsEntry("rejected", 1).containsEntry("confirmed", 1);
             assertThat((List<Map<String, Object>>) afterDecision.get("registered")).extracting(x -> x.get("course_code")).containsExactly(s.c1);
-            // a rejected course that was paid cannot be selected again or reopened
-            assertThat(select(ta, s, s.c2).getBody()).containsEntry("code", "SUMMER_COURSE_REFUSED");
+            // a rejected course that was paid cannot be reopened by the Office (V807: the student's own choice is the way back, section 8)
             List<Map<String, Object>> noReopen = (List<Map<String, Object>>) decide(s, academic, List.of(selC2), "REOPEN", null).getBody().get("refused");
             assertThat(noReopen).extracting(r -> r.get("code")).containsExactly("SUMMER_DECIDED_PAID");
 
@@ -1224,7 +1223,7 @@ class SummerVerificationIT {
                     .satisfies(l -> assertThat(l).contains("Result on record: passed,").doesNotContain("Result on record: passed,No,Yes,"));
 
             // ── 8: the Office REJECTS a paid course chosen over a pass: the entry is withdrawn, the fee (and the programme fee, it being the last course) is held as a
-            //       Summer credit, nothing is refunded by itself, and the course cannot be chosen again in the Summer ──
+            //       Summer credit, nothing is refunded by itself, and (V807) the student may choose the course again: it is Pending, the credit of the same fee pays it at once and the entry is back ──
             UUID rejectedStudent = s.student("E", 2, 400);
             String tr = student(rejectedStudent);
             passedLastSession(s, s.matric(2), s.c3, 1);
@@ -1241,10 +1240,16 @@ class SummerVerificationIT {
             assertThat(entry(rejectedStudent, s, s.c3, "status")).isEqualTo("WITHDRAWN");
             assertThat(jdbc.sql("SELECT coalesce(sum(amount), 0) FROM registration.summer_credit WHERE student_id = :st AND session = :s AND state = 'OPEN'")
                     .param("st", rejectedStudent).param("s", s.session).query(BigDecimal.class).single()).isEqualByComparingTo("55000");
-            assertThat(row(mine(tr, s), s.c3)).containsEntry("verification", "REJECTED").containsEntry("status", "TAKEN_OFF").containsEntry("selectable", false);
-            ResponseEntity<Map> refusedAgain = select(tr, s, s.c3);
-            assertThat(refusedAgain.getStatusCode().value()).isEqualTo(422);
-            assertThat(refusedAgain.getBody()).containsEntry("code", "SUMMER_COURSE_REFUSED");
+            assertThat(row(mine(tr, s), s.c3)).containsEntry("verification", "REJECTED").containsEntry("status", "TAKEN_OFF").containsEntry("selectable", true);
+            ResponseEntity<Map> chosenAgain = select(tr, s, s.c3);
+            assertThat(chosenAgain.getStatusCode().value()).as(String.valueOf(chosenAgain.getBody())).isEqualTo(200);
+            assertThat(money(chosenAgain.getBody().get("paidFromCredit"))).isEqualByComparingTo("5000");
+            assertThat(row(mine(tr, s), s.c3)).containsEntry("verification", "PENDING_VERIFICATION").containsEntry("status", "REGISTERED").containsEntry("selectable", false);
+            assertThat(entry(rejectedStudent, s, s.c3, "status")).isEqualTo("APPROVED");
+            assertThat(jdbc.sql("SELECT coalesce(sum(amount), 0) FROM registration.summer_credit WHERE student_id = :st AND session = :s AND state = 'OPEN'")
+                    .param("st", rejectedStudent).param("s", s.session).query(BigDecimal.class).single()).isEqualByComparingTo("0");
+            assertThat(jdbc.sql("SELECT count(*) FROM registration.entry_removal WHERE student_id = :st AND course_code = :c AND state = 'UNDONE'")
+                    .param("st", rejectedStudent).param("c", s.c3).query(Long.class).single()).isEqualTo(1);
 
             // ── 9: a course the student REMOVED and chooses again over a pass goes back to Pending verification, though the results had confirmed it as owed:
             //       the Academic Office sees it, and once it is paid the examination gate counts it ──

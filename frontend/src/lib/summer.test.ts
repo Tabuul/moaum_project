@@ -11,6 +11,8 @@ import {
   AUTHORISATION_GONE_WORD, REVIEW_ACTION_WORD, claimOf, claimOffered, claimRefreshOn, claimWords, keepOffered, creditItemWord, creditReopenable, creditSourceWords, isProgrammeCredit, isSummerSitting, selectedToast, summerSittingEdit,
   CHOSEN_OVER_PASS_FLAG, CHOSEN_OVER_PASS_LABEL, CHOSEN_OVER_PASS_NOTE, CHOSEN_OVER_PASS_TITLE, NAMED_BY_OFFICE_WORD, PASSED_HELD_WORD, PASSED_SELECTABLE_WORD,
   chosenOverPassNote, confirmOffered, namedByOffice, originAsked, passedHeld, passedSelectable, passedTickedLine,
+  CHOOSE_AGAIN_HERE_WORD, CHOOSE_AGAIN_NOTE, CHOOSE_AGAIN_NOTE_EITHER, CHOOSE_AGAIN_NOTE_RESULTS, DECIDED_CLOSED_WORD, canSelectNow, chooseAgainIntro, chooseAgainNote, chooseAgainNoted, chooseAgainOffered, creditMayPayLine,
+  decidedAgainBy, decidedByResults, decidedClosed, decidedTickedLine, decidedWord, isDecided,
   type MySummer, type SummerClaim, type SummerCourse, type SummerPeriod, type SummerSelectionRow, type SummerSummary,
 } from "./summer.ts";
 import { bffResponseHeaders } from "./bff-headers.ts";
@@ -84,6 +86,8 @@ test("a course says where it was failed, or that the Academic Office named it", 
 
 test("the course's reasons carry the words V779 adds, and the old ones", () => {
   assert.equal(COURSE_REASON_WORD.SIWES_OWN_PAGE, "SIWES is registered on its own page");
+  // V807: a course the Academic Office decided against is selectable again and carries no reason; the database still gives these two where choosing it again is not the student's
+  // to do (nothing but the decision holds the course in the pool now; someone other than the Summer decision took it off the registration), so their words stay
   assert.equal(COURSE_REASON_WORD.DECIDED_NOT_OUTSTANDING, "Found not outstanding by the Academic Office");
   assert.equal(COURSE_REASON_WORD.DECIDED_REJECTED, "Rejected by the Academic Office");
   // exactly the reasons registration.summer_selectable gives (its why-chain), each with a word; none the database never gives (F10)
@@ -165,7 +169,12 @@ test("a course the student selected is never called a carry-over", () => {
   const said = [registrationCategoryWord("STUDENT_SELECTED"), ...Object.values(VERIFICATION_WORD), ...Object.values(VIA_WORD), ...Object.values(EVIDENCE_WORD),
     registrationStatusWord("SELECTED"), registrationStatusWord("REGISTERED"), registrationStatusWord("TAKEN_OFF"), INCOMPLETE_RESULTS_WORD, ...Object.values(COURSE_REASON_WORD),
     // V799: what a student reads of a course chosen over a pass
-    PASSED_SELECTABLE_WORD, PASSED_HELD_WORD, passedTickedLine(1), passedTickedLine(3), NAMED_BY_OFFICE_WORD, failedInWord({ basis: "STUDENT_SELECTED", original_session: null, original_semester: null, evidence: "RESULT_PASSED" })];
+    PASSED_SELECTABLE_WORD, PASSED_HELD_WORD, passedTickedLine(1), passedTickedLine(3), NAMED_BY_OFFICE_WORD, failedInWord({ basis: "STUDENT_SELECTED", original_session: null, original_semester: null, evidence: "RESULT_PASSED" }),
+    // V807: what a student reads of a course the Academic Office decided against
+    decidedTickedLine(1), decidedTickedLine(4), decidedTickedLine(1, 1), decidedTickedLine(3, 3), decidedTickedLine(3, 1), decidedTickedLine(3, 2),
+    CHOOSE_AGAIN_HERE_WORD, CHOOSE_AGAIN_NOTE, CHOOSE_AGAIN_NOTE_RESULTS, CHOOSE_AGAIN_NOTE_EITHER, DECIDED_CLOSED_WORD, creditMayPayLine({ programmeFeeState: null, credit: "5000" }) ?? "",
+    chooseAgainIntro("course", [course("I 1")]), chooseAgainIntro("course", [course("I 2", { evidence: "RESULT_FAILED" })]), chooseAgainIntro("elective", [course("I 3"), course("I 4", { evidence: "RESULT_FAILED" })]),
+    decidedWord(course("D 1", { verification: "REJECTED" })) ?? "", decidedWord(course("D 2", { verification: "NOT_OUTSTANDING", verified_via: "RESULTS" })) ?? "", decidedWord(course("D 3", { verification: "NOT_OUTSTANDING" }), false) ?? ""];
   for (const s of said) assert.ok(!/carry-?over/i.test(s), s);
   for (const status of ["OUTSTANDING", "SELECTED", "REGISTERED", "TAKEN_OFF"] as const) {
     const w = courseStatusWords({ status, evidence: "NO_RESULT", basis: "STUDENT_SELECTED" });
@@ -291,7 +300,7 @@ test("the pool: level, semester and scope filters", () => {
     course("D 400", { level: 400, course_semester: 2, evidence: "RESULT_FAILED" }),
     course("E 400", { level: 400, course_semester: 1, basis: "CARRY_OVER", source: "CARRY_OVER" }),
     course("F 400", { level: 400, course_semester: 2, status: "SELECTED", selectable: false, reason: "ALREADY_SELECTED" }),
-    course("G 400", { level: 400, course_semester: 2, status: "TAKEN_OFF", selectable: false, verification: "REJECTED" }),
+    course("G 400", { level: 400, course_semester: 2, status: "TAKEN_OFF", selectable: true, verification: "REJECTED" }),
   ];
   const codes = (f: Parameters<typeof filterPool>[1]) => filterPool(pool, f).map((c) => c.course_code);
   assert.deepEqual(codes({ level: 400 }), ["D 400", "E 400", "F 400", "G 400"]);
@@ -319,20 +328,21 @@ test("the pool grouped by level, in order, a course outside the structure last",
 
 test("the pool's counts, for the filters", () => {
   const pool = [course("A 1"), course("B 1", { evidence: "RESULT_FAILED" }), course("C 1", { status: "SELECTED", selectable: false }),
-    course("D 1", { status: "REGISTERED", selectable: false }), course("E 1", { status: "TAKEN_OFF", selectable: false, verification: "NOT_OUTSTANDING" })];
-  assert.deepEqual(poolCounts(pool), { total: 5, selectable: 2, outstanding: 1, selected: 1, registered: 1, decided: 1, inSelected: 3 });
+    course("D 1", { status: "REGISTERED", selectable: false }), course("E 1", { status: "TAKEN_OFF", selectable: true, verification: "NOT_OUTSTANDING" })];
+  // V807: E 1 was decided and taken off, and the student may choose it again: it is selectable, and is still counted decided
+  assert.deepEqual(poolCounts(pool), { total: 5, selectable: 3, outstanding: 1, selected: 1, registered: 1, decided: 1, inSelected: 3 });
   assert.deepEqual(poolCounts([]), { total: 0, selectable: 0, outstanding: 0, selected: 0, registered: 0, decided: 0, inSelected: 0 });
 });
 
 test("the Selected filter's count is the number of courses it shows, a course decided before it was paid included in neither (F3)", () => {
-  // as registration.summer_selectable gives them: a course decided while unpaid stays OUTSTANDING with its reason; one taken off after
-  // payment is TAKEN_OFF; one still selected or registered is SELECTED or REGISTERED
+  // as registration.summer_selectable gives them since V807: a course decided while unpaid stays OUTSTANDING, selectable, with the decision on the row; one taken off after
+  // payment is TAKEN_OFF, selectable too; one still selected or registered is SELECTED or REGISTERED; the two reasons DECIDED_* are given only where the database still closes it
   const pool = [
-    course("ZZV 101", { status: "OUTSTANDING", verification: "REJECTED", selectable: false, reason: "DECIDED_REJECTED" }),
-    course("ZZV 102", { status: "OUTSTANDING", verification: "NOT_OUTSTANDING", selectable: false, reason: "DECIDED_NOT_OUTSTANDING" }),
+    course("ZZV 101", { status: "OUTSTANDING", verification: "REJECTED", selectable: true, reason: null }),
+    course("ZZV 102", { status: "OUTSTANDING", verification: "NOT_OUTSTANDING", selectable: true, reason: null }),
     course("ZZV 201", { status: "SELECTED", verification: "PENDING_VERIFICATION", selectable: false, reason: "ALREADY_SELECTED" }),
     course("ZZV 202", { status: "REGISTERED", verification: "CONFIRMED_OUTSTANDING", selectable: false, reason: "ALREADY_REGISTERED" }),
-    course("ZZV 203", { status: "TAKEN_OFF", verification: "REJECTED", selectable: false, reason: "DECIDED_REJECTED" }),
+    course("ZZV 203", { status: "TAKEN_OFF", verification: "REJECTED", selectable: true, reason: null }),
     course("ZZV 301"),
   ];
   const shown = filterPool(pool, { scope: "selected" }).map((c) => c.course_code);
@@ -342,8 +352,9 @@ test("the Selected filter's count is the number of courses it shows, a course de
   const two = [pool[0], pool[1], pool[2]];
   assert.equal(poolCounts(two).inSelected, filterPool(two, { scope: "selected" }).length);
   assert.equal(poolCounts(two).inSelected, 1);
-  // the two decided-unpaid courses stay on the page, under All courses, with their reasons
-  assert.deepEqual(filterPool(pool, { scope: "all" }).filter((c) => c.reason?.startsWith("DECIDED_")).map((c) => c.course_code), ["ZZV 101", "ZZV 102", "ZZV 203"]);
+  // the two decided-unpaid courses stay on the page, under All courses, with their decisions (and a paid one taken off beside them)
+  assert.deepEqual(filterPool(pool, { scope: "all" }).filter(isDecided).map((c) => c.course_code), ["ZZV 101", "ZZV 102", "ZZV 203"]);
+  assert.deepEqual(filterPool(pool, { scope: "all" }).filter(isDecided).map((c) => c.selectable), [true, true, true]);
 });
 
 test("the sessions offered for where a course was owed: the last six, up to the Summer's own", () => {
@@ -714,10 +725,10 @@ test("V799: what is said of a course chosen over a pass — to the student, and 
   assert.equal(passedHeld(held({ evidence: "RESULT_FAILED" })), false);
   // the sticky bar: the money consequence, before paying, in the singular and the plural; nothing when no such course is ticked
   // the money is told as it is: only a course already paid holds its fee (and the programme fee, if it was the last course) as a Summer credit; an unpaid one is simply taken off;
-  // either way the decision is final in the Summer
-  assert.equal(passedTickedLine(1), "1 course you ticked shows a pass on your record. The Academic Office decides it. If it finds it not outstanding or rejects it, the course is taken off and you cannot choose it again this Summer. If you have paid for it, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off.");
+  // V807: either way the course may be chosen again, and the Academic Office then decides it again
+  assert.equal(passedTickedLine(1), "1 course you ticked shows a pass on your record. The Academic Office decides it. If it finds it not outstanding or rejects it, the course is taken off; you may choose it again, and the Academic Office then decides it again. If you have paid for it, its fee (and the programme fee, if it was your last course) is held for you as a Summer credit; nothing is refunded automatically. An unpaid course is simply taken off.");
   assert.match(passedTickedLine(3), /^3 courses you ticked show a pass on your record\. The Academic Office decides each of them\./);
-  assert.match(passedTickedLine(3), /not outstanding or rejects it, that course is taken off and you cannot choose it again this Summer\. For a course you have paid for, its fee \(and the programme fee, if it was your last course\) is held for you as a Summer credit; nothing is refunded automatically\. An unpaid course is simply taken off\.$/);
+  assert.match(passedTickedLine(3), /not outstanding or rejects it, that course is taken off; you may choose it again, and the Academic Office then decides it again\. For a course you have paid for, its fee \(and the programme fee, if it was your last course\) is held for you as a Summer credit; nothing is refunded automatically\. An unpaid course is simply taken off\.$/);
   assert.equal(passedTickedLine(0), "");
   // never a carry-over: a student chose it
   for (const s of [PASSED_SELECTABLE_WORD, PASSED_HELD_WORD, passedTickedLine(1), passedTickedLine(2)]) assert.ok(!/carry-?over/i.test(s), s);
@@ -725,7 +736,8 @@ test("V799: what is said of a course chosen over a pass — to the student, and 
   assert.equal(CHOSEN_OVER_PASS_LABEL, "CHOSEN OVER A PASS");
   assert.equal(CHOSEN_OVER_PASS_TITLE, "The student chose this course although a pass is on record");
   assert.equal(CHOSEN_OVER_PASS_FLAG, "None: chosen over a pass");
-  assert.equal(CHOSEN_OVER_PASS_NOTE, "The pass is in the results below. Confirm keeps the course on the registration; Not outstanding or Reject takes it off, and the student cannot choose it again this Summer.");
+  assert.equal(CHOSEN_OVER_PASS_NOTE, "The pass is in the results below. Confirm keeps the course on the registration; Not outstanding or Reject takes it off, and the student may choose it again: it then comes back to Pending verification.");
+  for (const s of [passedTickedLine(1), passedTickedLine(3), CHOSEN_OVER_PASS_NOTE]) assert.ok(!/cannot choose|final/i.test(s), s);
   // the drawer's money sentence is conditioned on the course's own charge: a Summer credit is held only for a PAID course
   assert.match(chosenOverPassNote("PAID"), /^The pass is in the results below\..* It is paid: Not outstanding or Reject holds its fee \(and the programme fee, if it is the student's last course\) as a Summer credit, and nothing is refunded automatically\.$/);
   assert.match(chosenOverPassNote("DUE"), /It is unpaid: Not outstanding or Reject cancels its charge, and nothing is held\.$/);
@@ -769,4 +781,205 @@ test("V799: the picker asks where a course was owed only of a course not passed,
   assert.equal(failedInWord({ basis: "STUDENT_SELECTED", original_session: "2024/2025", original_semester: 1, evidence: "RESULT_PASSED" }), "First semester, 2024/2025");
   assert.equal(failedInWord({ basis: "AUTHORISED", original_session: null, original_semester: null, evidence: "RESULT_PASSED" }), "Named by the Academic Office");
   assert.equal(failedInWord({ basis: "ELECTIVE", original_session: null, original_semester: null, evidence: "RESULT_PASSED" }), "Not owed: an elective");
+});
+
+/* ───────────────────────── V807 · a course the Academic Office decided against may be chosen again ───────────────────────── */
+
+test("V807: a course the Academic Office rejected is said so, with that the student may choose it again where the picker offers it", () => {
+  const rejected = course("ENG 203B", { status: "TAKEN_OFF", verification: "REJECTED", verified_via: "OFFICER", decision_reason: "wrong course selection", selectable: true, reason: null });
+  assert.equal(decidedWord(rejected), "Rejected by the Academic Office: you may choose it again");
+  assert.equal(decidedWord(rejected, true), "Rejected by the Academic Office: you may choose it again");
+  // an unpaid decision is the same course, OUTSTANDING: the decision is said all the same
+  const unpaid: SummerCourse = { ...rejected, status: "OUTSTANDING" };
+  assert.equal(decidedWord(unpaid), "Rejected by the Academic Office: you may choose it again");
+  // the course's own reason line is the Office's, and is the row's next line: the decision word never repeats it
+  assert.ok(!decidedWord(rejected)?.includes("wrong course selection"));
+  assert.equal(isDecided(rejected), true);
+  assert.equal(chooseAgainOffered(rejected), true);
+});
+
+test("V807: a course found not outstanding is said so, by the Academic Office or from the results", () => {
+  const byOffice = course("CSC 301", { verification: "NOT_OUTSTANDING", verified_via: "OFFICER", selectable: true });
+  assert.equal(decidedWord(byOffice), "Found not outstanding by the Academic Office: you may choose it again");
+  // verified_via is not stated of an older row: the Academic Office's word, never a claim that the results decided
+  assert.equal(decidedWord({ ...byOffice, verified_via: null }), "Found not outstanding by the Academic Office: you may choose it again");
+  assert.equal(decidedWord({ ...byOffice, verified_via: "AUTHORISATION" }), "Found not outstanding by the Academic Office: you may choose it again");
+  // the portal's own reading of the results is not the Office's decision
+  assert.equal(decidedWord({ ...byOffice, verified_via: "RESULTS" }), "Found not outstanding from your results: you may choose it again");
+  assert.equal(decidedWord({ ...byOffice, verified_via: "RESULTS" }, false), "Found not outstanding from your results");
+});
+
+test("V807: without canSelect, or where the course is not selectable, the decision is still said and no tick is promised", () => {
+  const rejected = course("ENG 203B", { verification: "REJECTED", selectable: true });
+  // registration closed, the fees not published, or the student not eligible: the picker draws no box
+  assert.equal(decidedWord(rejected, false), "Rejected by the Academic Office");
+  assert.equal(chooseAgainOffered(rejected, false), false);
+  // a decided course held back for another reason (its twin, a prerequisite): the decision, and no invitation
+  const held = course("ENG 203B", { verification: "NOT_OUTSTANDING", selectable: false, reason: "ELECTIVE_TWIN_HELD" });
+  assert.equal(decidedWord(held), "Found not outstanding by the Academic Office");
+  assert.equal(chooseAgainOffered(held), false);
+  assert.equal(decidedClosed(held), false);
+  // the default is that the student can select
+  assert.equal(decidedWord(course("X 1", { verification: "REJECTED", selectable: true })), "Rejected by the Academic Office: you may choose it again");
+});
+
+test("V807: where the database still closes a decided course its reason's own word says it, and the row says what to do", () => {
+  for (const [verification, reason] of [["REJECTED", "DECIDED_REJECTED"], ["NOT_OUTSTANDING", "DECIDED_NOT_OUTSTANDING"]] as const) {
+    const closed = course("OUT 1", { status: "TAKEN_OFF", verification, selectable: false, reason });
+    assert.equal(decidedClosed(closed), true, reason);
+    assert.equal(decidedWord(closed), null, `${reason}: the reason's word says the decision, not twice`);
+    assert.equal(chooseAgainOffered(closed), false, reason);
+    assert.ok(courseReasonWord(reason).endsWith("by the Academic Office"), reason);
+  }
+  // the word names the student's department, not the Academic Office: a course closed because the Director of ICT's removal stands is one neither office can reopen
+  assert.equal(DECIDED_CLOSED_WORD, "It cannot be chosen again now. If you think this is wrong, ask your department.");
+  assert.ok(!/Academic Office/.test(DECIDED_CLOSED_WORD));
+  // a selectable course never reads closed, whatever it carries
+  assert.equal(decidedClosed(course("OK 1", { verification: "REJECTED", selectable: true, reason: null })), false);
+  assert.equal(decidedClosed(course("OK 2", { selectable: false, reason: "ALREADY_SELECTED" })), false);
+});
+
+test("V807: a course that was not decided against is never given the decision's line, whatever else it carries", () => {
+  for (const verification of [null, "PENDING_VERIFICATION", "CONFIRMED_OUTSTANDING"] as const) {
+    const c = course("N 1", { verification, selectable: true });
+    assert.equal(decidedWord(c), null, String(verification));
+    assert.equal(isDecided(c), false, String(verification));
+    assert.equal(chooseAgainOffered(c), false, String(verification));
+  }
+  assert.equal(decidedWord(course("N 2", { verification: undefined })), null);
+});
+
+test("V807: the student may select now when the Summer is open, the fees are published and the student is eligible; the notes say so only then", () => {
+  const base: MySummer = { session: "2025/2026", period: PERIOD, eligibility: eligible, courses: [course("CSC 401")], fee: FEE, account: ACCOUNT, summary: SUMMARY };
+  assert.equal(canSelectNow(base), true);
+  assert.equal(canSelectNow({ ...base, period: { ...PERIOD, open_now: false } }), false);
+  assert.equal(canSelectNow({ ...base, period: null }), false);
+  assert.equal(canSelectNow({ ...base, fee: null }), false);
+  assert.equal(canSelectNow({ ...base, eligibility: { eligible: false, category: null, outstanding: 0, reason: "NOT_STUDYING" } }), false);
+  assert.equal(canSelectNow({ ...base, eligibility: undefined }), false);
+  // the page's note about the courses decided against says they may be chosen again only where one can be, and where the student can select
+  const decided = { ...base, courses: [course("D 1", { verification: "REJECTED", selectable: true, status: "TAKEN_OFF" })] };
+  assert.equal(chooseAgainNoted(decided), true);
+  assert.equal(chooseAgainNoted({ ...decided, period: { ...PERIOD, open_now: false } }), false);
+  assert.equal(chooseAgainNoted({ ...decided, fee: null }), false);
+  assert.equal(chooseAgainNoted({ ...decided, courses: [course("D 1", { verification: "REJECTED", selectable: false, reason: "DECIDED_REJECTED" })] }), false);
+  assert.equal(chooseAgainNoted({ ...decided, courses: [course("C 1", { verification: "PENDING_VERIFICATION", selectable: true })] }), false);
+  assert.equal(chooseAgainNoted({ ...decided, courses: undefined }), false);
+  assert.equal(CHOOSE_AGAIN_NOTE, "You may choose such a course again from the course lists below while registration is open; the Academic Office then decides it again.");
+  assert.equal(CHOOSE_AGAIN_HERE_WORD, "You may choose it again in the course lists above.");
+  // the note is the Academic Office's for a course the results do not show failed, whatever else the evidence says
+  for (const evidence of ["NO_RESULT", "RESULT_AWAITED", "RESULT_PASSED", "CLEARED_BY_TRANSFER", null] as const) {
+    assert.equal(chooseAgainNote({ ...decided, courses: [course("D 2", { verification: "REJECTED", selectable: true, evidence })] }), CHOOSE_AGAIN_NOTE, String(evidence));
+  }
+  assert.equal(chooseAgainNote({ ...decided, period: { ...PERIOD, open_now: false } }), null);
+  assert.equal(chooseAgainNote({ ...decided, courses: undefined }), null);
+});
+
+test("V807: where the results show a decided course was failed, every sentence says the portal confirms it from the results and not that the Academic Office decides it again", () => {
+  const base: MySummer = { session: "2025/2026", period: PERIOD, eligibility: eligible, fee: FEE, account: ACCOUNT, summary: SUMMARY, courses: [] };
+  const failed = (code: string, o: Partial<SummerCourse> = {}) => course(code, { verification: "REJECTED", status: "TAKEN_OFF", selectable: true, evidence: "RESULT_FAILED", basis: "CARRY_OVER", ...o });
+  const open = (code: string, o: Partial<SummerCourse> = {}) => course(code, { verification: "REJECTED", status: "TAKEN_OFF", selectable: true, evidence: "NO_RESULT", ...o });
+  // the evidence the row carries decides who decides it again: only a failure the results show is confirmed by them
+  assert.equal(decidedByResults(failed("F 1")), true);
+  for (const evidence of ["NO_RESULT", "RESULT_AWAITED", "RESULT_PASSED", "CLEARED_BY_TRANSFER", null] as const) assert.equal(decidedByResults(open("O 1", { evidence })), false, String(evidence));
+  assert.equal(decidedAgainBy([]), null);
+  assert.equal(decidedAgainBy([failed("F 1"), failed("F 2")]), "RESULTS");
+  assert.equal(decidedAgainBy([open("O 1"), open("O 2")]), "OFFICE");
+  assert.equal(decidedAgainBy([failed("F 1"), open("O 1")]), "EITHER");
+
+  // the page's note
+  assert.equal(chooseAgainNote({ ...base, courses: [failed("F 1")] }), CHOOSE_AGAIN_NOTE_RESULTS);
+  assert.equal(chooseAgainNote({ ...base, courses: [open("O 1")] }), CHOOSE_AGAIN_NOTE);
+  assert.equal(chooseAgainNote({ ...base, courses: [failed("F 1"), open("O 1")] }), CHOOSE_AGAIN_NOTE_EITHER);
+  // only a course that can be chosen counts: a failed one the database still closes does not turn the note into the results' one
+  assert.equal(chooseAgainNote({ ...base, courses: [failed("F 1", { selectable: false, reason: "DECIDED_REJECTED" }), open("O 1")] }), CHOOSE_AGAIN_NOTE);
+  assert.equal(chooseAgainNote({ ...base, courses: [failed("F 1", { selectable: false, reason: "DECIDED_REJECTED" })] }), null);
+  assert.equal(chooseAgainNote({ ...base, courses: [failed("F 1")], fee: null }), null);
+  assert.equal(CHOOSE_AGAIN_NOTE_RESULTS, "You may choose such a course again from the course lists below while registration is open. Your results show you failed it, so the portal then confirms it from your results.");
+  assert.equal(CHOOSE_AGAIN_NOTE_EITHER, "You may choose such a course again from the course lists below while registration is open; it is then decided again: by your results where they show you failed it, otherwise by the Academic Office.");
+  assert.ok(!/Academic Office then decides/.test(CHOOSE_AGAIN_NOTE_RESULTS));
+  assert.equal(chooseAgainNoted({ ...base, courses: [failed("F 1")] }), true);
+
+  // the picker's and the electives' intros
+  assert.equal(chooseAgainIntro("course", []), "");
+  assert.equal(chooseAgainIntro("elective", []), "");
+  assert.equal(chooseAgainIntro("course", [open("O 1")]), " A course the Academic Office rejected or found not outstanding can be chosen again; the Academic Office then decides it again.");
+  assert.equal(chooseAgainIntro("elective", [open("O 1")]), " An elective it rejected or found not outstanding can be chosen again; the Academic Office then decides it again.");
+  assert.equal(chooseAgainIntro("course", [failed("F 1")]), " A course the Academic Office rejected or found not outstanding can be chosen again. Your results show you failed it, so the portal then confirms it from your results.");
+  assert.equal(chooseAgainIntro("elective", [failed("F 1"), failed("F 2")]), " An elective it rejected or found not outstanding can be chosen again. Your results show you failed it, so the portal then confirms it from your results.");
+  assert.equal(chooseAgainIntro("course", [failed("F 1"), open("O 1")]), " A course the Academic Office rejected or found not outstanding can be chosen again, and is then decided again: by your results where they show you failed it, otherwise by the Academic Office.");
+  assert.equal(chooseAgainIntro("elective", [open("O 1"), failed("F 1")]), " An elective it rejected or found not outstanding can be chosen again, and is then decided again: by your results where they show you failed it, otherwise by the Academic Office.");
+  for (const s of [chooseAgainIntro("course", [failed("F 1")]), chooseAgainIntro("elective", [failed("F 1")])]) assert.ok(!/Academic Office then decides/.test(s), s);
+});
+
+test("V807: the sticky bar says the courses ticked that were decided against go back to the Academic Office", () => {
+  assert.equal(decidedTickedLine(0), "");
+  assert.equal(decidedTickedLine(1), "1 course you ticked was rejected or found not outstanding before. Choosing it again sends it back to the Academic Office, which decides it again.");
+  assert.equal(decidedTickedLine(3), "3 courses you ticked were rejected or found not outstanding before. Choosing them again sends them back to the Academic Office, which decides each of them again.");
+  // never a promise of the outcome, never a claim about money (the credit line says that), never a carry-over
+  for (const s of [decidedTickedLine(1), decidedTickedLine(2)]) assert.ok(!/confirm|registered|refund|carry-?over/i.test(s), s);
+  // no course whose results show a failure: the same sentences, whatever count is given
+  assert.equal(decidedTickedLine(1, 0), decidedTickedLine(1));
+  assert.equal(decidedTickedLine(3, 0), decidedTickedLine(3));
+  assert.equal(decidedTickedLine(2, -1), decidedTickedLine(2));
+  assert.equal(decidedTickedLine(0, 3), "");
+});
+
+test("V807: the sticky bar says the courses ticked that the results show failed are confirmed by the results, and only the others go back to the Academic Office", () => {
+  // every one ticked failed by the results: the Academic Office is not said to decide any
+  assert.equal(decidedTickedLine(1, 1), "1 course you ticked was rejected or found not outstanding before. Your results show you failed it, so the portal confirms it from your results.");
+  assert.equal(decidedTickedLine(3, 3), "3 courses you ticked were rejected or found not outstanding before. Your results show you failed them, so the portal confirms them from your results.");
+  assert.equal(decidedTickedLine(2, 9), decidedTickedLine(2, 2), "a count past the number ticked is clamped");
+  for (const s of [decidedTickedLine(1, 1), decidedTickedLine(3, 3)]) assert.ok(!/Academic Office/.test(s), s);
+  // some of them: each said as it is
+  assert.equal(decidedTickedLine(3, 1),
+    "3 courses you ticked were rejected or found not outstanding before. Your results show you failed 1 of them, so the portal confirms that course from your results. Choosing the others sends them back to the Academic Office, which decides each of them again.");
+  assert.equal(decidedTickedLine(3, 2),
+    "3 courses you ticked were rejected or found not outstanding before. Your results show you failed 2 of them, so the portal confirms those courses from your results. Choosing the other sends it back to the Academic Office, which decides it again.");
+  assert.equal(decidedTickedLine(2, 1),
+    "2 courses you ticked were rejected or found not outstanding before. Your results show you failed 1 of them, so the portal confirms that course from your results. Choosing the other sends it back to the Academic Office, which decides it again.");
+  // never the word carry-over, never a claim about money
+  for (const s of [decidedTickedLine(1, 1), decidedTickedLine(3, 3), decidedTickedLine(3, 1), decidedTickedLine(3, 2)]) assert.ok(!/registered|refund|carry-?over/i.test(s), s);
+});
+
+test("V807: a student who holds a Summer credit and has no programme fee charged yet is told which credit can pay, never that theirs will, nor by how much", () => {
+  // only a credit of a course fee or the programme fee the Academic Office took off can pay; a late payment held as a credit pays nothing, and the line does not promise
+  assert.equal(creditMayPayLine({ programmeFeeState: null, credit: "55000.00" }),
+    "A Summer credit of ₦55,000 is held for you. If it is the fee of a course or the programme fee that the Academic Office took off, selecting a course may use it; any other credit is not used here.");
+  assert.equal(creditMayPayLine({ programmeFeeState: null, credit: 5000 }),
+    "A Summer credit of ₦5,000 is held for you. If it is the fee of a course or the programme fee that the Academic Office took off, selecting a course may use it; any other credit is not used here.");
+  assert.ok(!/you may owe less|will pay|pays part/i.test(creditMayPayLine({ programmeFeeState: null, credit: "5000" }) ?? ""));
+  // no credit, none unapplied, or the programme fee already charged (the bar's own credit line speaks to that): nothing
+  assert.equal(creditMayPayLine({ programmeFeeState: null, credit: "0" }), null);
+  assert.equal(creditMayPayLine({ programmeFeeState: null, credit: null }), null);
+  assert.equal(creditMayPayLine({ programmeFeeState: null }), null);
+  assert.equal(creditMayPayLine({ programmeFeeState: "PAID", credit: "5000" }), null);
+  assert.equal(creditMayPayLine({ programmeFeeState: "DUE", credit: "5000" }), null);
+  assert.equal(creditMayPayLine(null), null);
+  assert.equal(creditMayPayLine(undefined), null);
+  // the sum the bar shows is the fees as charged: the credit does not move it
+  assert.equal(selectionCost(1, { programmeFeeState: null }, FEE), 55000);
+});
+
+test("V807: a student whose only courses left are decided ones they may choose again is not told nothing more can be selected", () => {
+  const base: MySummer = { session: "2025/2026", period: PERIOD, eligibility: eligible, fee: FEE, account: ACCOUNT, summary: SUMMARY, courses: [] };
+  // as the database gave it before V807: the only course decided against was closed, so nothing was left
+  const closed = { ...base, courses: [course("ENG 203B", { status: "TAKEN_OFF", verification: "REJECTED", selectable: false, reason: "DECIDED_REJECTED" })] };
+  assert.equal(nextStep(closed), "Nothing more can be selected now.");
+  // from V807 it is selectable: the open prompt
+  const open = { ...base, courses: [course("ENG 203B", { status: "TAKEN_OFF", verification: "REJECTED", selectable: true, reason: null })] };
+  assert.equal(nextStep(open), "Search your programme's courses and select the ones you believe you still owe, then pay. The Academic Office verifies each against your record.");
+  // and one the database still closes (the Academic Office alone may authorise it) is still nothing more to select
+  assert.equal(nextStep({ ...open, courses: [{ ...open.courses[0], selectable: false, reason: "DECIDED_REJECTED" }] }), "Nothing more can be selected now.");
+});
+
+test("V807: a decided course the student may choose again is found under All courses and counted by the filters; the pill follows the status as ever", () => {
+  // a rejected paid course is taken off; an unpaid one is outstanding by the same rules as any course (a failure, a carry-over, the Office's naming)
+  assert.deepEqual(courseStatusWords({ status: "TAKEN_OFF", evidence: "NO_RESULT", basis: "STUDENT_SELECTED" }), ["Taken off", "grey"]);
+  assert.equal(courseStatusWords({ status: "OUTSTANDING", evidence: "NO_RESULT", basis: "STUDENT_SELECTED" }), null);
+  // a decided course the student may choose again is found under All courses and counted by the filters as before
+  const pool = [course("D 1", { status: "OUTSTANDING", verification: "REJECTED", selectable: true }), course("D 2", { status: "TAKEN_OFF", verification: "NOT_OUTSTANDING", selectable: true }), course("A 1")];
+  assert.deepEqual(filterPool(pool, { scope: "all" }).map((c) => c.course_code), ["D 1", "D 2", "A 1"]);
+  assert.deepEqual(filterPool(pool, { scope: "selected" }).map((c) => c.course_code), ["D 2"]);
+  assert.deepEqual(poolCounts(pool), { total: 3, selectable: 3, outstanding: 0, selected: 0, registered: 0, decided: 2, inSelected: 1 });
 });

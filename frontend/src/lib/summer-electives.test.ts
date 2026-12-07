@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   countsLine,
   BASIS_WORD, COURSE_REASON_WORD, DESK_VIEWS, ELECTIVE_GROUPS, ELECTIVE_PARAMS, OFFERED_WORD, REGISTRATION_CATEGORY_WORD, VIA_WORD,
-  capLine, courseReasonWord, electiveReportRow, electiveReportTotal, electiveSections, failedInWord, filterElectives, isElective, pickFilters, ruleLevelWord, ruleScopeWord, selectionVerificationWord,
+  capLine, chooseAgainIntro, chooseAgainOffered, courseReasonWord, electiveReportRow, electiveReportTotal, electiveSections, failedInWord, filterElectives, isElective, pickFilters, ruleLevelWord, ruleScopeWord, selectionVerificationWord,
   splitPool, tceStatusWords, tceView, verificationWord,
   type SummerCourse, type SummerTce,
 } from "./summer.ts";
@@ -37,10 +37,45 @@ test("an elective is a course the pool offers as one or one selected as one; the
 test("the electives still to choose are apart from the ones the student holds, each by level then code", () => {
   const { available, held } = electiveSections([
     elective("E 402", { level: 400 }), elective("E 201", { level: 200, status: "SELECTED" }), elective("E 301", { level: 300 }), elective("E 401", { level: 400, status: "REGISTERED" }),
-    elective("E 300", { level: null, selectable: false, reason: "ELECTIVE_PREREQUISITE" }), elective("E 203", { level: 200, status: "TAKEN_OFF" }),
+    elective("E 300", { level: null, selectable: false, reason: "ELECTIVE_PREREQUISITE" }),
+    // V807: an elective the Academic Office rejected (paid, so taken off) and the student may choose again is one still to choose; one the database still closes is held
+    elective("E 203", { level: 200, status: "TAKEN_OFF", verification: "REJECTED", selectable: true, reason: null }),
+    elective("E 204", { level: 200, status: "TAKEN_OFF", verification: "REJECTED", selectable: false, reason: "DECIDED_REJECTED" }),
   ]);
-  assert.deepEqual(available.map((c) => c.course_code), ["E 301", "E 402", "E 300"]);
-  assert.deepEqual(held.map((c) => c.course_code), ["E 201", "E 203", "E 401"]);
+  assert.deepEqual(available.map((c) => c.course_code), ["E 203", "E 301", "E 402", "E 300"]);
+  assert.deepEqual(held.map((c) => c.course_code), ["E 201", "E 204", "E 401"]);
+});
+
+test("V807: a taken-off elective that is selectable is offered again; one that is selected, registered, or taken off and closed is not", () => {
+  const sections = (o: Partial<SummerCourse>) => electiveSections([elective("E 1", o)]);
+  assert.equal(sections({ status: "TAKEN_OFF", selectable: true }).available.length, 1);
+  assert.equal(sections({ status: "TAKEN_OFF", selectable: true }).held.length, 0);
+  assert.equal(sections({ status: "TAKEN_OFF", selectable: false, reason: "DECIDED_NOT_OUTSTANDING" }).held.length, 1);
+  assert.equal(sections({ status: "TAKEN_OFF", selectable: false, reason: "DECIDED_NOT_OUTSTANDING" }).available.length, 0);
+  assert.equal(sections({ status: "SELECTED", selectable: false, reason: "ALREADY_SELECTED" }).held.length, 1);
+  assert.equal(sections({ status: "REGISTERED", selectable: false, reason: "ALREADY_REGISTERED" }).held.length, 1);
+  // an unpaid decided elective (OUTSTANDING) was always offered, and is still
+  assert.equal(sections({ status: "OUTSTANDING", verification: "NOT_OUTSTANDING", selectable: true }).available.length, 1);
+  // an elective held back for its twin or a prerequisite stays among those to choose, with its reason
+  assert.equal(sections({ status: "OUTSTANDING", selectable: false, reason: "ELECTIVE_TWIN_HELD" }).available.length, 1);
+});
+
+test("V807: the electives' intro says who decides an elective again by what the results show of the electives that can be chosen again", () => {
+  const decided = (code: string, o: Partial<SummerCourse> = {}) => elective(code, { status: "TAKEN_OFF", verification: "REJECTED", selectable: true, ...o });
+  const intro = (cs: SummerCourse[], canSelect = true) => chooseAgainIntro("elective", electiveSections(cs).available.filter((c) => chooseAgainOffered(c, canSelect)));
+  // an elective with no failure on the results: the Academic Office decides it again, as before
+  assert.equal(intro([decided("E 1", { evidence: "NO_RESULT" })]), " An elective it rejected or found not outstanding can be chosen again; the Academic Office then decides it again.");
+  // an elective whose results show it failed: the portal confirms it from the results, and the Academic Office is not said to decide it
+  assert.equal(intro([decided("E 2", { evidence: "RESULT_FAILED" })]), " An elective it rejected or found not outstanding can be chosen again. Your results show you failed it, so the portal then confirms it from your results.");
+  // one of each
+  assert.equal(intro([decided("E 1"), decided("E 2", { evidence: "RESULT_FAILED" })]),
+    " An elective it rejected or found not outstanding can be chosen again, and is then decided again: by your results where they show you failed it, otherwise by the Academic Office.");
+  // a failed one the database still closes is held, not on offer: it changes nothing said of the others
+  assert.equal(intro([decided("E 1"), decided("E 2", { evidence: "RESULT_FAILED", selectable: false, reason: "DECIDED_REJECTED" })]),
+    " An elective it rejected or found not outstanding can be chosen again; the Academic Office then decides it again.");
+  // nothing on offer, or the student cannot select now: nothing said
+  assert.equal(intro([elective("E 3")]), "");
+  assert.equal(intro([decided("E 1")], false), "");
 });
 
 test("the TCE view takes the server's figures and moves the projection with the courses ticked", () => {
@@ -140,6 +175,35 @@ test("an elective takes only the room the courses a student owes leave; the page
   // a course of one's own choosing from the structure is judged once an elective is held, and not when none is
   assert.equal(tceView({ ...TCE, electiveCourses: 2 }, [course("S 1", { units: 20 })])?.overCap, true);
   assert.equal(tceView({ ...TCE, electiveCourses: 0 }, [course("S 1", { units: 20 })])?.overCap, false);
+});
+
+test("V807: a course the Academic Office decided against keeps no room back under the cap, and chosen again it is chosen load", () => {
+  const owedCourse = course("C 1", { units: 3, source: "CARRY_OVER", basis: "CARRY_OVER" });
+  const rejectedOwed = course("C 2", { units: 3, source: "CARRY_OVER", basis: "CARRY_OVER", status: "OUTSTANDING", verification: "REJECTED", selectable: true });
+  const notOutstanding = course("C 3", { units: 2, source: "AUTHORISED", basis: "AUTHORISED", status: "OUTSTANDING", verification: "NOT_OUTSTANDING", selectable: true });
+  // 18 held + 3 kept for the course still owed; the two decided against hold nothing back: room for a 3-unit elective (24)
+  const fits = tceView({ ...TCE, unitsHeld: 18 }, [elective("E 1", { units: 3 })], [owedCourse, rejectedOwed, notOutstanding]);
+  assert.ok(fits);
+  assert.equal(fits.reserved, 3);
+  assert.equal(fits.load, 24);
+  assert.equal(fits.overCap, false);
+  assert.equal(capLine(fits), "At most 24 units once an elective is chosen; 18 held, 3 kept for the courses you owe, 3 chosen, 0 left.");
+  // as the page used to read them: the same pool with no decision on the two rows would keep 8 back and the elective would not fit
+  const before = tceView({ ...TCE, unitsHeld: 18 }, [elective("E 1", { units: 3 })], [owedCourse, { ...rejectedOwed, verification: null }, { ...notOutstanding, verification: null }]);
+  assert.ok(before);
+  assert.equal(before.reserved, 8);
+  assert.equal(before.overCap, true);
+  // a course decided against that the student ticks again counts as chosen load, so its units are not lost from the load, and no room is kept back for it
+  const ticked = tceView({ ...TCE, unitsHeld: 18 }, [rejectedOwed], [owedCourse, rejectedOwed, notOutstanding]);
+  assert.ok(ticked);
+  assert.equal(ticked.reserved, 3);
+  assert.equal(ticked.load, 24);
+  assert.equal(ticked.unitsAfter, 21);
+  // a decided course the database still closes was never room kept back (it is not selectable)
+  assert.equal(tceView({ ...TCE, unitsHeld: 18 }, [], [{ ...rejectedOwed, selectable: false }])?.reserved, 0);
+  // a course with no decision is kept back as ever, and a taken-off one never was
+  assert.equal(tceView({ ...TCE, unitsHeld: 18 }, [], [owedCourse])?.reserved, 3);
+  assert.equal(tceView({ ...TCE, unitsHeld: 18 }, [], [{ ...rejectedOwed, status: "TAKEN_OFF" }])?.reserved, 0);
 });
 
 test("an elective is called an elective, never a carry-over or an outstanding course", () => {

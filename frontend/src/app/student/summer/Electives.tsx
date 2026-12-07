@@ -11,8 +11,8 @@ import { DTable } from "@/components/proto/DTable";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { useAct } from "../common";
 import {
-  PASSED_HELD_WORD, PASSED_SELECTABLE_WORD, capLine, courseReasonWord, courseSemesterWord, courseStatusWords, electiveSections, naira, passedHeld, passedSelectable, plural, registrationStatusWord,
-  tceStatusWords, tceView, type MySummer, type SummerCourse, type TceView,
+  DECIDED_CLOSED_WORD, PASSED_HELD_WORD, PASSED_SELECTABLE_WORD, capLine, chooseAgainIntro, chooseAgainOffered, courseReasonWord, courseSemesterWord, courseStatusWords, decidedClosed, decidedWord, electiveSections, isDecided, naira,
+  passedHeld, passedSelectable, plural, registrationStatusWord, tceStatusWords, tceView, type MySummer, type SummerCourse, type TceView,
 } from "@/lib/summer";
 
 /** the credit units and Total Credit Earned panel: what the student has earned, what their programme requires (when the Academic Office has
@@ -55,6 +55,8 @@ export function AvailableElectives({ d, courses, total, picked, canSelect, onTog
   const { available } = electiveSections(courses);
   // a course held back (its twin held, a prerequisite) is shown with its reason and is not counted as open
   const openNow = available.filter((c) => c.selectable).length;
+  // V807: an elective the Academic Office rejected or found not outstanding may be chosen again, and the page says so, and who then decides it, only where one can be
+  const decidedIntro = chooseAgainIntro("elective", available.filter((c) => chooseAgainOffered(c, canSelect)));
   const open = d.tce?.electivesOpen ?? true;
   return (
     <Panel title="Available elective courses" right={open ? `${plural(openNow, "course")} open${available.length !== total ? ` · ${available.length} of ${total} shown` : ""}${available.length > openNow ? ` · ${available.length - openNow} held back` : ""}` : "Not offered this Summer"}>
@@ -63,7 +65,7 @@ export function AvailableElectives({ d, courses, total, picked, canSelect, onTog
         : available.length === 0 ? <PBody><div className="sub2">No elective matches the search, level and semester above. Clear them to see the {plural(total, "elective")} open to you.</div></PBody>
         : (
           <>
-            <PBody><div className="sub2">Electives count toward your TCE once passed. They are charged the same Summer course fee as any course. An elective is confirmed when you select it, unless your results show you passed it: then the Academic Office decides it. The Academic Office may still reject a selection.</div></PBody>
+            <PBody><div className="sub2">Electives count toward your TCE once passed. They are charged the same Summer course fee as any course. An elective is confirmed when you select it, unless your results show you passed it: then the Academic Office decides it. The Academic Office may still reject a selection.{decidedIntro}</div></PBody>
             <DTable pageSize={0} noPrint title="Available elective courses"
               cols={["|mid", "Course", "Title", "Units|num", "Level|num", "Semester", "Status", "Fee|num"]}
               rows={available.map((c) => {
@@ -74,7 +76,7 @@ export function AvailableElectives({ d, courses, total, picked, canSelect, onTog
                     ? <input key={`t${c.course_code}`} type="checkbox" aria-label={`Select the elective ${c.course_code}, ${c.title ?? ""}`} checked={ticked} onChange={() => onToggle(c)} />
                     : <span key={`t${c.course_code}`} />,
                   <b key={`c${c.course_code}`} className="tnum">{c.course_code}</b>,
-                  <span key={`n${c.course_code}`}>{c.title ?? "—"}{c.level == null ? <span className="blk sub2">Allowed by the Academic Office</span> : null}{passedSelectable(c, canSelect) ? <span className="blk sub2">{PASSED_SELECTABLE_WORD}</span> : null}</span>,
+                  <span key={`n${c.course_code}`}>{c.title ?? "—"}{c.level == null ? <span className="blk sub2">Allowed by the Academic Office</span> : null}{passedSelectable(c, canSelect) ? <span className="blk sub2">{PASSED_SELECTABLE_WORD}</span> : null}{decidedWord(c, canSelect) ? <span className="blk sub2">{decidedWord(c, canSelect)}</span> : null}{decidedClosed(c) ? <span className="blk sub2">{DECIDED_CLOSED_WORD}</span> : null}{isDecided(c) && c.decision_reason ? <span className="blk sub2">{c.decision_reason}</span> : null}</span>,
                   <span key={`u${c.course_code}`} className="tnum">{c.units ?? "—"}</span>,
                   <span key={`l${c.course_code}`} className="tnum">{c.level ?? "—"}</span>,
                   <span key={`s${c.course_code}`}>{courseSemesterWord(c)}</span>,
@@ -117,7 +119,7 @@ export function SelectedElectives({ d, courses, ticked = [], onUntick }: { d: My
           const status = courseStatusWords(c);
           return [
             <b key={`c${c.course_code}`} className="tnum">{c.course_code}</b>,
-            <span key={`n${c.course_code}`}>{c.title ?? "—"}{c.decision_reason && (c.verification === "NOT_OUTSTANDING" || c.verification === "REJECTED") ? <span className="blk sub2">{c.decision_reason}</span> : null}{passedHeld(c) ? <span className="blk sub2">{PASSED_HELD_WORD}</span> : null}</span>,
+            <span key={`n${c.course_code}`}>{c.title ?? "—"}{decidedWord(c, false) ? <span className="blk sub2">{decidedWord(c, false)}</span> : null}{decidedClosed(c) ? <span className="blk sub2">{courseReasonWord(c.reason)}. {DECIDED_CLOSED_WORD}</span> : null}{c.decision_reason && isDecided(c) ? <span className="blk sub2">{c.decision_reason}</span> : null}{passedHeld(c) ? <span className="blk sub2">{PASSED_HELD_WORD}</span> : null}</span>,
             <span key={`u${c.course_code}`} className="tnum">{c.units ?? "—"}</span>,
             <span key={`l${c.course_code}`} className="tnum">{c.level ?? "—"}</span>,
             status ? <Pil key={`s${c.course_code}`} kind={status[1]}>{status[0].toUpperCase()}</Pil> : <span key={`s${c.course_code}`}>{registrationStatusWord(c.status)}</span>,

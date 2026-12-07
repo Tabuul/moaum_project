@@ -9,7 +9,7 @@ import { DTable } from "@/components/proto/DTable";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { useAct } from "../common";
 import {
-  PASSED_HELD_WORD, courseSemesterWord, evidenceWord, failedInWord, naira, num, originSourceWord, passedHeld, plural, registrationCategoryWord, registrationStatusWord, verificationTone,
+  CHOOSE_AGAIN_HERE_WORD, DECIDED_CLOSED_WORD, PASSED_HELD_WORD, canSelectNow, chooseAgainOffered, courseSemesterWord, decidedClosed, isDecided, evidenceWord, failedInWord, naira, num, originSourceWord, passedHeld, plural, registrationCategoryWord, registrationStatusWord, verificationTone,
   selectionVerificationWord, viaWord, claimOf, claimOffered, claimRefreshOn, claimWords, type MySummer, type SummerClaim, type SummerCourse,
 } from "@/lib/summer";
 
@@ -76,13 +76,15 @@ export function Selections({ d, printHref }: { d: MySummer; printHref: string | 
   const { act, busy, problem } = useAct();
   // what the student has selected, and what the Office decided against even before it was paid: each with where it stands and why
   const rows = (d.courses ?? []).filter((c) => c.status === "SELECTED" || c.status === "REGISTERED" || c.status === "TAKEN_OFF"
-    || c.verification === "NOT_OUTSTANDING" || c.verification === "REJECTED");
+    || isDecided(c));
   if (!rows.length) return null;
   const live = rows.filter((c) => c.status === "SELECTED" || c.status === "REGISTERED");
   const units = d.summary?.units ?? live.reduce((s, c) => s + (c.units ?? 0), 0);
   const count = d.summary?.selected ?? live.length;
   const payable = num(d.summary?.due ?? d.account?.due);
   const session = d.session ?? "";
+  // V807: a course the Academic Office decided against may be chosen again from the picker above, where the page lets the student select now
+  const selectNow = canSelectNow(d);
   return (
     <Panel title="My selections" right={
       <span className="row row--inline row--tight">
@@ -109,7 +111,9 @@ export function Selections({ d, printHref }: { d: MySummer; printHref: string | 
                 : c.verification === "PENDING_VERIFICATION" && c.evidence ? <span className="blk sub2">{evidenceWord(c.evidence)}</span> : null}
             </span>,
             <span key={`w${c.course_code}`}>
-              {c.verification === "NOT_OUTSTANDING" || c.verification === "REJECTED" ? <span>{c.decision_reason}</span> : null}
+              {isDecided(c) ? <span>{c.decision_reason}</span> : null}
+              {chooseAgainOffered(c, selectNow) ? <span className="sub2 blk">{CHOOSE_AGAIN_HERE_WORD}</span> : null}
+              {decidedClosed(c) ? <span className="sub2 blk">{DECIDED_CLOSED_WORD}</span> : null}
               {asked ? <span><b>The Academic Office asks:</b> {c.clarification_note}</span> : null}
               {!asked && !claim && c.student_note ? <span className="sub2">Your note: {c.student_note}</span> : null}
               {!asked && !claim && passedHeld(c) ? <span className="sub2 blk">{PASSED_HELD_WORD}</span> : null}
