@@ -92,3 +92,29 @@ export function slipAfterSupply(docs: { kind: string; sitting: number | null; la
   if (!due.length) return "";
   return ` Upload the released result on the Documents tab: ${due.map((d) => d.label).join(" and ")}.`;
 }
+
+/** V804: where a payment owed back stands — refunded, a refund on its way, or still owed back (waiting for the account, or for the
+ *  Bursary) — for the student's Payments tab and the Bursary's list */
+export function owedBackState(o: { amount: number; raised: number; refunded: number; owed: number; refunds: { state: string }[] }, accountGiven: boolean,
+  desk = false): [string, PillKind] {
+  if (Number(o.refunded) >= Number(o.amount)) return ["Refunded", "ok"];
+  if (o.refunds.some((r) => r.state === "PROPOSED" || r.state === "APPROVED")) return ["Refund on its way", "info"];
+  if (Number(o.owed) <= 0) return ["Settled", "ok"];
+  if (accountGiven) return desk ? ["To refund", "warn"] : ["With the Bursary", "warn"];
+  return desk ? ["Waiting for the student's account", "grey"] : ["Give your account", "warn"];
+}
+
+/** V804: the headline of the student's payments owed back: refunded only once the money has left, on its way while a refund awaits
+ *  approval or payment, otherwise what is still owed back */
+export function owedBackHeadline(list: { amount: number; refunded: number; owed: number; refunds: { state: string }[] }[]): [string, PillKind] {
+  if (list.every((o) => Number(o.refunded) >= Number(o.amount))) return ["Refunded", "ok"];
+  const owed = list.reduce((a, o) => a + Number(o.owed), 0);
+  if (owed > 0) return [`₦${owed.toLocaleString("en-NG", { maximumFractionDigits: 2 })} owed back`, "warn"];
+  if (list.some((o) => o.refunds.some((r) => r.state === "PROPOSED" || r.state === "APPROVED"))) return ["Refund on its way", "info"];
+  return ["Settled", "ok"];
+}
+
+/** V804: the student may give or change the account while a payment is owed back and no refund to it is awaiting approval or payment */
+export function refundAccountOpen(list: { owed: number; refunds: { state: string }[] }[]): boolean {
+  return list.some((o) => Number(o.owed) > 0) && !list.some((o) => o.refunds.some((r) => r.state === "PROPOSED" || r.state === "APPROVED"));
+}

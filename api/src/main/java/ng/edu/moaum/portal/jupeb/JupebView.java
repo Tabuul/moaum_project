@@ -158,6 +158,20 @@ class JupebView {
                     m.put("refunds", parse(String.valueOf(r.get("refunds"))));
                     return (Object) m;
                 }).orElse(null));
+        /* V804: the old-portal payments of a fee already paid here, owed back, with the refunds raised on them; the account given for them
+           (the number masked: the Bursary reads it whole on its own desk) */
+        out.put("owedBack", jdbc.sql("""
+                SELECT reference, amount, paid_on, old_reference, fee, stands_on, stands_on_amount, stands_on_channel, stands_on_date, raised, refunded, owed,
+                       refunds::text AS refunds
+                  FROM jupeb.owed_back(:id)
+                """).param("id", app).query().listOfRows().stream().map(r -> {
+                    Map<String, Object> m = new LinkedHashMap<>(r);
+                    m.put("refunds", parse(String.valueOf(r.get("refunds"))));
+                    return m;
+                }).toList());
+        out.put("refundAccount", jdbc.sql("""
+                SELECT bank_name, account_name, '••••••' || right(account_number, 4) AS account_number, given_at FROM jupeb.refund_account WHERE application_id = :id
+                """).param("id", app).query().listOfRows().stream().findFirst().orElse(null));
         /* V349: the notices that reach the candidate and are not yet opened, for the side menu */
         if (!office) {
             out.put("unreadAnnouncements", jdbc.sql("""

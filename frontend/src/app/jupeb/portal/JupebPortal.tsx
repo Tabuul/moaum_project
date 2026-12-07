@@ -38,9 +38,9 @@ import { PasswordInput } from "@/components/PasswordInput";
 import {
   ADMISSION_STATUS, CHANGE_KIND, CORRECTION_FIELDS, DOC_STATUS, EVENT_LABEL, FEE_KIND, REQUEST_STATE, laterSessions, OLEVEL_EXAMS, OLEVEL_GRADES, OLEVEL_SUBJECTS,
   SCREENING_LABEL, STATE_SHORT, day, feeCategoryLabel, fileBase64, fullName, jcall, naira, stateKind, streamLabel, when, type Announcement, type Candidate, type Combination,
-  type Doc, type FeeRef, type PracticePaper, type RefundClaim, type Slot, type StepProblem,
+  type Doc, type FeeRef, type OwedBack, type PracticePaper, type RefundClaim, type Slot, type StepProblem,
 } from "@/lib/jupeb";
-import { SCHOOL_FEE_HOLD_WORDS, admissionFeeStatus, awaitedLines, oldPortalOwes, olevelVerdict, releasedGrades, slipAfterSupply } from "@/lib/jupeb-owed";
+import { SCHOOL_FEE_HOLD_WORDS, admissionFeeStatus, awaitedLines, oldPortalOwes, olevelVerdict, owedBackHeadline, owedBackState, refundAccountOpen, releasedGrades, slipAfterSupply } from "@/lib/jupeb-owed";
 
 type Tab = "overview" | "announcements" | "profile" | "admission" | "payments" | "subjects" | "timetable" | "practice" | "cbt" | "attendance" | "exams" | "results" | "documents" | "idcard"
   | "requests" | "password" | "support";
@@ -1126,10 +1126,53 @@ function RefundClaimPanel({ claim, act, holder }: { claim: RefundClaim; act: Act
   );
 }
 
+/** V804: an old-portal payment of a fee already paid here is owed back: the student gives the account, the Bursary refunds it */
+function OwedBackPanel({ list, account, act, holder }: { list: OwedBack[]; account: Candidate["refundAccount"]; act: Act; holder: string }) {
+  const open = refundAccountOpen(list);
+  const banks = useBanks("/jupeb/me/banks");
+  const [typed, setTyped] = useState<BankAccountValue | null>(null);
+  const f = typed ?? valueFromAccount(account?.bank_name ?? null, account?.account_name ?? null, banks);
+  const [busy, setBusy] = useState(false);
+  const [head, headKind] = owedBackHeadline(list);
+  async function save() {
+    setBusy(true);
+    try {
+      if (await act("/api/v1/jupeb/me/refund-account", "PUT", { bankName: bankToSend(f), accountName: f.accountName.trim(), accountNumber: accountDigits(f.accountNumber) })) {
+        notify("Your account is with the Bursary for the refund.");
+        setTyped(null);
+      }
+    } finally { setBusy(false); }
+  }
+  return (
+    <Panel title="Paid twice: owed back to you" right={<Pil kind={headKind}>{head}</Pil>}>
+      <PBody>
+        <p className="sub2">You paid these fees on the old portal and again here. The fee stands on your payment here; the old portal&rsquo;s payment is owed back to you, and the Bursary refunds it into the account you give.</p>
+        <DTable noPrint pageSize={0} cols={["Fee", "Old-portal payment", "Amount|num", "The fee stands on", "Status"]} rows={list.map((o) => {
+          const [w, k] = owedBackState(o, !!account);
+          return [FEE_KIND[o.fee ?? ""] ?? o.fee ?? "—", <span key="o">{o.old_reference ?? o.reference}<div className="sub2">{day(o.paid_on)}</div></span>, naira(o.amount),
+            o.stands_on ? <span key="s">{o.stands_on}<div className="sub2">{`${naira(o.stands_on_amount)} · ${day(o.stands_on_date)}`}</div></span> : "—",
+            <span key="w"><Pil kind={k}>{w}</Pil>{o.refunds.filter((r) => r.state !== "REJECTED").map((r) => (
+              <div key={r.reference} className="sub2">{`${r.reference} · ${naira(r.amount)} · ${REFUND_STATE[r.state] ?? r.state}${r.state === "PAID" && r.paidOn ? ` ${day(r.paidOn)}` : ""}`}</div>))}</span>];
+        })} />
+        {open ? (
+          <>
+            <div className="eyebrow mt-2">The account the refund is paid into{account ? ` (now ${account.bank_name} · ${account.account_number})` : ""}</div>
+            <div className="mt-1"><BankAccountFields id="ob-acct" value={f} onChange={setTyped} banks={banks} holderName={holder} /></div>
+            <div className="row mt-1"><Btn kind="primary" disabled={busy || accountProblem(f, banks) !== null || f.accountName.trim().length < 2} onClick={() => void save()}>
+              {busy ? "Saving…" : account ? "Change the account" : "Give the account"}</Btn></div>
+          </>
+        ) : account ? <p className="sub2 mt-1">{`Paid into: ${account.bank_name} · ${account.account_name} · ${account.account_number}`}</p> : null}
+      </PBody>
+    </Panel>
+  );
+}
+
 function Payments({ me, reload, act }: { me: Candidate; reload: () => Promise<void>; act: Act }) {
   const f = me.fees;
   /* V350: a withdrawn candidate's refund claim comes first */
   const claim = me.refundClaim ? <RefundClaimPanel claim={me.refundClaim} act={act} holder={`${me.surname} ${me.first_name}${me.middle_name ? ` ${me.middle_name}` : ""}`} /> : null;
+  /* V804: a payment made twice (on the old portal and here) is owed back */
+  const owedBack = me.owedBack?.length ? <OwedBackPanel list={me.owedBack} account={me.refundAccount ?? null} act={act} holder={`${me.surname} ${me.first_name}${me.middle_name ? ` ${me.middle_name}` : ""}`} /> : null;
   const admitted = !!f && ADMITTED.has(me.state);
   const screeningFirst = me.screeningSetting.screening_required && me.state === "ADMITTED" && me.screening_state !== "CLEARED";
   const rule = me.feeRule;
@@ -1147,6 +1190,7 @@ function Payments({ me, reload, act }: { me: Candidate; reload: () => Promise<vo
     return (
       <div className="stack">
         {claim}
+        {owedBack}
         <Note kind="info" title="Your fees were handled on the old portal">{`Old-portal registration ${me.legacy_ref ?? me.application_no}. Ask the JUPEB Office about any balance shown here.`}</Note>
         {me.references.length ? (
           <Panel title="Payments made here">
@@ -1161,6 +1205,7 @@ function Payments({ me, reload, act }: { me: Candidate; reload: () => Promise<vo
   return (
     <div className="stack">
       {claim}
+      {owedBack}
       {me.legacy_source && old.inStudy ? (
         <Note kind="info" title="From the old portal">
           {`Old-portal registration ${me.legacy_ref ?? me.application_no}. `}{oldOnRecord ? <>The payments you made on the old portal are listed below as &ldquo;Old portal&rdquo;. </> : null}

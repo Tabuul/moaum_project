@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1135
+\set EXPECTED 1145
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -55355,6 +55355,270 @@ BEGIN
     PERFORM pg_temp.assert('V803 R5: the JUPEB Office corrects a grade on record only with a reason, to a grade, of a subject on record, to another grade, never a draft''s (the candidate corrects that); AR again is the candidate''s to supply; on the record',
         coalesce(r5 = 'refused JUPEB_REASON JUPEB_OLEVEL_SAME JUPEB_OLEVEL_SUBJECT JUPEB_OLEVEL_GRADE JUPEB_OLEVEL_ON_THE_FORM | was B3, supplied again 1 now C4'
                    || ' | event Physics (sitting 1) B3 to AR: The candidate chose B3 by mistake; to be entered again', false), coalesce(r5, '-'));
+END $$;
+
+-- ── V804. JUPEB: an old-portal payment of a fee already paid on this portal is owed back — put on the record as paid twice (PAID_TWICE,
+--    money received that pays no fee), the student told and giving the account, the Bursary refunding it (never more than is owed back,
+--    a second officer approving) and the student told when it is paid; a second old-portal payment of a fee, a twin under another
+--    reference and a second row of one file are REVIEW, never refunded; a reference written another way is EXISTS; "Unpaid" is not a
+--    success; the preview and the upload judge alike ──
+DO $$
+DECLARE maker uuid := gen_random_uuid(); checker uuid := gen_random_uuid(); ses text := jupeb.current_session(); app uuid; other uuid; sci uuid;
+        ref text; f_chk text; f_acc text; f_sf1 text; rows jsonb; prev jsonb; done jsonb; again jsonb; msg text; rf uuid; rf2 uuid; owed_ref text;
+        w1 text; w1b text; w2 text; w2b text; w3 text; w4 text; e_none text; e_details text; e_reason text; e_amount text; e_ref text; e_locked text; e_over text;
+        v_sf record;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', maker::text, true);
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        INSERT INTO iam.person (id, surname, given_names) VALUES (maker, 'CHECKV804', 'Maker'), (checker, 'CHECKV804', 'Checker');
+        SELECT c.id INTO sci FROM jupeb.combination c WHERE jupeb.combination_offered(c.id) AND c.area IN ('Science', 'Engineering') ORDER BY c.code LIMIT 1;
+        PERFORM set_config('moaum.jupeb_quiet', 'on', true);
+        PERFORM jupeb.import_old_portal_students(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK804001', 'firstName', 'Ada', 'surname', 'Checkfour', 'state', 'Benue', 'email', 'zz.check804.a@example.com',
+                               'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345'),
+            jsonb_build_object('row', 3, 'appNo', 'S0CHECK804002', 'firstName', 'Ben', 'surname', 'Checkfour', 'state', 'Benue', 'email', 'zz.check804.b@example.com',
+                               'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345')),
+            ses, true, true, 'check-v804.xlsx', maker);
+        PERFORM set_config('moaum.jupeb_quiet', 'off', true);
+        app := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK804001');
+        other := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK804002');
+        -- the student pays here what the old portal never took (V803), then the first share of the school fee
+        f_chk := jupeb.new_fee_reference(app, 'STATUS_CHECKING'); PERFORM jupeb.confirm_fee(f_chk, 'Card · Paystack');
+        f_acc := jupeb.new_fee_reference(app, 'ACCEPTANCE'); PERFORM jupeb.confirm_fee(f_acc, 'Card · Paystack');
+        PERFORM jupeb.register_subjects(app, maker, sci);
+        f_sf1 := jupeb.new_fee_reference(app, 'SCHOOL_FIRST'); PERFORM jupeb.confirm_fee(f_sf1, 'Card · Paystack');
+
+        -- ── W1: the old portal's payments uploaded afterwards ──
+        rows := jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK804001', 'reference', 'OLD-804-CHK', 'purpose', 'Admission status checking fee', 'amount', '1000', 'date', '12/09/2026', 'status', 'Successful'),
+            jsonb_build_object('row', 3, 'appNo', 'S0CHECK804001', 'reference', 'OLD-804-ACC', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'PAID'),
+            jsonb_build_object('row', 5, 'appNo', 'S0CHECK804001', 'reference', 'OLD-804-SF2', 'purpose', 'School Fees (Second Instalment)', 'amount', '58500', 'date', '15/09/2026', 'status', 'Approved'),
+            jsonb_build_object('row', 6, 'appNo', 'S0CHECK804001', 'reference', 'OLD-804-SF2B', 'purpose', 'School Fees (Second Instalment)', 'amount', '60000', 'date', '16/09/2026', 'status', 'Successful'),
+            jsonb_build_object('row', 7, 'appNo', 'S0CHECK804002', 'reference', 'OLD-804-U1', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Unpaid'),
+            jsonb_build_object('row', 8, 'appNo', 'S0CHECK804002', 'reference', 'OLD-804-U2', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Not Successful'),
+            jsonb_build_object('row', 9, 'appNo', 'S0CHECK804002', 'reference', 'OLD-804-U3', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Unconfirmed'));
+        prev := jupeb.import_old_portal_payments(rows, true, false, 'pay-v804.xlsx', maker);
+        done := jupeb.import_old_portal_payments(rows, true, true, 'pay-v804.xlsx', maker);
+        w1 := format('preview %s | commit %s | owedBack %s applied %s',
+                     (SELECT string_agg(e->>'status', ',' ORDER BY (e->>'row')::int) FROM jsonb_array_elements(prev->'rows') e),
+                     (SELECT string_agg(e->>'status', ',' ORDER BY (e->>'row')::int) FROM jsonb_array_elements(done->'rows') e),
+                     done->>'owedBack', done->>'applied');
+        SELECT * INTO v_sf FROM jupeb.school_fees(app);
+        w1b := format('paid twice %s | outcomes %s | school paid %s of %s first %s second %s | checking paid on the portal %s | stands on %s | told %s',
+                      (SELECT count(*) FROM jupeb.fee_reference WHERE application_id = app AND kind = 'PAID_TWICE' AND channel = 'Old portal' AND confirmed_at IS NOT NULL),
+                      (SELECT string_agg(kind || ':' || outcome || ':' || (duplicates IS NOT NULL)::text, ',' ORDER BY old_reference) FROM jupeb.legacy_payment WHERE application_id = app),
+                      v_sf.paid, v_sf.total, v_sf.first_paid, v_sf.second_paid,
+                      (jupeb.paid_at(app, 'STATUS_CHECKING') = (SELECT confirmed_at FROM jupeb.fee_reference WHERE reference = f_chk)),
+                      (SELECT string_agg((s.reference = f_chk OR s.reference = f_acc OR s.reference = f_sf1)::text, ',' ORDER BY l.old_reference)
+                         FROM jupeb.legacy_payment l JOIN jupeb.fee_reference s ON s.id = l.duplicates WHERE l.application_id = app),
+                      (SELECT count(*) FROM platform.notice WHERE about_id = app AND channel = 'EMAIL' AND subject = 'A JUPEB payment of yours is owed back to you'));
+        -- the same file again, a reference written another way, a twin under another reference
+        again := jupeb.import_old_portal_payments(rows || jsonb_build_array(
+            jsonb_build_object('row', 10, 'appNo', 'S0CHECK804001', 'reference', 'old 804 chk', 'purpose', 'Admission status checking fee', 'amount', '1000', 'date', '12/09/2026', 'status', 'Successful'),
+            jsonb_build_object('row', 11, 'appNo', 'S0CHECK804001', 'reference', 'TELLER-55', 'purpose', 'School Fees (Second Instalment)', 'amount', '58500', 'date', '15/09/2026', 'status', 'Successful'),
+            -- the payment owed back again under another reference: checked, never owed back twice
+            jsonb_build_object('row', 12, 'appNo', 'S0CHECK804001', 'reference', 'TELLER-66', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Successful')),
+            true, false, 'pay-v804-again.xlsx', maker);
+        w1 := w1 || format(' | again %s', (SELECT string_agg(e->>'status', ',' ORDER BY (e->>'row')::int) FROM jsonb_array_elements(again->'rows') e));
+        -- a reference on the record written another way, under another student's App No: the same payment
+        again := jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK804002', 'reference', 'old.804.acc', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Successful')),
+            true, false, 'pay-v804-other.xlsx', maker);
+        w1 := w1 || format(' | other student %s', again->'rows'->0->>'status');
+
+        -- ── W2: the account, the refund, the notice ──
+        owed_ref := (SELECT reference FROM jupeb.fee_reference f JOIN jupeb.legacy_payment l ON l.fee_reference_id = f.id WHERE l.old_reference = 'OLD-804-ACC');
+        BEGIN PERFORM jupeb.give_refund_account(other, 'First Bank', 'Ben Checkfour', '3012345671');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_none := split_part(msg, ':', 1); END;
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        BEGIN PERFORM jupeb.propose_owed_back_refund(owed_ref, 15000, 'Paid twice: acceptance');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_details := split_part(msg, ':', 1); END;
+        PERFORM jupeb.give_refund_account(app, 'First Bank', 'Ada Checkfour', '3012345671');
+        BEGIN PERFORM jupeb.propose_owed_back_refund(owed_ref, 15000, 'Two');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_reason := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.propose_owed_back_refund(owed_ref, 15000.01, 'Paid twice: acceptance');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_amount := split_part(msg, ':', 1); END;
+        BEGIN PERFORM jupeb.propose_owed_back_refund(f_acc, 15000, 'The settling payment, never');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_ref := split_part(msg, ':', 1); END;
+        rf := jupeb.propose_owed_back_refund(lower(owed_ref), 10000, 'Paid twice: acceptance, first part');
+        BEGIN PERFORM jupeb.propose_owed_back_refund(owed_ref, 5000.01, 'Paid twice: acceptance, the rest');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_over := split_part(msg, ':', 1); END;
+        PERFORM set_config('moaum.actor_office', 'applicant', true);
+        BEGIN PERFORM jupeb.give_refund_account(app, 'First Bank', 'Ada Checkfour', '3012345671');
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_locked := split_part(msg, ':', 1); END;
+        w2 := format('refused %s %s %s %s %s %s %s | raised %s %s on %s account %s',
+                     coalesce(e_none, '-'), coalesce(e_details, '-'), coalesce(e_reason, '-'), coalesce(e_amount, '-'), coalesce(e_ref, '-'), coalesce(e_over, '-'), coalesce(e_locked, '-'),
+                     (SELECT state FROM finance.refund WHERE id = rf), (SELECT amount FROM finance.refund WHERE id = rf),
+                     (SELECT source_reference = owed_ref FROM finance.refund WHERE id = rf),
+                     (SELECT source || ':' || account_number FROM finance.refund_account WHERE refund_id = rf));
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        PERFORM set_config('moaum.actor_id', checker::text, true);
+        PERFORM finance.approve_refund(rf);
+        PERFORM finance.pay_refund(rf, 'CHK-804-TRF', (now() AT TIME ZONE 'Africa/Lagos')::date);
+        rf2 := jupeb.propose_owed_back_refund(owed_ref, 5000, 'Paid twice: acceptance, the rest');
+        w2b := format('owed %s raised %s refunded %s | paid event %s told %s | paid-out names %s',
+                      (SELECT o.owed FROM jupeb.owed_back(app) o WHERE o.reference = owed_ref), (SELECT o.raised FROM jupeb.owed_back(app) o WHERE o.reference = owed_ref),
+                      (SELECT o.refunded FROM jupeb.owed_back(app) o WHERE o.reference = owed_ref),
+                      (SELECT count(*) FROM jupeb.application_event WHERE application_id = app AND kind = 'REFUND_PAID'),
+                      (SELECT count(*) FROM platform.notice WHERE about_id = app AND channel = 'EMAIL' AND subject = 'Your JUPEB payment owed back has been refunded'),
+                      (SELECT number = 'S0CHECK804001' FROM finance.paid_out(current_date - 1, current_date + 1) p WHERE p.reference = (SELECT reference FROM finance.refund WHERE id = rf)));
+
+        -- ── W3: a withdrawal's claim leaves the payment owed back to its own refund ──
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        UPDATE jupeb.application SET state = 'WITHDRAWN', withdrawn_at = now() WHERE id = app;
+        w3 := format('claim lists %s, total %s, owed back listed %s',
+                     (SELECT jsonb_array_length(payments) FROM jupeb.refund_claim WHERE application_id = app),
+                     (SELECT paid_total FROM jupeb.refund_claim WHERE application_id = app),
+                     (SELECT count(*) FROM jupeb.refund_claim c, jsonb_array_elements(c.payments) e WHERE c.application_id = app AND e->>'kind' = 'PAID_TWICE'));
+
+        -- ── W4: what a success is ──
+        prev := jupeb.import_old_portal_payments((SELECT jsonb_agg(jsonb_build_object('row', n, 'appNo', 'S0CHECK804002', 'reference', 'OLD-804-S' || n, 'purpose', 'Acceptance fee',
+                                                                                       'amount', '15000', 'date', '13/09/2026', 'status', s) ORDER BY n)
+                                                    FROM unnest(ARRAY['Successful', 'PAID', 'Payment Successful', 'Completed', 'Confirmed', 'Approved', '',
+                                                                      'PAYMENT_SUCCESSFUL', 'Successful (No. 12345)', 'Completed - no issues',
+                                                                      'UNPAID', 'Not paid', 'Unsuccessful', 'Incomplete', 'Unconfirmed', 'NOT APPROVED', 'No', 'Payment not successful',
+                                                                      'Pending confirmation', 'Paid - Reversed', 'Successful, refunded', 'Confirming', 'NOT_PAID', 'No payment'])
+                                                    WITH ORDINALITY u(s, n)), true, false, 'status.xlsx', maker);
+        w4 := (SELECT string_agg(CASE e->>'status' WHEN 'INVALID' THEN 'I' ELSE 'V' END, '' ORDER BY (e->>'row')::int) FROM jsonb_array_elements(prev->'rows') e);
+        RAISE EXCEPTION 'the V804 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        NULL;
+    END;
+    PERFORM pg_temp.assert('V804 W1: old-portal payments of fees paid here are OWED_BACK (checking, acceptance, and a full school fee against the first instalment paid here); a second instalment not yet paid is posted; a second payment of it in the same file is REVIEW; "Unpaid", "Not successful", "Unconfirmed" are not successes; preview and upload alike; the file again is EXISTS, a reference written another way EXISTS, a twin under another reference REVIEW',
+        coalesce(w1 = 'preview OWED_BACK,OWED_BACK,VALID,REVIEW,INVALID,INVALID,INVALID | commit OWED_BACK,OWED_BACK,VALID,REVIEW,INVALID,INVALID,INVALID | owedBack 2 applied 3'
+                   || ' | again EXISTS,EXISTS,EXISTS,REVIEW,INVALID,INVALID,INVALID,DUPLICATE,REVIEW,REVIEW | other student EXISTS', false), coalesce(w1, '-'));
+    PERFORM pg_temp.assert('V804 W1: a payment owed back is money received (PAID_TWICE, old portal) that pays no fee — the school fee stands on the payments that settle it (the first share here and the old portal''s second), the checking fee on the portal''s payment; it names the payment the fee stands on, and the student is told',
+        coalesce(w1b = 'paid twice 2 | outcomes ACCEPTANCE:OWED_BACK:true,STATUS_CHECKING:OWED_BACK:true,SCHOOL_SECOND:POSTED:false'
+                    || ' | school paid 195000.00 of 195000.00 first t second t | checking paid on the portal t | stands on true,true | told 2', false), coalesce(w1b, '-'));
+    PERFORM pg_temp.assert('V804 W2: the account is given only with a payment owed back and is locked while a refund to it is pending; the Bursary raises the refund only to an account given, with a reason, of a payment owed back (never the one the fee stands on), never more than is owed back on it; a raised refund carries the account (JUPEB)',
+        coalesce(w2 = 'refused JUPEB_OWED_BACK_NONE JUPEB_REFUND_DETAILS JUPEB_REFUND_REASON JUPEB_REFUND_AMOUNT JUPEB_OWED_BACK_REFERENCE JUPEB_REFUND_AMOUNT JUPEB_REFUND_LOCKED'
+                   || ' | raised PROPOSED 10000.00 on t account JUPEB:3012345671', false), coalesce(w2, '-'));
+    PERFORM pg_temp.assert('V804 W2: approved by a second officer and paid, the student is told and the record says so; the rest raised in turn; what is owed back counts what is raised; the Paid-out report names the JUPEB application',
+        coalesce(w2b = 'owed 0.00 raised 15000.00 refunded 10000.00 | paid event 1 told 1 | paid-out names t', false), coalesce(w2b, '-'));
+    PERFORM pg_temp.assert('V804 W3: a withdrawal''s refund claim lists the fees paid, never a payment owed back (refunded on its own)',
+        coalesce(w3 = 'claim lists 4, total 211000.00, owed back listed 0', false), coalesce(w3, '-'));
+    PERFORM pg_temp.assert('V804 W4: a success is one of the words standing alone, however separated (successful, paid, completed, confirmed, approved; no status at all as before; "PAYMENT_SUCCESSFUL", "Successful (No. 12345)"), never "unpaid", "not paid", "unsuccessful", "incomplete", "unconfirmed", "not approved", "no", "pending confirmation", "paid - reversed", "refunded", "confirming", "no payment"',
+        coalesce(w4 = 'VVVVVVVVVVIIIIIIIIIIIIII', false), coalesce(w4, '-'));
+END $$;
+
+-- ── V804 (review). A fee is owed back once: a second payment of it (in the same file, or a later upload) is checked, never owed back again;
+--    a fee whose payment here already has a refund raised is checked; a full school fee paid here makes an old instalment owed back, and
+--    an old full fee against an instalment here is owed back whole; a payment here confirmed after the old portal's payment of the same
+--    fee is the one made twice; the payment a fee stands on is not refunded at the desk while its payment made twice is owed back and the
+--    student is in study, every route raising on one payment waits for the other ──
+DO $$
+DECLARE maker uuid := gen_random_uuid(); checker uuid := gen_random_uuid(); ses text := jupeb.current_session(); sci uuid;
+        c uuid; d uuid; e uuid; f uuid; g uuid; ref text; c_acc text; d_acc text; e_full text; f_sf1 text; g_chk text; g_acc text; msg text;
+        p1 jsonb; p2 jsonb; p3 jsonb; r5 text; r5b text; r6 text; r7 text; e_desk text; rf text;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', maker::text, true);
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        INSERT INTO iam.person (id, surname, given_names) VALUES (maker, 'CHECKV804R', 'Maker'), (checker, 'CHECKV804R', 'Checker');
+        SELECT x.id INTO sci FROM jupeb.combination x WHERE jupeb.combination_offered(x.id) AND x.area IN ('Science', 'Engineering') ORDER BY x.code LIMIT 1;
+        PERFORM set_config('moaum.jupeb_quiet', 'on', true);
+        PERFORM jupeb.import_old_portal_students((SELECT jsonb_agg(jsonb_build_object('row', n, 'appNo', 'S0CHECK8041' || n, 'firstName', 'Rev' || n, 'surname', 'Checkfour',
+                    'state', 'Benue', 'email', 'zz.check804r.' || n || '@example.com', 'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345') ORDER BY n)
+                FROM generate_series(1, 5) n), ses, true, true, 'check-v804r.xlsx', maker);
+        c := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK80411');
+        d := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK80412');
+        e := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK80413');
+        f := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK80414');
+        g := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK80415');
+        -- the admission fees paid here by each (V803); E the full school fee, F the first share
+        FOREACH ref IN ARRAY ARRAY[c::text, d::text, e::text, f::text] LOOP
+            PERFORM jupeb.confirm_fee(jupeb.new_fee_reference(ref::uuid, 'STATUS_CHECKING'), 'Card · Paystack');
+            PERFORM jupeb.confirm_fee(jupeb.new_fee_reference(ref::uuid, 'ACCEPTANCE'), 'Card · Paystack');
+        END LOOP;
+        c_acc := (SELECT reference FROM jupeb.fee_reference WHERE application_id = c AND kind = 'ACCEPTANCE');
+        d_acc := (SELECT reference FROM jupeb.fee_reference WHERE application_id = d AND kind = 'ACCEPTANCE');
+        PERFORM jupeb.register_subjects(e, maker, sci);
+        e_full := jupeb.new_fee_reference(e, 'SCHOOL_FULL'); PERFORM jupeb.confirm_fee(e_full, 'Card · Paystack');
+        PERFORM jupeb.register_subjects(f, maker, sci);
+        f_sf1 := jupeb.new_fee_reference(f, 'SCHOOL_FIRST'); PERFORM jupeb.confirm_fee(f_sf1, 'Card · Paystack');
+        PERFORM set_config('moaum.jupeb_quiet', 'off', true);
+
+        -- ── W5: owed back once ──
+        -- C: two old-portal payments of the acceptance fee paid here, in one file: the first owed back, the second checked (preview and upload alike)
+        p1 := jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK80411', 'reference', 'OLD-804R-C1', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Successful'),
+            jsonb_build_object('row', 3, 'appNo', 'S0CHECK80411', 'reference', 'OLD-804R-C2', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '20/09/2026', 'status', 'Successful')),
+            true, false, 'r1.xlsx', maker);
+        p2 := jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK80411', 'reference', 'OLD-804R-C1', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Successful'),
+            jsonb_build_object('row', 3, 'appNo', 'S0CHECK80411', 'reference', 'OLD-804R-C2', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '20/09/2026', 'status', 'Successful')),
+            true, true, 'r1.xlsx', maker);
+        -- a later upload's further payment of it: checked
+        p3 := jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK80411', 'reference', 'OLD-804R-C3', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '25/09/2026', 'status', 'Successful')),
+            true, true, 'r2.xlsx', maker);
+        r5 := format('C preview %s upload %s later %s owed back %s',
+                     (SELECT string_agg(x->>'status', ',' ORDER BY (x->>'row')::int) FROM jsonb_array_elements(p1->'rows') x),
+                     (SELECT string_agg(x->>'status', ',' ORDER BY (x->>'row')::int) FROM jsonb_array_elements(p2->'rows') x),
+                     p3->'rows'->0->>'status', (SELECT count(*) FROM jupeb.owed_back(c)));
+        -- D: a refund raised at the desk on the acceptance fee paid here, then the old portal's payment of it: checked, not owed back
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        PERFORM finance.propose_refund(NULL, 'CHECKFOUR Rev2', 'Desk refund before the upload', 15000, 'First Bank', 'Rev2 Checkfour', '5671', d_acc);
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        p1 := jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK80412', 'reference', 'OLD-804R-D1', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Successful')),
+            true, true, 'r3.xlsx', maker);
+        r5 := r5 || format(' | D %s', p1->'rows'->0->>'status');
+        -- E: the full school fee paid here, the old portal's first instalment: owed back, standing on the full fee
+        -- F: the first share paid here, the old portal's full fee: owed back whole, the balance still paid here
+        p1 := jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK80413', 'reference', 'OLD-804R-E1', 'purpose', 'School Fees (First Instalment)', 'amount', '136500', 'date', '13/09/2026', 'status', 'Successful'),
+            jsonb_build_object('row', 3, 'appNo', 'S0CHECK80414', 'reference', 'OLD-804R-F1', 'purpose', 'School Fees (Full Payment)', 'amount', '195000', 'date', '13/09/2026', 'status', 'Successful')),
+            true, true, 'r4.xlsx', maker);
+        r5b := format('E %s on full %s | F %s on first %s, still owed %s',
+                      p1->'rows'->0->>'status', (SELECT o.stands_on = e_full FROM jupeb.owed_back(e) o), p1->'rows'->1->>'status',
+                      (SELECT o.stands_on = f_sf1 FROM jupeb.owed_back(f) o), (SELECT outstanding FROM jupeb.school_fees(f)));
+
+        -- ── W6: a payment here confirmed after the old portal's payment of the same fee ──
+        PERFORM set_config('moaum.jupeb_quiet', 'on', true);
+        g_chk := jupeb.new_fee_reference(g, 'STATUS_CHECKING'); PERFORM jupeb.confirm_fee(g_chk, 'Card · Paystack');
+        g_acc := jupeb.new_fee_reference(g, 'ACCEPTANCE');   -- drawn, not yet paid
+        PERFORM set_config('moaum.jupeb_quiet', 'off', true);
+        p1 := jupeb.import_old_portal_payments(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK80415', 'reference', 'OLD-804R-G1', 'purpose', 'Acceptance fee', 'amount', '15000', 'date', '13/09/2026', 'status', 'Successful')),
+            true, true, 'r5.xlsx', maker);
+        -- a refund of part of the old portal's payment raised at the desk before: the pair is one debt, it counts against what is owed back
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        PERFORM finance.propose_refund(NULL, 'CHECKFOUR Rev5', 'Part of the old payment', 5000, 'First Bank', 'Rev5 Checkfour', '5671',
+                                       (SELECT reference FROM jupeb.fee_reference WHERE application_id = g AND channel = 'Old portal' AND kind = 'ACCEPTANCE'));
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        PERFORM jupeb.confirm_fee(g_acc, 'Bank teller');
+        r6 := format('upload %s | confirmed as %s of %s on %s | owed back %s | accepted on the old date %s | told %s',
+                     p1->'rows'->0->>'status', (SELECT kind FROM jupeb.fee_reference WHERE reference = g_acc), (SELECT paid_twice_of FROM jupeb.fee_reference WHERE reference = g_acc),
+                     (SELECT s.channel FROM jupeb.fee_reference t JOIN jupeb.fee_reference s ON s.id = t.duplicates WHERE t.reference = g_acc),
+                     (SELECT o.owed FROM jupeb.owed_back(g) o WHERE o.reference = g_acc),
+                     (jupeb.paid_at(g, 'ACCEPTANCE') AT TIME ZONE 'Africa/Lagos')::date = DATE '2026-09-13',
+                     (SELECT count(*) FROM platform.notice WHERE about_id = g AND channel = 'EMAIL' AND subject = 'A JUPEB payment of yours is owed back to you'));
+
+        -- ── W7: one debt, one refund ──
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        BEGIN PERFORM finance.propose_refund(NULL, 'CHECKFOUR Rev1', 'The acceptance fee paid here', 15000, 'First Bank', 'Rev1 Checkfour', '5671', c_acc);
+        EXCEPTION WHEN check_violation THEN GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT; e_desk := split_part(msg, ':', 1); END;
+        -- withdrawn, what was paid is refunded on the claim as before
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        UPDATE jupeb.application SET state = 'WITHDRAWN', withdrawn_at = now() WHERE id = c;
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        UPDATE jupeb.refund_claim SET bank_name = 'First Bank', account_name = 'Rev1 Checkfour', account_number = '3012345671', details_at = now() WHERE application_id = c;
+        rf := jupeb.propose_claim_refund((SELECT id FROM jupeb.refund_claim WHERE application_id = c), c_acc, 15000, 'Withdrawal')::text;
+        r7 := format('desk %s | withdrawn claim refund %s', coalesce(e_desk, '-'), (SELECT state FROM finance.refund WHERE id = rf::uuid));
+        RAISE EXCEPTION 'the V804 review check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        NULL;
+    END;
+    PERFORM pg_temp.assert('V804 R5: a fee is owed back once — a second old-portal payment of a fee paid here, in the same file (preview and upload alike) or a later upload, is checked, never owed back again; a fee whose payment here has a refund raised at the desk is checked',
+        coalesce(r5 = 'C preview OWED_BACK,REVIEW upload OWED_BACK,REVIEW later REVIEW owed back 1 | D REVIEW', false), coalesce(r5, '-'));
+    PERFORM pg_temp.assert('V804 R5: the full school fee paid here makes an old instalment owed back, standing on it; an old full fee against the first share paid here is owed back whole and the balance is still paid here',
+        coalesce(r5b = 'E OWED_BACK on full t | F OWED_BACK on first t, still owed 58500.00', false), coalesce(r5b, '-'));
+    PERFORM pg_temp.assert('V804 R6: a reference drawn here and confirmed after the old portal''s payment of the same fee was put on the record is the payment made twice — owed back (less a refund already raised on the old payment: the pair is one debt), standing on the old payment, the fee dated as the old portal paid it, the student told',
+        coalesce(r6 = 'upload VALID | confirmed as PAID_TWICE of ACCEPTANCE on Old portal | owed back 10000.00 | accepted on the old date t | told 1', false), coalesce(r6, '-'));
+    PERFORM pg_temp.assert('V804 R7: the payment a fee stands on is not refunded at the desk while its payment made twice is owed back and the student is in study (REFUND_JUPEB_STANDS_ON); a withdrawn student''s claim refunds it as before',
+        coalesce(r7 = 'desk REFUND_JUPEB_STANDS_ON | withdrawn claim refund PROPOSED', false), coalesce(r7, '-'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

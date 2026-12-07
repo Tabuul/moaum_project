@@ -192,6 +192,79 @@ class JupebOldPortalFeesIT {
         assertThat(listed("q=" + appNo)).contains(appNo);
     }
 
+    /** V804: the old portal's payments uploaded after the student paid here: a fee paid twice is owed back — the student gives the account,
+     *  the Bursary raises the refund (never more than is owed back), a second officer approves and pays it, the student reads it refunded */
+    @Test
+    void aFeePaidTwiceOnTheOldPortalIsOwedBackAndRefunded() {
+        String appNo = "S0" + tag + "804001";
+        Map<String, Object> in = new LinkedHashMap<>();
+        in.put("rows", List.of(Map.of("row", 2, "appNo", appNo, "firstName", "Ada", "surname", "Zzeightfour", "sex", "Female", "phone", "08031118041",
+                "state", "Benue", "dob", "1/2/2006", "email", "zzold804." + tag.toLowerCase() + "@example.com")));
+        in.put("session", session);
+        in.put("dayFirst", true);
+        in.put("commit", true);
+        in.put("fileName", "old-portal-v804.xlsx");
+        in.put("emailLinks", false);
+        ok(it.call(office, HttpMethod.POST, "/api/v1/jupeb/office/old-portal-students/import", in));
+        String token = String.valueOf(ok(it.anon(HttpMethod.POST, "/api/v1/jupeb/sign-in", Map.of("identifier", appNo, "password", appNo))).get("token"));
+        ok(it.call(token, HttpMethod.POST, "/api/v1/jupeb/me/password", Map.of("currentPassword", appNo, "newPassword", "ZzOldPortal804!")));
+        // the student pays here the fees the old portal never took (V803)
+        String chk = String.valueOf(ok(it.call(token, HttpMethod.POST, "/api/v1/jupeb/me/fee-reference?kind=STATUS_CHECKING", null)).get("reference"));
+        assertThat(confirm(chk)).isEqualTo("confirmed");
+        String acc = String.valueOf(ok(it.call(token, HttpMethod.POST, "/api/v1/jupeb/me/fee-reference?kind=ACCEPTANCE", null)).get("reference"));
+        assertThat(confirm(acc)).isEqualTo("confirmed");
+        // no payment owed back yet: no account is taken
+        Map<String, Object> account = Map.of("bankName", "First Bank", "accountName", "Ada Zzeightfour", "accountNumber", "3012345671");
+        assertThat(code(it.call(token, HttpMethod.PUT, "/api/v1/jupeb/me/refund-account", account))).isEqualTo("JUPEB_OWED_BACK_NONE");
+
+        // the old portal's payments, uploaded afterwards: the acceptance fee was paid there too
+        Map<String, Object> pay = new LinkedHashMap<>();
+        pay.put("rows", List.of(Map.of("row", 2, "appNo", appNo, "reference", "ZZOLD804ACC" + tag, "purpose", "Acceptance fee", "amount", "15000", "date", "13/09/2026", "status", "Successful"),
+                Map.of("row", 3, "appNo", appNo, "reference", "ZZOLD804UNP" + tag, "purpose", "Status checking fee", "amount", "1000", "date", "13/09/2026", "status", "Unpaid")));
+        pay.put("dayFirst", true);
+        pay.put("commit", false);
+        pay.put("fileName", "old-payments-v804.xlsx");
+        List<Map<String, Object>> judged = (List<Map<String, Object>>) ok(it.call(office, HttpMethod.POST, "/api/v1/jupeb/office/old-portal-payments/import", pay)).get("rows");
+        assertThat(judged).extracting(r -> r.get("status")).containsExactly("OWED_BACK", "INVALID");
+        assertThat(judged.get(0).get("standsOn")).isEqualTo(acc);
+        pay.put("commit", true);
+        pay.put("rows", List.of(((List<Map<String, Object>>) pay.get("rows")).get(0)));
+        Map<String, Object> posted = ok(it.call(office, HttpMethod.POST, "/api/v1/jupeb/office/old-portal-payments/import", pay));
+        assertThat(((Number) posted.get("owedBack")).intValue()).isEqualTo(1);
+        Map<String, Object> me = ok(it.get(token, "/api/v1/jupeb/me"));
+        List<Map<String, Object>> owed = (List<Map<String, Object>>) me.get("owedBack");
+        assertThat(owed).singleElement().satisfies(o -> {
+            assertThat(o.get("fee")).isEqualTo("ACCEPTANCE");
+            assertThat(o.get("stands_on")).isEqualTo(acc);
+            assertThat(new BigDecimal(String.valueOf(o.get("owed")))).isEqualByComparingTo("15000");
+        });
+        String owedRef = String.valueOf(owed.get(0).get("reference"));
+        // the fee stands on the payment made here: the acceptance letter's date is the portal's, and the acceptance fee is not owed again
+        assertThat(code(it.call(token, HttpMethod.POST, "/api/v1/jupeb/me/fee-reference?kind=ACCEPTANCE", null))).isEqualTo("JUPEB_FEE_PAID");
+
+        // the Bursary waits for the account; the JUPEB Office reads the list but raises nothing
+        Map<String, Object> raise = Map.of("amount", 15000, "reason", "Acceptance fee paid twice (old portal and here)");
+        assertThat(code(it.call(bursar, HttpMethod.POST, "/api/v1/jupeb/fees/owed-back/" + owedRef + "/refund", raise))).isEqualTo("JUPEB_REFUND_DETAILS");
+        me = ok(it.call(token, HttpMethod.PUT, "/api/v1/jupeb/me/refund-account", account));
+        assertThat(String.valueOf(((Map<String, Object>) me.get("refundAccount")).get("account_number"))).isEqualTo("••••••5671");
+        assertThat(status(it.call(office, HttpMethod.POST, "/api/v1/jupeb/fees/owed-back/" + owedRef + "/refund", raise))).isEqualTo(403);
+        assertThat(it.getList(office, "/api/v1/jupeb/fees/owed-back").getBody()).anySatisfy(o -> {
+            assertThat(((Map<String, Object>) o).get("reference")).isEqualTo(owedRef);
+            assertThat(((Map<String, Object>) o).get("account_number")).isEqualTo("••••••5671");
+        });
+        Map<String, Object> refund = ok(it.call(bursar, HttpMethod.POST, "/api/v1/jupeb/fees/owed-back/" + owedRef + "/refund", raise));
+        assertThat(refund.get("state")).isEqualTo("PROPOSED");
+        assertThat(code(it.call(bursar, HttpMethod.POST, "/api/v1/jupeb/fees/owed-back/" + owedRef + "/refund", Map.of("amount", 1, "reason", "Once more, never")))).isEqualTo("JUPEB_REFUND_AMOUNT");
+        assertThat(code(it.call(token, HttpMethod.PUT, "/api/v1/jupeb/me/refund-account", account))).isEqualTo("JUPEB_REFUND_LOCKED");
+        // a second officer approves and pays: the student reads it refunded, and is told
+        String checker = TestTokens.token(it.person("ZZJUPEB804-CHECKER", "ZZJUPEB804CHECKER"), List.of("bursar"));
+        ok(it.call(checker, HttpMethod.POST, "/api/v1/finance/refunds/" + refund.get("id") + "/approve", null));
+        ok(it.call(checker, HttpMethod.POST, "/api/v1/finance/refunds/" + refund.get("id") + "/pay", Map.of("reference", "ZZTRF804" + tag, "paidOn", java.time.LocalDate.now().toString())));
+        owed = (List<Map<String, Object>>) ok(it.get(token, "/api/v1/jupeb/me")).get("owedBack");
+        assertThat(new BigDecimal(String.valueOf(owed.get(0).get("refunded")))).isEqualByComparingTo("15000");
+        assertThat((List<Map<String, Object>>) ok(it.get(token, "/api/v1/jupeb/me")).get("events")).anySatisfy(e -> assertThat(e.get("kind")).isEqualTo("REFUND_PAID"));
+    }
+
     @Test
     void anApplicantWithResultsAwaitedIsAdmittedAndSuppliesThemLater() {
         ok(it.call(ict, HttpMethod.POST, "/api/v1/portal-windows/" + WINDOW, Map.of("session", session, "action", "OPEN")));

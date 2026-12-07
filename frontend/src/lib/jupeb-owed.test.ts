@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  admissionFeeStatus, awaitedLetterCondition, awaitedLines, oldPortalOwes, olevelListWord, olevelVerdict, releasedGrades, slipAfterSupply, SCHOOL_FEE_HOLD_WORDS,
+  admissionFeeStatus, awaitedLetterCondition, awaitedLines, oldPortalOwes, olevelListWord, olevelVerdict, owedBackHeadline, owedBackState, refundAccountOpen, releasedGrades,
+  slipAfterSupply,
+  SCHOOL_FEE_HOLD_WORDS,
 } from "./jupeb-owed.ts";
 
 const old = { legacy_source: "OLD_PORTAL", state: "STUDENT", checking_paid_at: null, accepted_at: null };
@@ -83,4 +85,34 @@ test("after the released grades are saved, the slip still to upload or replace i
   ];
   assert.equal(slipAfterSupply(docs), " Upload the released result on the Documents tab: O'Level result — first sitting and O'Level result — second sitting.");
   assert.equal(slipAfterSupply([{ ...docs[0], status: "UPLOADED" }, docs[2]]), "");
+});
+
+test("a payment owed back reads as still owed (account or Bursary), on its way, or refunded", () => {
+  const o = { amount: 15000, raised: 0, refunded: 0, owed: 15000, refunds: [] as { state: string }[] };
+  assert.deepEqual(owedBackState(o, false), ["Give your account", "warn"]);
+  assert.deepEqual(owedBackState(o, true), ["With the Bursary", "warn"]);
+  assert.deepEqual(owedBackState({ ...o, raised: 10000, owed: 5000, refunds: [{ state: "PROPOSED" }] }, true), ["Refund on its way", "info"]);
+  assert.deepEqual(owedBackState({ ...o, raised: 15000, refunded: 15000, owed: 0, refunds: [{ state: "PAID" }] }, true), ["Refunded", "ok"]);
+  // a rejected refund leaves the payment owed back
+  assert.deepEqual(owedBackState({ ...o, refunds: [{ state: "REJECTED" }] }, true), ["With the Bursary", "warn"]);
+  // the Bursary's desk reads where it stands, not the student's instruction
+  assert.deepEqual(owedBackState(o, false, true), ["Waiting for the student's account", "grey"]);
+  assert.deepEqual(owedBackState(o, true, true), ["To refund", "warn"]);
+});
+
+test("the student's headline says refunded only once the money has left", () => {
+  const o = { amount: 15000, refunded: 0, owed: 15000, refunds: [] as { state: string }[] };
+  assert.deepEqual(owedBackHeadline([o]), ["₦15,000 owed back", "warn"]);
+  // raised in full and awaiting approval: on its way, never "Refunded"
+  assert.deepEqual(owedBackHeadline([{ ...o, owed: 0, refunds: [{ state: "PROPOSED" }] }]), ["Refund on its way", "info"]);
+  assert.deepEqual(owedBackHeadline([{ ...o, owed: 0, refunded: 15000, refunds: [{ state: "PAID" }] }]), ["Refunded", "ok"]);
+  assert.deepEqual(owedBackHeadline([{ ...o, owed: 5000, refunded: 10000, refunds: [{ state: "PAID" }] }]), ["₦5,000 owed back", "warn"]);
+});
+
+test("the account is open while something is owed back and no refund to it is pending", () => {
+  assert.equal(refundAccountOpen([]), false);
+  assert.equal(refundAccountOpen([{ owed: 15000, refunds: [] }]), true);
+  assert.equal(refundAccountOpen([{ owed: 5000, refunds: [{ state: "APPROVED" }] }]), false);
+  assert.equal(refundAccountOpen([{ owed: 15000, refunds: [{ state: "REJECTED" }] }]), true);
+  assert.equal(refundAccountOpen([{ owed: 0, refunds: [{ state: "PAID" }] }]), false);
 });

@@ -472,6 +472,7 @@ public class PaymentsService {
             case "JUPEB_STATUS_CHECKING" -> "JUPEB admission status checking fee";
             case "JUPEB_ACCEPTANCE" -> "JUPEB acceptance fee";
             case "JUPEB_SCHOOL_FIRST", "JUPEB_SCHOOL_SECOND", "JUPEB_SCHOOL_FULL" -> "JUPEB school fees";
+            case "JUPEB_PAID_TWICE" -> "JUPEB payment owed back";   // V804: never charged; named only if it is ever read
             case "IUT_APPLICATION" -> "Inter-university transfer application fee";
             default -> "application fee";
         };
@@ -490,7 +491,7 @@ public class PaymentsService {
             case "ACCEPTANCE" -> "/applicant/accept";
             case "CHECKING" -> "/applicant/admission";
             case "PG_APPLICATION", "PG_CHECKING", "PG_ACCEPTANCE" -> "/pg/portal";
-            case "JUPEB_APPLICATION", "JUPEB_STATUS_CHECKING", "JUPEB_ACCEPTANCE", "JUPEB_SCHOOL_FIRST", "JUPEB_SCHOOL_SECOND", "JUPEB_SCHOOL_FULL" -> "/jupeb/portal";
+            case "JUPEB_APPLICATION", "JUPEB_STATUS_CHECKING", "JUPEB_ACCEPTANCE", "JUPEB_SCHOOL_FIRST", "JUPEB_SCHOOL_SECOND", "JUPEB_SCHOOL_FULL", "JUPEB_PAID_TWICE" -> "/jupeb/portal";
             case "IUT_APPLICATION" -> "/transfer/portal";
             default -> "/applicant/fee";
         };
@@ -1394,7 +1395,8 @@ public class PaymentsService {
                     () -> tx.execute(st -> switch (r.kind()) {
                         case "FEES" -> repo.confirmStudent(reference, channel, note);
                         case "PG_APPLICATION", "PG_CHECKING", "PG_ACCEPTANCE" -> repo.confirmPg(reference, channel);
-                        case "JUPEB_APPLICATION", "JUPEB_STATUS_CHECKING", "JUPEB_ACCEPTANCE", "JUPEB_SCHOOL_FIRST", "JUPEB_SCHOOL_SECOND", "JUPEB_SCHOOL_FULL" -> repo.confirmJupeb(reference, channel);
+                        /* V804: a payment owed back (PAID_TWICE) is put on the record confirmed by the old-payments upload; a settlement of it is "already confirmed" */
+                        case "JUPEB_APPLICATION", "JUPEB_STATUS_CHECKING", "JUPEB_ACCEPTANCE", "JUPEB_SCHOOL_FIRST", "JUPEB_SCHOOL_SECOND", "JUPEB_SCHOOL_FULL", "JUPEB_PAID_TWICE" -> repo.confirmJupeb(reference, channel);
                         case "IUT_APPLICATION" -> repo.confirmIut(reference, channel, note, gatewayRefs != null ? gatewayRefs : identifiers(providerRef));
                         default -> repo.confirm(reference, channel, note);
                     }));

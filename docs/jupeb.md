@@ -252,8 +252,37 @@ copies of them.
 - **Old-portal payments (V347).** The old JUPEB portal's payment export — App No, reference, purpose (or a semester column),
   amount, date, status — is judged row by row (a preview writes nothing), then each successful payment of a student found by
   the old App No (never by name) is posted once as a confirmed `jupeb.fee_reference` on the channel `Old portal`, with its old
-  reference kept in `jupeb.legacy_payment` (unique). A failed or pending row, an unreadable amount or date, an unknown App No,
-  a repeated reference, or a fee already paid is listed and never posted. "School fees" naming no instalment is the full fee
+  reference kept in `jupeb.legacy_payment` (unique). A failed or pending row, an unreadable amount or date, an unknown App No
+  or a repeated reference (however written) is listed and never posted (V804: a status is a success only when one of the words —
+  successful, paid, completed, confirmed, approved — stands alone however it is separated ("PAYMENT_SUCCESSFUL" is one), and
+  never with a word that undoes it: "Unpaid", "Not paid", "Unsuccessful", "Unconfirmed", "Incomplete", "Pending confirmation",
+  "Paid - Reversed", "Successful, refunded", "No payment" are not). A fee already paid (V804):
+  - **on this portal** (the same fee, or a full school fee against an instalment, either way): the old payment is OWED_BACK —
+    put on the record as money received, a confirmed `jupeb.fee_reference` of kind `PAID_TWICE` on the channel `Old portal`,
+    which pays no fee (every reading of what a student has paid reads the six fee kinds by name), its `legacy_payment` saying the
+    fee it duplicated and the payment that fee stands on (`outcome` OWED_BACK, `duplicates`). The whole old payment is owed back;
+    the fee stays as the payments made here settle it (a balance still owed is paid here). The student is told, and gives the bank
+    account on Payments (*Paid twice: owed back to you*; `jupeb.give_refund_account`, `PUT /api/v1/jupeb/me/refund-account`, the
+    number checked against the bank list, locked while a refund to it awaits approval or payment, `JUPEB_REFUND_LOCKED`). The
+    Bursary raises the refund on the Refunds page (*JUPEB payments made twice — owed back*; `jupeb.owed_back`,
+    `jupeb.propose_owed_back_refund`, `GET /api/v1/jupeb/fees/owed-back`, `POST /api/v1/jupeb/fees/owed-back/{reference}/refund`,
+    the Bursar or super only): never more than is still owed back on the payment (`JUPEB_REFUND_AMOUNT`), never to no account
+    (`JUPEB_REFUND_DETAILS`), never of the payment a fee stands on (`JUPEB_OWED_BACK_REFERENCE`); a second officer approves it
+    and it is marked paid as every refund, the student told (`REFUND_PAID`) and Internal Audit's Paid-out report naming the
+    application. A payment owed back is never on a withdrawal's refund claim (`jupeb.refundable_payments`). A fee is owed back
+    once: the pair is one debt, so the payment the fee stands on is not refunded at the general desk while its payment made
+    twice is owed back and the student is in study (`finance.jupeb_refund_refusal`, `REFUND_JUPEB_STANDS_ON`, at the proposal
+    and the approval; a withdrawn student's claim refunds it as before), what is raised on it counts against what is owed back,
+    and every route raising a refund on one payment waits for the others. A reference drawn here and confirmed only after the old
+    portal's payment of the same fee was put on the record (a teller confirmed, a late gateway notice) is likewise the payment made
+    twice (`jupeb.confirm_fee`): owed back, the fee standing on the old payment.
+  - **on another old-portal payment**, or **earlier in the same file**, or **already owed back** (a further payment of a fee
+    made twice), or a payment of the same fee, amount and day already on the record under another reference, or a fee whose
+    payment here already has a refund raised at the desk: REVIEW — check with the bank and the old portal; nothing is posted or
+    refunded from the row.
+  - A reference already on the record, written another way (its letters and digits the same), under any student, is EXISTS, as
+    the same reference always was. The rows of one call are judged against one another (the screen sends 500 at a time and
+    lists, after the upload, every row the upload itself held back), and the upload locks each student it posts to. "School fees" naming no instalment is the full fee
   only when the amount covers the student's school fee; otherwise it is listed for the office to say which. The amount is the
   old portal's receipt; the Bursary's fee settings are not changed. Once a student's old payments are on the record the daily
   fee reminders resume for what is still owed, and the student's Payments page shows the balance and the pay buttons. The
@@ -311,6 +340,7 @@ copies of them.
   paid on a payment, counting the refunds already raised against it (a rule now for every refund, not only JUPEB's). The
   account number is whole only to the Bursary. The candidate is told when the claim opens, when it is declined and when a
   refund is paid — never the amount or the account. A reset of the operational data that clears the refunds clears the links.
+  (V804: a payment made twice — on the old portal and here — is refunded on its own, not on a claim: see *Old-portal payments*.)
 - **Practice results and advice (V350).** The JUPEB Office dashboard lists every student who practised — tests, attempts,
   average, best, the last attempt and each subject's average — weakest first, with the Office's own "only below N%" filter and
   when each was last advised; each student's record shows their attempts. "Advise" sends a notice to that one student

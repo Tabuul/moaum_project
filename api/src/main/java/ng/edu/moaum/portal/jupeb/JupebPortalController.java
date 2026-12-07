@@ -848,6 +848,17 @@ class JupebPortalController {
         return mine(auth);
     }
 
+    /** V804: the account a payment owed back (made twice: on the old portal and here) is refunded into — given while one is owed back,
+     *  changed until the Bursary raises a refund to it; the number checked against the bank by the database (jupeb.give_refund_account) */
+    @PutMapping("/refund-account")
+    @Transactional
+    Map<String, Object> refundAccount(Authentication auth, @Valid @RequestBody RefundDetailsIn b) {
+        UUID app = me(auth);
+        jdbc.sql("SELECT jupeb.give_refund_account(:a, :b, :n, :x)").param("a", app).param("b", b.bankName().trim()).param("n", b.accountName().trim())
+                .param("x", b.accountNumber()).query().listOfRows();
+        return mine(auth);
+    }
+
     /** a question's image, only inside an attempt of the student's that drew the question */
     @GetMapping("/practice/attempts/{attempt}/questions/{question}/image")
     @Transactional(readOnly = true)

@@ -12,6 +12,7 @@ import { DTable } from "@/components/proto/DTable";
 import { Field, Modal, money } from "@/components/proto/blocks";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { JupebClaims } from "./JupebClaims";
+import { JupebOwedBack } from "./JupebOwedBack";
 import { OldFeesOverpaid } from "../legacy-fees/OldFeesOverpaid";
 import { BankAccountFields, useBanks } from "@/components/finance/BankAccountFields";
 import { type BankAccountValue, EMPTY_ACCOUNT, accountDigits, accountProblem, bankToSend, valueFromAccount } from "@/lib/banks";
@@ -157,6 +158,8 @@ export function Refunds({ refunds, actingOffice, initialRefund }: { refunds: Ref
 
       {said ? <Note kind="ok" title={said}>It waits for a second officer to approve it before any money leaves the University.</Note> : null}
       <JupebClaims may={may} onChanged={() => router.refresh()} />
+      {/* V804: JUPEB old-portal payments of a fee already paid here, owed back */}
+      <JupebOwedBack may={may} onChanged={() => router.refresh()} />
       {/* V781: overpaid school fees are reconciled on their own desk; the panel below still carries a session's excesses forward or raises refunds */}
       <Note kind="info" title="Overpaid school fees are reconciled on their own desk — wallet credit or refund, by cause"
         action={<LinkBtn kind="ghost" href="/finance/overpaid">Open Overpaid school fees</LinkBtn>}>

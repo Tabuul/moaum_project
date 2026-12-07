@@ -1265,7 +1265,9 @@ class JupebOfficeController {
         oldPortalOperator();
         return jdbc.sql("""
                 SELECT l.batch_ref, l.old_reference, l.app_no, l.kind, l.purpose, l.amount, l.paid_on, l.imported_at, f.reference,
-                       a.id AS application_id, a.surname || ', ' || a.first_name AS name, a.session
+                       a.id AS application_id, a.surname || ', ' || a.first_name AS name, a.session,
+                       -- V804: paid twice — owed back, and the payment on this portal the fee stands on
+                       l.outcome, (SELECT s.reference FROM jupeb.fee_reference s WHERE s.id = l.duplicates) AS stands_on
                   FROM jupeb.legacy_payment l JOIN jupeb.application a ON a.id = l.application_id JOIN jupeb.fee_reference f ON f.id = l.fee_reference_id
                  WHERE (:s::text IS NULL OR a.session = :s) ORDER BY l.imported_at DESC, l.row_no LIMIT 2000
                 """).param("s", session == null || session.isBlank() ? null : session.trim(), Types.VARCHAR).query().listOfRows();

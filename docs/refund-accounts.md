@@ -11,6 +11,7 @@ digits. The database refuses to mark a refund paid without an account (`REFUND_N
 | `STUDENT` | the student, on their fees page, for a refund of overpaid school fees (V528) | while the refund awaits approval (and may change it then), or once after approval when none was given |
 | `DESK` | the Bursary, on Refunds & Credits — when raising a refund, or with **Record the account** / **Change the account** | while it awaits approval; on an approved refund the account goes back for approval unless it only completes the account the approver saw (the same bank and last four digits) |
 | `JUPEB` | a withdrawn JUPEB candidate, on the JUPEB portal, for their refund claim | taken over when the Bursary raises the refund on the claim |
+| `JUPEB` | (V804) a JUPEB student, on the JUPEB portal, for a payment owed back (made twice: on the old portal and here; `jupeb.refund_account`) | taken over when the Bursary raises the refund of that payment |
 
 An account the desk recorded is approved by another officer than the one who recorded it (`REFUND_ACCOUNT_SAME_OFFICER`), as a
 refund is approved by another officer than the one who raised it. No account changes once a refund is paid or rejected

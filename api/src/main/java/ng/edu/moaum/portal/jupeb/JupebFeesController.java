@@ -240,6 +240,46 @@ class JupebFeesController {
         return jdbc.sql("SELECT id, reference, amount, state FROM finance.refund WHERE id = :id").param("id", refund).query().singleRow();
     }
 
+    /* ── V804: the old-portal payments of a fee already paid on this portal, owed back and refunded by the Bursary ── */
+
+    /** every payment owed back, with the fee it duplicated, the payment that fee stands on, the refunds raised on it, what is still
+     *  owed back and the account the student gave (the number whole only to the Bursary) */
+    @GetMapping("/owed-back")
+    @PreAuthorize(READ)
+    @Transactional(readOnly = true)
+    List<Map<String, Object>> owedBack(Authentication auth) {
+        boolean bursary = auth.getAuthorities().stream().anyMatch(g -> Set.of("OFFICE_bursar", "OFFICE_super").contains(g.getAuthority()));
+        List<Map<String, Object>> rows = jdbc.sql("""
+                SELECT o.application_id, o.application_no, o.name, o.session, o.reference, o.amount, o.paid_on, o.old_reference, o.fee,
+                       o.stands_on, o.stands_on_amount, o.stands_on_channel, o.stands_on_date, o.raised, o.refunded, o.owed, o.refunds::text AS refunds,
+                       ra.bank_name, ra.account_name, ra.account_number, ra.given_at
+                  FROM jupeb.owed_back(NULL) o LEFT JOIN jupeb.refund_account ra ON ra.application_id = o.application_id
+                 LIMIT 2000
+                """).query().listOfRows();
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> m = new LinkedHashMap<>(r);
+            m.put("refunds", JupebView.readJson(String.valueOf(r.get("refunds"))));
+            Object n = r.get("account_number");
+            if (!bursary && n != null) m.put("account_number", "••••••" + String.valueOf(n).substring(6));
+            out.add(m);
+        }
+        return out;
+    }
+
+    public record OwedBackRefundIn(@NotNull @DecimalMin("0.01") BigDecimal amount, @NotBlank @Size(min = 5, max = 400) String reason) {
+    }
+
+    /** the refund of a payment owed back, to the account the student gave: it then waits in Refunds for a second officer's approval */
+    @PostMapping("/owed-back/{reference}/refund")
+    @PreAuthorize(BURSAR)
+    @Transactional
+    Map<String, Object> proposeOwedBackRefund(@PathVariable String reference, @Valid @RequestBody OwedBackRefundIn b) {
+        java.util.UUID refund = jdbc.sql("SELECT jupeb.propose_owed_back_refund(:r, :a, :w)").param("r", reference).param("a", b.amount())
+                .param("w", b.reason()).query(java.util.UUID.class).single();
+        return jdbc.sql("SELECT id, reference, amount, state FROM finance.refund WHERE id = :id").param("id", refund).query().singleRow();
+    }
+
     public record DeclineIn(@NotBlank @Size(min = 5, max = 1000) String reason) {
     }
 

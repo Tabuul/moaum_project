@@ -83,6 +83,8 @@ export interface Candidate {
   legacy_source: string | null; legacy_ref: string | null; legacy_batch: string | null; must_change_password: boolean;
   /** V803: what holds a school fee back (jupeb.school_fee_hold), and whether the Science or Non-Science fee cannot be told yet */
   school_fee_hold?: "OLD_PORTAL_FEES" | "PROGRAMME" | null; fee_category_open?: boolean;
+  /** V804: the old-portal payments of a fee already paid here, owed back, and the account given for their refund (the number masked) */
+  owedBack?: OwedBack[]; refundAccount?: { bank_name: string; account_name: string; account_number: string; given_at: string } | null;
   /** V344: the attendance standing, subject by subject, once a student */
   attendanceStanding: AttendanceStanding[];
   /** V349: the JUPEB Office's notices that reach the candidate and are not yet opened */
@@ -90,6 +92,13 @@ export interface Candidate {
   /** V350: the refund claim a withdrawal opened; the student's practice attempts (the office's view) */
   refundClaim?: RefundClaim | null;
   practice?: PracticeTry[];
+}
+
+/** V804: a payment owed back (jupeb.owed_back) and the refunds raised on it */
+export interface OwedBack {
+  reference: string; amount: number; paid_on: string; old_reference: string | null; fee: string | null; stands_on: string | null; stands_on_amount: number | null;
+  stands_on_channel: string | null; stands_on_date: string | null; raised: number; refunded: number; owed: number;
+  refunds: { id: string; reference: string; amount: number; state: string; proposedAt: string; paidOn: string | null; paidReference: string | null; rejectedWhy: string | null }[];
 }
 
 export const STATE_LABEL: Record<string, string> = {
@@ -120,6 +129,8 @@ export const SCREENING_LABEL: Record<string, string> = {
 };
 export const FEE_KIND: Record<string, string> = {
   APPLICATION: "Application fee", STATUS_CHECKING: "Admission status checking fee", ACCEPTANCE: "Acceptance fee", SCHOOL_FIRST: "School fees — first semester", SCHOOL_SECOND: "School fees — second semester", SCHOOL_FULL: "School fees — full payment",
+  /* V804: an old-portal payment of a fee already paid on this portal — money received that pays no fee, owed back */
+  PAID_TWICE: "Paid twice — owed back",
 };
 export const EVENT_LABEL: Record<string, string> = {
   CREATED: "Application started", APPLICATION_FEE_CONFIRMED: "Application fee confirmed", SUBMITTED: "Submitted", RETURNED: "Returned for correction",
@@ -137,7 +148,7 @@ export const EVENT_LABEL: Record<string, string> = {
   REFUND_CLAIM_OPENED: "Refund claim opened with the Bursary", REFUND_DETAILS_GIVEN: "Account for a refund given", REFUND_PROPOSED: "Refund raised by the Bursary",
   REFUND_DECLINED: "Refund claim declined by the Bursary", REFUND_PAID: "Refund paid by the Bursary", PRACTICE_ADVICE: "Advised on practice tests",
   SESSION_REFILED: "Re-filed under another session", SUBJECT_OPTION: "Subject option chosen",
-  OLEVEL_RESULT_SUPPLIED: "Awaited O'Level result supplied", OLEVEL_RESULT_UPLOADED: "O'Level result uploaded after submission", OLEVEL_CORRECTED: "O'Level grade corrected by the JUPEB Office",
+  OLEVEL_RESULT_SUPPLIED: "Awaited O'Level result supplied", OLEVEL_RESULT_UPLOADED: "O'Level result uploaded after submission", OLEVEL_CORRECTED: "O'Level grade corrected by the JUPEB Office", PAID_TWICE: "Old-portal payment made twice: owed back",
   BOARD_SENT: "Sent to the JUPEB Board", BOARD_CONFIRMED: "Registration confirmed by the Board", BOARD_CORRECTION_NEEDED: "Correction asked by the Board",
   BOARD_CORRECTED: "Correction sent to the Board", BOARD_WITHDRAWN: "Withdrawn from the Board's registration",
 };
