@@ -7,7 +7,6 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -76,8 +75,10 @@ class ClearanceWorkflowIT {
 
     private UUID student(String programme, String status, int level, String other, boolean contact) {
         UUID id = UUID.randomUUID();
-        String adm = String.format("MOAUM/ADM/37/%06d", ThreadLocalRandom.current().nextInt(1, 999999));
-        String matric = "ACTIVE".equals(status) ? "MOAUM/ZCL/37/" + ThreadLocalRandom.current().nextInt(100000, 999999) : null;
+        // numbers no student holds: a blind draw met the admission number another class had made from the same session year
+        // (CI of 7 December 2026: "MOAUM/ADM/37/735860 already exists", setUp)
+        String adm = it.freeNumber("MOAUM/ADM/37/", 6);
+        String matric = "ACTIVE".equals(status) ? it.freeNumber("MOAUM/ZCL/37/", 6) : null;
         it.db(() -> {
             jdbc.sql("""
                     INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, sex, programme_code, entry_mode, entry_session,
