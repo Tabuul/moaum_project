@@ -1,9 +1,12 @@
-# SIWES registration and the SIWES fee (V752, V777, V802)
+# SIWES registration and the SIWES fee (V752, V777, V802, V812)
 
 SIWES (the Students Industrial Work Experience Scheme) is registered and paid for on the portal from V752. **Every SIWES
 course carries the ₦4,000 SIWES registration fee** (V777, the University's word of 22 November 2026): a student pays it once
 a session, before a SIWES course is registered, whatever the programme, level or semester. A SIWES course is a course the
-catalogue marks as one (`catalogue.course.industrial_training`, not ended).
+catalogue marks as one (`catalogue.course.industrial_training`, not ended). A course the Academic Office has taken off the
+SIWES courses is not one, whatever its title says, until it is added again: since V812 the Academic Office can take a
+programme out of SIWES with its courses even while students have paid or registered (A programme leaves SIWES, below), as the
+owner asked for Radiography's RAD 416 on 8 December 2026.
 
 Where the Academic Office has made a programme's Second Semester the SIWES semester (V752), the student pays and registers the
 SIWES course on the SIWES page, and that semester holds the course alone. Since V802 that semester is at the level the programme
@@ -57,7 +60,9 @@ student, paid before the course is registered, whatever the programme, level or 
    Practicum II (SIWES), NSC 312; Radiography's Clinical Posting/SIWESS, RAD 416; and the two Urban & Regional Planning
    debrief topics, URP 431 and URP 435 (offered to Human Kinetics too). SIWES in the title makes it a SIWES course. The Academic
    Office takes one off with **Not a SIWES course** on the SIWES courses panel if it does not want it charged. The fee is once
-   a session, so a student who has a SIWES course beside one of them pays no more.
+   a session, so a student who has a SIWES course beside one of them pays no more. Since 8 December 2026 RAD 416 is the one
+   of the four the owner has asked to be free (V812, A programme leaves SIWES, below); NSC 312, URP 431 and URP 435 stay
+   charged as titled.
 4. **No fee published, no registration.** Until the Bursary has published the session's SIWES fee, a SIWES course cannot be
    registered (`SIWES_FEE_NOT_SET`). So that the Bursar only presses Publish, V777 states a ₦4,000 DRAFT fee for each
    planned session that has none.
@@ -77,12 +82,15 @@ asked that Radiography's Clinical Posting/SIWES (RAD 416, 400 Level) be taken wi
 2. **A student a session behind registers their SIWES.** A student who deferred (on the old portal or the portal) or was stepped
    down, and whose SIWES course now lies below their level, is included by the Academic Office on the SIWES desk; they then pay
    the fee and register the course on Course Registration. See A student a session behind, below.
-3. **RAD 416 stays charged.** The Head of Department's request for the clinical posting without the fee was not granted: RAD 416
-   is a SIWES course and carries the ₦4,000, as every SIWES course does (V777, decision 3 above). Binding Radiography is another
-   matter: its 400 Level Second Semester carries sixteen other required courses beside RAD 416, and binding means the semester
-   holds the SIWES course alone (V752). Radiography is better left unconfigured: its students pay the fee on the SIWES page and
-   register RAD 416 on Course Registration with their other courses, as they do today. The desk says what binding would hold
-   before a programme's course is taken.
+3. **RAD 416 stayed charged on 6 December; the owner reversed it on 8 December (V812).** The Head of Department's request for
+   the clinical posting without the fee was not granted on 6 December: RAD 416 was a SIWES course and carried the ₦4,000, as
+   every SIWES course does (V777, decision 3 above), and the desk advised leaving Radiography unconfigured, its students
+   paying the fee and registering RAD 416 on Course Registration with their other courses (binding means the semester holds
+   the SIWES course alone, V752, and Radiography's 400 Level Second Semester carries sixteen other required courses beside
+   RAD 416). Two days later the owner asked for the course to come off the SIWES registration list: "radiography dont pay for
+   siwes is a free registration". That is V812: the Academic Office ends the programme's SIWES with its courses (A programme
+   leaves SIWES, below), RAD 416 is no longer a SIWES course, and Radiography registers it free with its other required
+   courses. The rest of the 6 December answer stands: every other SIWES course is charged.
 
 What V802 does not change: one ₦4,000 a session covers every SIWES course; a SIWES course of the First Semester (GEO 309,
 ANA 399, URP 431, URP 435 and the like) is still charged and registered on Course Registration, and never bound by the desk; the
@@ -98,8 +106,10 @@ semester SIWES binds is still the Second; no payment, credit, refund, reference,
 
 On the live-shaped catalogue the attachment shape is Advertising, Public Relations, Broadcasting and Strategic Communications
 at 300 Level First Semester, and the seven programmes above while their period is a DRAFT; Nursing's practicum, and Human
-Kinetics and Urban & Regional Planning at 400 Level, are the third shape, and so is Radiography's RAD 416, beside sixteen 400
-Level courses, while Radiography is not configured (the decisions of 6 December 2026, above).
+Kinetics and Urban & Regional Planning at 400 Level, are the third shape. So was Radiography's RAD 416, beside sixteen 400
+Level courses, until V812: the desk showed Radiography configured on 8 December 2026, with RAD 416 set for BMAS and read for
+CCMAS, and the owner's word of that day takes the course off the SIWES courses, so Radiography is no shape of the three once
+the Academic Office has pressed End SIWES… (A programme leaves SIWES, below).
 
 - The "alone" rule stays only where V503 or the Academic Office put it. The fee is asked everywhere.
 - **While the period is a DRAFT, as it is today, the seven programmes read like every other.** Their students pay, then register
@@ -128,7 +138,9 @@ pay: no reference is drawn, and the gateway refuses a payment. A SIWES course pl
 
 **Never charged:**
 
-- a student who does not register a SIWES course; a plain course; a SIWES course that has ended (the catalogue state ENDED);
+- a student who does not register a SIWES course; a plain course; a SIWES course that has ended (the catalogue state ENDED); a
+  course the Academic Office has taken off the SIWES courses, a programme's among them (V812): it is a plain course, whatever
+  its title says, and registers free;
 - a student of the Centre for Continuing Education, a postgraduate student, a student not in study (deferred, suspended,
   withdrawn);
 - a session that is not the student's current one: a closed session, or a planned one, is never judged;
@@ -263,8 +275,11 @@ published; `canRegister` is still the SIWES page's alone, so it is false for `CO
 - A course set for a programme is standing: courses are never tied to sessions. Each course shows its catalogue state, with a
   warning when it is not LIVE.
 - A programme, course or period that students have paid or registered against on the portal cannot be removed or changed
-  (`SIWES_PROGRAMME_IN_USE`, `SIWES_COURSE_IN_USE`, `SIWES_PERIOD_IN_USE`), and a programme's course is not moved to another
-  level under them (`SIWES_COURSE_LEVEL_IN_USE`, V802). Old-portal payers never lock it.
+  by the desk's plain doors (**Remove** on a programme, a programme's course taken away, **Not a SIWES course**, the period;
+  `SIWES_PROGRAMME_IN_USE`, `SIWES_COURSE_IN_USE`, `SIWES_PERIOD_IN_USE`), and a programme's course is not moved to another
+  level under them (`SIWES_COURSE_LEVEL_IN_USE`, V802). Old-portal payers never lock it. Those refusals stand. The way out
+  for a programme whose students stand is **End SIWES…** on its row (V812, A programme leaves SIWES, below): one act that
+  takes the programme and its SIWES courses out of SIWES and keeps what the students paid and registered.
 - **Students** has filters, search, an Excel export and print. **Statistics** counts eligible, paid and registered students
   by faculty, department and programme. Both are the bound cohort's: the students of the configured programmes at the level
   each programme takes SIWES at (300 Level for all before V802). A student of any other SIWES course is not on the desk's list;
@@ -331,14 +346,22 @@ Scheme", "Industrial Training", "Industrial Attachment".
   programme's SIWES course is listed too, though it is not marked. The
   Academic Office (or the Registry) **adds a course** to the list — an existing catalogue course, by its code — or takes one off
   with **Not a SIWES course** (`registration.siwes_mark_course`; API `PUT /api/v1/siwes/admin/siwes-courses`). A course taken
-  off stays off while its title stands, and stops being charged. It is not taken off (`SIWES_COURSE_IN_USE`) while it is set for a
+  off stops being charged, and since V812 stays off **whatever its title says** (a retitle or a workbook upload no longer
+  marks it again, and a new course whose title reads SIWES, made under the shown code of a course taken off and not marked by
+  the one who made it, takes the take-off with it: A programme leaves SIWES, below) until it is added to the SIWES courses
+  again: the take-off is remembered, with who and
+  why (`catalogue.course.siwes_declined_at`, `siwes_declined_by`, `siwes_declined_why`), and adding the course clears it. Until
+  V812 the title trigger marked a course again as soon as a title was edited away from SIWES and back, which would have
+  charged it silently. The plain door **Not a SIWES course** keeps its refusal: it is not taken off (`SIWES_COURSE_IN_USE`) while it is set for a
   programme on the desk, while students who have paid or registered read it, while a student holds it on a registration that
   stands on the SIWES registration fee in a session still to come or running (V777: the refusal counts the students and says
   that taking it off would stop charging it; they drop the course first, or ICT Support drops it for them; the entries of a
   session already closed hold nothing that can be dropped and do not block it, and their links stay), or while taking it off would end a programme's attachment
   semester in which students are registered (they could not submit that semester without it; an elective SIWES-titled course
   beside the real one does not). V776's own words win where they apply. A row that only came from the catalogue for a programme,
-  where nobody has paid or registered, goes with it: that cohort waits for a course again.
+  where nobody has paid or registered, goes with it: that cohort waits for a course again. A course whose students have paid
+  or registered, and which the University does not want charged, is taken off by **End SIWES…** on the programme's row, with
+  the programme (A programme leaves SIWES, below), not by this door.
 - **A programme's SIWES course** is the row `registration.siwes_course` holds for it, for a curriculum or for every curriculum
   (`registration.siwes_course_of`, the one reading every part of the portal uses, unchanged since V752). It is the course that
   binds the programme's students to the SIWES semester (the bound shape), and since V802 the row carries the level at which
@@ -362,9 +385,10 @@ Scheme", "Industrial Training", "Industrial Attachment".
   **Binding still means V752's rule: the semester holds the SIWES course alone.** Before a course is taken the desk shows, for
   each curriculum, the level and what binding holds there: whether that Second Semester is an attachment semester (the SIWES
   course alone, V503) and the other required courses (Core, GST) it carries (`registration.siwes_semester_load`). A programme
-  whose SIWES semester also carries other required courses is better left unconfigured — Radiography, whose RAD 416 sits beside
+  whose SIWES semester also carries other required courses is better left unconfigured — Radiography's RAD 416 sat beside
   sixteen 400 Level courses: bound, its students could not register those courses that semester. Left unconfigured, its students
-  pay the fee and register the course on Course Registration with their other courses (V777).
+  pay the fee and register the course on Course Registration with their other courses (V777). (Radiography itself is the case
+  of 8 December 2026: its course is to be no SIWES course at all, V812, A programme leaves SIWES, below.)
 
   **The desk shows what the catalogue offers, and the Academic Office decides.** The catalogue's answer for a programme and
   curriculum (`registration.siwes_course_recognised`) is:
@@ -401,7 +425,8 @@ Scheme", "Industrial Training", "Industrial Attachment".
   needs the press for a programme to be charged.
 
   **What is written down stands.** A row from the catalogue is held exactly as a set one: it is replaced on the desk, never taken
-  away while students have paid or registered (`SIWES_COURSE_IN_USE`), and nothing the catalogue does afterwards — a draft
+  away by the plain door while students have paid or registered (`SIWES_COURSE_IN_USE`; **End SIWES…** is the one act that
+  clears it with its programme, V812), and nothing the catalogue does afterwards — a draft
   course, a structure upload, another course marked or retitled — moves it under students who have paid or releases a cohort
   that has not; where the catalogue would now give another (or the course has ended) the row shows it as **found**. Among a
   structure's SIWES courses the one of most units leads (a 1-unit report is never the SIWES course): where a course labelled for the
@@ -501,6 +526,203 @@ inclusions and suggestions, a unit office its own unit's), `GET /api/v1/siwes/ad
 Academic Office, the Registrar, the Deputy Registrar and the Super Administrator). Database: `registration.siwes_allowance`,
 `siwes_allow`, `siwes_allowance_end`, `siwes_allowances`, `siwes_allowance_candidates`, `siwes_allow_options`,
 `siwes_allowed_area`.
+
+## A programme leaves SIWES (V812, 8 December 2026)
+
+**The owner's word.** On 8 December 2026, with a screenshot of the SIWES desk's row for B.Sc. Radiography and Radiation
+Science (C49411, 400 Level, 76 students on the row, the SIWES course for BMAS RAD 416 — Clinical Posting/SIWES, 4 units, "LIVE
+· Set here", and for CCMAS the same course "read for CCMAS too", the buttons Set course and Remove), the owner wrote "i want to
+remove this course from the list of siwes registration", and explained: "radiography dont pay for siwes is a free
+registration". Asked what becomes of the students who already paid or registered, the answer was that their payment and
+registration stand and that new students are not charged. This reverses, for Radiography, the University's answer of 6
+December 2026 ("charge RAD 416 … every SIWES course is charged"); every other SIWES course is charged as before.
+
+**Why no press did it before V812.** The plain doors protect what students have paid and registered, and Radiography's
+students stood on every one of them:
+
+- **Remove** on the programme refused while any student of it had paid or registered (`SIWES_PROGRAMME_IN_USE`);
+- **Not a SIWES course** refused while the course was set for a programme or students had paid or registered
+  (`SIWES_COURSE_IN_USE`);
+- the desk's course row could not be cleared while students stood (`SIWES_COURSE_IN_USE`);
+- RAD 474, the CCMAS clinical course of the same programme, is a second SIWES course by its title, so taking RAD 416 off
+  would not have freed the programme.
+
+**The act: End SIWES…** (`registration.siwes_end_programme`; API `POST /api/v1/siwes/admin/programmes/end`). On the
+programme's row under *Programmes taking SIWES* on **SIWES Registration** (`/siwes/registration`), beside Set course and
+Remove, the Academic Office (also the Registrar, the Deputy Registrar and the Super Administrator: the desk's setters, and
+the database checks the office again, `SIWES_OFFICE`) presses **End SIWES…**. It is asked twice, with the same call:
+
+1. **The preview** (`apply` false, the default) writes nothing and asks for no reason. It says what the act would do:
+   - the planned and current sessions in which the programme is on the desk, which it would leave (a closed session's row is
+     history and stays); none when the programme is on the desk in no such session, though students may stand (`sessions`);
+   - each course that would stop being a SIWES course, ticked: by default every course the programme's desk rows name
+     and every marked course its structure carries at 300 Level or above, not ended (for Radiography, RAD 416 and RAD 474),
+     each with its code, title, units, the curricula the desk row serves, whether it is marked and whether it is set on the
+     desk, the other programmes that also carry it (`sharedWith`: a **shared course**, below), and why it would be refused, if
+     it would be (`refusal`). The officer may untick a course to leave it a SIWES course, charged. A shared course is not
+     taken until the officer ticks that it may stop being charged for those programmes too; a course whose students are
+     registered in its attachment semester is shown as staying, and cannot be ticked; nor can a shared course that would leave
+     another programme's students bound to a SIWES semester with no course (`SIWES_COURSE_SHARED_IN_USE`, below): the desk
+     shows it unticked and disabled, with words that name that programme and say what to do first. The desk reads the
+     preview again each time the choice changes;
+   - who stands, counted before anything is written (`facts`), over every planned and current session, whether or not the
+     programme is on the desk in it. Each count is of the programme's own students, the students whose record is on the
+     programme now:
+     - `paidOrRegistered`, the students with a SIWES payment standing (an old-portal payment too, which never made
+       **Remove** refuse), a registration on the SIWES page (V752), or a SIWES course registered on Course Registration that
+       stands on the fee: a link (`registration.siwes_course_entry`), whichever course it is, counted only while its entry is
+       live, not dropped or withdrawn (the link a dropped entry leaves behind adds no student);
+     - `siwesPageRegistrations`, the students of the programme registered on the SIWES page, counted apart;
+     - `standingOnTheFee`, the students of the programme whose registration of one of the courses that would be taken off
+       (those ticked and not refused), made on Course Registration, stands on the SIWES payment: a link on an entry that is not
+       dropped or withdrawn. The students registered on the SIWES page are **not** in it, they leave no link: they are in
+       `siwesPageRegistrations`. A student of another programme who holds a shared course on the fee is not counted;
+     - `heldUnpaid`, the students of this programme who hold one of those courses on a registration with no SIWES payment
+       standing;
+     - `openReferences`, the students of the programme who drew a SIWES payment reference they have not paid and that has
+       not expired (an expired reference is already unpayable);
+   - the course refusals, returned in the answer, not raised (`refusals`, What it refuses, below), and `nothing` (below). A
+     programme that does not exist, a course named that the programme does not take and an office that may not act are not
+     in the answer: they are raised, 422, in the preview as when applied.
+
+   **A shared course.** Taking a course off the SIWES courses is global, not the programme's: since V777 every undergraduate
+   who registers a marked course is charged, so the take-off stops charging every programme's students for it. A course is
+   shared when any other undergraduate programme that is not archived carries it in its structure, **at any level**, or when
+   any other programme has it as its desk course; whether that programme is on the desk, takes part in any session or has
+   had a student pay does not matter. The preview lists those programmes for the course (`sharedWith`) and refuses it until the officer says it may stop
+   being charged for them too (`SIWES_COURSE_SHARED`).
+2. **The act** (`apply` true) asks a reason of ten characters or more (`SIWES_END_REASON`), which the audit trail keeps and
+   which is written on each course as why it was taken off. The first refusal is then raised, 422, with its code. The act is
+   one transaction: a refusal ends none of it.
+
+**What it ends.**
+
+- The programme's desk course rows (every curriculum, whichever courses are taken off, and a row that names an ended course:
+  an ended course is not listed, but its row is cleared), and any other programme's desk row that names a course that stops
+  being a SIWES course (a shared course, which the officer has allowed).
+- The programme's place in every planned and current session, and so its binding to the SIWES semester. Any other programme
+  that the act leaves with no desk row and no marked SIWES course in its structure at 300 Level or above (its desk rows were
+  cleared, or its structure carried a course taken off) leaves its planned and current sessions too: nobody stays held to a
+  course that is not set. A closed session's row stays.
+- The inclusions the Academic Office made (V802) for those courses: each ends with the reason "the course is no longer a SIWES
+  course", never deleted.
+- The courses' place among the SIWES courses (`catalogue.course.industrial_training` false), **remembered** (below).
+
+**When there is nothing to end.** `nothing` is true only when the programme is on the desk in no planned or current session, there is no
+course to list and it has no desk row at all; an applied call then writes nothing (`applied` false). A desk row that names an
+ended course is something to end: `nothing` is false, the row is cleared by the applied act, and the preview lists no course
+for it.
+
+**What stands.** The act writes no payment, credit, refund, reference, SIWES registration (V752), link
+(`registration.siwes_course_entry`) or entry. Every money guard (`finance.siwes_stands_on`, the refund, payment correction,
+archive, never-received and old fees reset doors) reads the registration and the link, never the marker or the desk, so a
+payment a registration stands on is held exactly as before. So:
+
+- **A student who paid and registered keeps both.** The registration, a SIWES-page registration of a bound student included,
+  stands as it was made, and its payment is not refunded, moved, archived or withdrawn while it stands.
+- **A student who paid and registered nothing keeps the payment**, which the Bursary may refund on request, by the refund desk's
+  own rules. A payment a registration stands on can be refunded only after the registration is dropped: an office drops an
+  ordinary course while no mark is recorded (ICT Support, Student edit), and dropping it frees the payment.
+- **Students held on the course unpaid are no longer asked.** Without a marked course they are in reach of no fee: the SIWES
+  page asks nothing, the Bursary's *Unpaid courses* list no longer holds them, and an entry that stands is not judged.
+- **A new student registers the course free**, with the programme's other required courses, on Course Registration, as any
+  course is registered. Nothing is asked on the SIWES page and no SIWES fee gate meets the course.
+- **A reference a student drew and did not pay can no longer be paid** once no SIWES course of theirs is in reach: the fee is
+  asked only of a student with a SIWES course in reach (V777), and a programme that has left SIWES with all its courses has
+  none. `openReferences` counts the students who have one that has not expired.
+- **A student who paid and registered nothing is told on the SIWES page** that no SIWES fee is asked of them any more, that
+  the payment they made is kept, that the course is registered on Course Registration like any other, and that they may ask
+  the Bursary to refund the payment, which it can only while no registration stands on it. This is not what the page says to
+  a student who paid and whom SIWES leaves out for another reason (their fee is paid, they cannot register now, the Academic
+  Office is to be asked). A student who registered the course on the SIWES page still sees that registration.
+
+**What it refuses.** Three are refusals of a course, and in the preview they are in the answer, not raised (`refusals`: the
+`code`, the `course` and a `message`, and for `SIWES_COURSE_SHARED_IN_USE` the other `programme` and its `courses` too; and
+the `refusal` of each course listed): `SIWES_COURSE_SHARED`, `SIWES_COURSE_SHARED_IN_USE` and `SIWES_COURSE_IN_USE`. Applied,
+the first of them is raised, 422, and nothing is written. The other four are raised, 422, and are never in `refusals`:
+`SIWES_PROGRAMME_UNKNOWN`, `SIWES_END_COURSE_NOT_OF_PROGRAMME` and `SIWES_OFFICE` in the preview as well as when applied,
+`SIWES_END_REASON` only when applied (the preview asks no reason).
+
+| Code | When | What the officer does |
+|---|---|---|
+| `SIWES_COURSE_SHARED` | another undergraduate programme (not archived) carries the course in its structure at any level, or another programme has it as its desk course, and `sharedOk` is not given. Whether that programme is on the desk or takes part in any session does not matter: taking the course off the SIWES courses stops charging its students too, because the marker is the course's, not the programme's (a shared course, above) | leaves the course out, or says that it may stop being charged for those programmes too (`sharedOk`); the other programmes' desk rows that name it are then cleared, and a programme left with no desk row and no SIWES course in its structure leaves its sessions |
+| `SIWES_COURSE_SHARED_IN_USE` | only with `sharedOk`: the course is another programme's desk course, that programme keeps another SIWES course (another marked course, not ended, that its structure carries at 300 Level or above and this act does not take off), and some of its students have paid or registered in a planned or current session. Taking the course off would clear that programme's desk row and leave those students bound to a SIWES semester with no course to register. The refusal names the programme and lists every course of that programme's desk rows that the act would have cleared (`courses`; `course` is the first of them); each of those courses is shown refused and cannot be ticked | first sets that programme's SIWES course to its other SIWES course on this desk (**Set course** on the programme's row; the level the programme takes SIWES at cannot move under students who have paid, `SIWES_COURSE_LEVEL_IN_USE`), then presses **End SIWES…** again; or leaves the course out |
+| `SIWES_COURSE_IN_USE` | students are registered in the attachment semester the course makes (V503: a semester whose only required load is this course): they could not submit that semester without it; `sharedOk` does not lift it | waits until those students have finished the semester |
+| `SIWES_END_REASON` | applied with a reason under ten characters; never raised or returned in the preview, which asks no reason | writes the reason |
+| `SIWES_END_COURSE_NOT_OF_PROGRAMME` | a course named that is not one the programme's desk rows or its marked 300 Level and above structure courses give; raised in the preview too | names only courses the preview lists |
+| `SIWES_PROGRAMME_UNKNOWN` | no programme has the code; raised in the preview too | |
+| `SIWES_OFFICE` | the one acting is not the Academic Office, the Registrar, the Deputy Registrar or the Super Administrator (the database checks the office again, after the API's check of the desk's setters); raised in the preview too | the right office presses it |
+
+Sending an empty list of courses takes none off: the programme still leaves its sessions and its place on the desk, and its
+courses stay SIWES courses, charged. Sending none (no list) takes every course the programme carries.
+
+**A course taken off stays off.** The act, and since V812 the plain door **Not a SIWES course** too, write who took the
+course off, when and why (`catalogue.course.siwes_declined_at`, `siwes_declined_by`, `siwes_declined_why`; the check
+`ck_course_siwes_declined`: a declined course is never marked). `catalogue.course_marks_siwes`, the trigger that marks a course
+whose title reads SIWES, marks no declined course, whatever its title says: a retitle or a workbook upload does not charge it
+again. Before V812 the trigger marked a course again as soon as its title was edited away from SIWES and back, which would have
+charged Radiography silently. The course is a SIWES course again only when the Academic Office adds it to the SIWES courses
+(`registration.siwes_mark_course` with the course on), which forgets the take-off.
+
+**A separate course made from a course taken off takes the take-off with it.** A new course whose title reads SIWES, made under
+the shown code of a course that was taken off (`catalogue.shown_code`: RAD 416 and RAD 416 CCMAS are both RAD 416) and not
+marked by the one who made it, is made with the same take-off, who, when and why, copied from the latest one under that code,
+and is not marked. So the split of RAD 416 by BMAS and CCMAS does not charge Radiography again. The doors that make such
+a course are **Separate course** on the Duplicate course code report (`catalogue.separate_course`, V646), a new course made under a code another title holds, and a structure
+upload row that says it is a separate course under the code. The copy is made when the new course is made, and only if its
+title reads SIWES then: a course made with another title carries no take-off, and is marked if it is retitled to read SIWES
+later, as any course is. If the University wants the new course charged, the Academic Office adds it to the SIWES courses.
+
+**A course made from a SIWES course keeps its marker.** The take-off is passed only to a new row its writer did not mark.
+**Separate course** copies the marker of the course it is made from with its other settings, so a separate course made from a
+course that is still a SIWES course arrives marked, takes no take-off and stays a SIWES course, charged, even where another
+course under the same shown code was taken off once; one made from a course taken off arrives unmarked and, when its title
+reads SIWES, takes the take-off. The other doors that make a course do not mark it themselves: its title decides.
+
+**An entry whose class moves keeps its link.** V777 moved a payment's link (`registration.siwes_course_entry`) with an entry
+whose class moved to another class of the same course only while the course was a SIWES course. After a take-off the link kept
+the old class, and the guards, which read the live entry on the linked class, would have gone blind to a registration that
+stands. V812 moves the link whenever the entry (REGISTERED or APPROVED) already has one, whether or not the course is still a
+SIWES course (`registration.entry_siwes_only`). No door of the portal moves an entry to another class of the same course
+today (the code correction, `catalogue.move_entry_to_own_code`, moves it to the course of the other code family): the rule
+keeps the link from going blind should one.
+
+**Supervisors.** The SIWES supervision lists are made from the courses marked as SIWES courses. A course that stops being a
+SIWES course leaves **SIWES Supervision** (`/siwes`, the course pickers' offerings) and the Head of Department's count of SIWES
+students with no supervisor, for every session. Supervisors already assigned, and the marks recorded, are not touched, and **My
+SIWES Students** follows the assignments, not the marker.
+
+**The plain doors are unchanged.** **Remove**, **Set course** and **Not a SIWES course** keep their refusals while students have
+paid or registered (the offices' section above): the act is the way out for a programme whose students stand.
+
+**At deploy.** V812 adds three columns and one check to `catalogue.course`, restates three functions by presence-checked
+anchors from their live text (`catalogue.course_marks_siwes`, `registration.siwes_mark_course`, `registration.entry_siwes_only`;
+applied twice it changes nothing) and adds `registration.siwes_end_programme`. It writes no payment or registration, and it
+takes no programme off SIWES: the Academic Office presses the act, programme by programme, after reading the preview.
+
+**Left to the Academic Office and the owner.**
+
+- **RAD 474 (CCMAS) goes with RAD 416 by default**, both ticked, because the catalogue marks it as a SIWES course by its title
+  and the programme would otherwise stay charged for it. The Academic Office confirms on the screen that both are to be free.
+  A course left unticked stays a SIWES course and stays charged to whoever registers it.
+- **The owner's word was for Radiography alone.** NSC 312, URP 431, URP 435 and every other SIWES course are charged as
+  before; whether any other programme leaves SIWES is the University's to say. A course another programme carries (a shared
+  course, above) is not taken off for Radiography alone, because the mark is the course's: the act refuses it until the
+  officer says it may stop being charged for the other programmes too, so that no programme's students stop paying unseen.
+- **A marked course the programme carries only below 300 Level** (SIWES I at 200 Level, for example) is not listed by the act
+  and stays a SIWES course, charged to whoever registers it; the plain door **Not a SIWES course** takes it off if no student
+  holds it.
+- **A student who paid and registered keeps a payment the Bursary can refund only after the registration is dropped.** The
+  act refunds no one. Whether the Radiography students who paid are to be refunded is the Bursary's and the owner's to
+  decide; the portal refunds only a payment no registration stands on, and a student who needs the course on their
+  registration would register it again, free, once it is dropped.
+- **The SIWES supervisor screens no longer list a course that stops being SIWES** (above). If the department still wants
+  supervisors for the clinical posting, the portal's SIWES Supervision no longer lists RAD 416; the supervisors already assigned
+  are untouched.
+- **Students SIWES binds when the act is pressed** (a configured programme, its period not a draft, a student at the level the
+  programme takes SIWES at, in the Second Semester) are bound no more: those who registered on the SIWES page keep their
+  registration, and those who have not register the course with their other courses. The Academic Office reads
+  `siwesPageRegistrations` in the preview first.
 
 ## How the fee is held (V777)
 
@@ -651,7 +873,9 @@ Rehearsed on the live-shaped copy as one deploy of V749, V752, V758 and V759: it
   - The four SIWES-titled courses that are not the placement, NSC 312, RAD 416, URP 431 and URP 435, are charged as titled. If
     the University does not want one charged, the Academic Office takes it off with **Not a SIWES course** first. It cannot
     while students hold it in a session still to come or running on a registration that stands on the fee
-    (`SIWES_COURSE_IN_USE`); the students of a closed session do not block it.
+    (`SIWES_COURSE_IN_USE`); the students of a closed session do not block it. RAD 416 was the case that needed more than
+    this door: students had paid and registered it, so no press could take it off, and V812 added the act that does (A
+    programme leaves SIWES, below).
   - Courses that read like a placement but do not say SIWES in the title (Mass Communication's Media Attachment, Radiography's
     Clinical Posting, and the like) are not charged. Adding one to the panel charges it from that moment.
   - The seven programmes are not bound while the period is a DRAFT (Who it applies to): their students pay, then register on
@@ -682,13 +906,23 @@ It stops by name, before changing anything, if a function it restates is not as 
   over.
 - **The Academic Office reads each configured programme's level** on the desk before the period opens. The seven programmes
   stay at 300 Level. A programme that takes SIWES at 400 Level is added to the session like any other: its row shows the level
-  and whether that Second Semester is an attachment semester; where it is not (Radiography), the programme is better left
-  unconfigured.
+  and whether that Second Semester is an attachment semester; where it is not (Radiography), the programme was better left
+  unconfigured (the advice of 6 December 2026, which the owner's word of 8 December replaced for Radiography: V812).
 - **The Academic Office reads the suggestions on Students included** and includes the students a session behind who are to
   register their SIWES this session.
 
 ## Checks
 
+- `db/check.sql` has a V812 block, on a made-up Radiography-like programme (a clinical posting that reads SIWES, its CCMAS
+  twin which other programmes carry too, three required courses) and made-up students in each state: paid and registered
+  on the SIWES page, paid and registered on Course Registration, paid alone, held unpaid, an old-portal payer, an open
+  reference and an expired one, a payment of a closed session. It holds the preview (nothing written; the facts; the programmes
+  that carry a course, on the desk or not), the refusals, what the act ends (sessions, desk rows, inclusions, who and why),
+  what stands (the money guards read the same before and after), a new student registering free, the take-off remembered
+  through a retitle and carried to a separate course (a separate course made from a course that is still a SIWES course keeping its marker), a course below 300 Level left alone, a shared course that is another
+  programme's desk course while its students stand, a desk row that names an ended course, an attachment semester, and the
+  link following a class that moves. `SiwesEndProgrammeIT` runs the act through the API: the programme leaving with what
+  stands kept, the offices and the reason, an attachment semester, a shared course, and a course that stays off.
 - `db/check.sql` has a V752 block with one property, and V776 blocks: programmes added to an open period with no course set; a
   course marked by its title under its own code; each programme's course recognised in its structure or its department, or none;
   who is bound and which cohort waits; a course added to the SIWES courses and taken off, never one in use; the fee still paid

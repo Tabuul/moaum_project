@@ -58,6 +58,11 @@ import org.springframework.web.bind.annotation.RestController;
  * — 300, 400 or 500 Level, the level of its SIWES course for the student's curriculum (registration.siwes_slot_level), not 300 alone —
  * and the Academic Office includes a student a session behind (a deferment, a step down) for a SIWES course below their level
  * ({@link #allowances}, {@link #allow}).
+ *
+ * <p>V812 (the University's word of 8 December 2026, Radiography: "dont pay for siwes is a free registration"): the desk's plain doors
+ * keep a programme and a course SIWES for as long as a student has paid or registered ({@link #removeProgramme}, {@link #course},
+ * {@link #siwesCourse}); the one act that takes a programme out of SIWES with its courses while students stand is
+ * {@link #endProgramme} — what stands is kept, new students are not charged.
  */
 @RestController
 class SiwesRegistrationController {
@@ -219,6 +224,15 @@ class SiwesRegistrationController {
     public record SiwesCourseIn(@NotBlank @Size(max = 20) String courseCode, Boolean siwes) {
     }
 
+    /** V812: a programme leaving SIWES. {@code reason} is asked by the database only when {@code apply} is true (ten characters or more:
+     *  SIWES_END_REASON); {@code courses}, when sent, names the SIWES courses that stop being SIWES courses (sent empty, none does; not
+     *  sent, every one the programme carries); {@code sharedOk} lets a course another programme also carries (in its structure at any
+     *  level, or as its SIWES course on the desk, whether or not that programme is on the desk or in a session) stop being charged for
+     *  that programme too. {@code apply} false (the default) only reads what the act would do */
+    public record EndProgrammeIn(@NotBlank @Size(max = 10) String programmeCode, @Size(max = 500) String reason, Boolean apply,
+                                 @Size(max = 50) List<@Size(max = 20) String> courses, Boolean sharedOk) {
+    }
+
     /** a session's SIWES as the Academic Office configures it: the period, the programmes taking part (each with its SIWES course, for
      *  every curriculum its 300 Level students hold, the course's catalogue state — LIVE, or BOARD, SENATE or ENDED, which the desk
      *  warns of — and, V776, how the course is known: SET on the desk, or recognised in the programme's STRUCTURE or its DEPARTMENT
@@ -351,7 +365,9 @@ class SiwesRegistrationController {
                 .query(String.class).single());
     }
 
-    /** a programme taken out of a session's SIWES — never once a student of it has paid or registered (the database refuses) */
+    /** a programme taken out of one session's SIWES — never once a student of it has paid or registered (the database refuses:
+     *  SIWES_PROGRAMME_IN_USE). A programme whose students stand leaves SIWES by {@link #endProgramme}, which takes it out of every
+     *  planned and current session with its courses and keeps what stands */
     @DeleteMapping("/api/v1/siwes/admin/programmes")
     @PreAuthorize(SETTERS)
     @Transactional
@@ -360,10 +376,44 @@ class SiwesRegistrationController {
                 .query(String.class).single());
     }
 
+    /**
+     * V812: a programme leaves SIWES with its SIWES courses — the one act (registration.siwes_end_programme) that does it while students
+     * of the programme have paid or registered, which the plain doors above and below refuse. With {@code apply} false (the default) it
+     * only reads: the planned and current sessions the programme takes part in, each SIWES course it would take off (its desk rows and the
+     * marked courses its structure carries at 300 Level and above, or the {@code courses} named; {@code marked}, {@code atDesk},
+     * {@code sharedWith} the other programmes that carry it, {@code refusal}), who stands ({@code facts}) and what is refused
+     * ({@code refusals}, in the answer: each carries its {@code code}, the {@code course} and a {@code message}, and, for
+     * SIWES_COURSE_SHARED_IN_USE, the {@code programme} and every one of its {@code courses} the act would have cleared); nothing is
+     * written. With {@code apply} true, and a {@code reason} of ten characters or more (422 SIWES_END_REASON; the audit trail keeps it),
+     * the programme leaves every planned and current session, its desk course rows are cleared, the inclusions made for its courses end
+     * and its courses are taken off the SIWES courses — remembered, so a retitle or an upload does not mark one again; a refusal is then
+     * a 422 with its code: SIWES_COURSE_SHARED (another non-archived undergraduate programme carries the course in its structure, at any
+     * level, or has it as its SIWES course on the desk, whether or not it is on the desk or in a session: unmarking stops charging its
+     * students too, unless {@code sharedOk} says so), SIWES_COURSE_SHARED_IN_USE (asked even with {@code sharedOk}: the course is another
+     * programme's SIWES course on the desk, that programme keeps another SIWES course and students of it have paid or registered, so its
+     * SIWES course is set to the other course first), SIWES_COURSE_IN_USE (students registered in the attachment semester the course
+     * makes), and, in the preview too, SIWES_END_COURSE_NOT_OF_PROGRAMME (a named course the programme does not take) and
+     * SIWES_PROGRAMME_UNKNOWN. What stands is not touched: payments, SIWES registrations and the entries on them stay, the
+     * Bursary's guards keep protecting them, students held on the course unpaid are no longer asked, and new students register the course
+     * free with the programme's other required courses. The offices are the desk's setters, the preview's too (the database checks the
+     * office again: SIWES_OFFICE)
+     */
+    @PostMapping("/api/v1/siwes/admin/programmes/end")
+    @PreAuthorize(SETTERS)
+    @Transactional
+    Map<String, Object> endProgramme(@Valid @RequestBody EndProgrammeIn body) {
+        String[] named = body.courses() == null ? null : body.courses().stream().filter(c -> c != null && !c.isBlank()).map(String::trim).toArray(String[]::new);
+        return json(jdbc.sql("SELECT registration.siwes_end_programme(:p, :r, :a, CAST(:c AS text[]), :o)::text")
+                .param("p", body.programmeCode().trim()).param("r", blank(body.reason()), Types.VARCHAR)
+                .param("a", Boolean.TRUE.equals(body.apply()), Types.BOOLEAN).param("c", named, Types.ARRAY)
+                .param("o", Boolean.TRUE.equals(body.sharedOk()), Types.BOOLEAN).query(String.class).single());
+    }
+
     /** a programme's SIWES course, for a curriculum or for every curriculum: an existing course of the catalogue (never one made here);
      *  no course takes the mapping away — never while students of the programme who paid or registered would be left with no SIWES
      *  course (422 SIWES_COURSE_IN_USE: the mapping is replaced by another course instead). Standing: a programme's course is never tied
-     *  to a session; a student registered keeps the course the registration was made on */
+     *  to a session; a student registered keeps the course the registration was made on. To end a programme's SIWES with students
+     *  standing, see {@link #endProgramme} */
     @PutMapping("/api/v1/siwes/admin/courses")
     @PreAuthorize(SETTERS)
     @Transactional
@@ -376,7 +426,9 @@ class SiwesRegistrationController {
      *  again — or taken off them (never one set as a programme's SIWES course, one students have paid or registered on, or one whose
      *  attachment semester students are registered in: 422 SIWES_COURSE_IN_USE; a row that only recognised it goes with it). Each
      *  department carries SIWES under its own code and title; a course whose title reads SIWES or Industrial Training is marked by the
-     *  catalogue as it is added. Answers the list */
+     *  catalogue as it is added. Answers the list. V812: a course taken off is remembered (it is not marked again by its title until it
+     *  is added here again); a programme that leaves SIWES with its courses while students stand does so by {@link #endProgramme}, not
+     *  by this door, which keeps its refusals */
     @PutMapping("/api/v1/siwes/admin/siwes-courses")
     @PreAuthorize(SETTERS)
     @Transactional

@@ -11,7 +11,12 @@
  *  The SIWES semester's page (the Second Semester of a programme SIWES binds) is as it was.
  *  V802: SIWES binds at the level the student's programme takes it (300, 400 or 500 Level, the answer's siwesLevel), never 300 said of a
  *  programme that takes it at another; a course is theirs also where a portal deferment set it aside, or the Academic Office included
- *  them for it (a student a session behind), and the course list says so. */
+ *  them for it (a student a session behind), and the course list says so.
+ *  V812: a student who paid for a programme that has since left SIWES (no SIWES course now) is told nothing more is asked of them, that the
+ *  payment is kept, that their courses are registered on Course Registration like any other, and that they may ask the Bursary for a
+ *  refund, which it can make only if no course they registered relies on the payment — never "you cannot register now", and never told
+ *  to register the course: the page cannot tell a student who registered nothing from one whose course is registered already. A student whose
+ *  registration stands keeps the level it was made at (never the 300 Level the answer falls back to once the programme has no SIWES course). */
 import { useState } from "react";
 import Link from "next/link";
 import { Btn, KvGrid, LinkBtn, Note, Panel, PBody, Pil, Tiles } from "@/components/proto/ui";
@@ -21,8 +26,8 @@ import { notify } from "@/components/proto/Toast";
 import { shownCode } from "@/lib/course-code";
 import {
   clearsThemselves, courseRegistrationPage, courseWhere, courseWords, coursesToRegister, dateWord, dropOthersWords, heldAs, heldCourses, heldStanding, historyLine, isCourseMode, naira, num, otherCoursesOf,
-  ownCourseLine, ownCourseList, ownCourseWhy, ownCourses, periodWords, reasonWords, registerLinks, schoolFeesOwed, schoolFeesWords, siwesCourseOf, siwesElsewhere, siwesLevelOf, siwesNext, siwesTiles,
-  sourceWord, submitLinks, unitName, FEES_PAGE, type HeldStanding, type MySiwes,
+  ownCourseLine, ownCourseList, ownCourseWhy, ownCourses, periodWords, reasonWords, registerLinks, schoolFeesOwed, schoolFeesWords, siwesCourseOf, siwesElsewhere, siwesLevelCell, siwesNext, siwesTiles,
+  sourceWord, submitLinks, unitName, FEES_PAGE, PAID_NO_COURSE_CONFIRMED, type HeldStanding, type MySiwes,
 } from "@/lib/siwes";
 
 /** the student's SIWES of the other sessions — the payment that settled each session's fee and the SIWES registration — each opening
@@ -52,14 +57,14 @@ function OtherSessions({ d }: { d: MySiwes }) {
 function Details({ d }: { d: MySiwes }) {
   const p = d.period;
   const [word, tone] = periodWords(p, d.registrationOpen);
-  // V802: the level the student's programme takes SIWES at (300, 400 or 500), never 300 made up
-  const level = siwesLevelOf(d);
+  // V802: the level the student's programme takes SIWES at (300, 400 or 500), never 300 made up; V812: where a registration stands, the
+  // level it was made at, and a dash where the programme carries no SIWES course at their level
   return (
     <Panel title="SIWES details" right={<Pil kind={tone}>{word.toUpperCase()}</Pil>}>
       <PBody>
         <KvGrid pairs={[
           ["Session", d.session ?? "—"],
-          ["Level", level != null ? `${level} Level` : "The SIWES level of your programme"],
+          ["Level", siwesLevelCell(d)],
           ["Semester", "Second Semester"],
           ["Programme", d.programme?.name ?? "—"],
           ["Department", unitName(d.department) || "—"],
@@ -277,6 +282,8 @@ export function Siwes({ d, paid = null, name, number }: { d: MySiwes; paid?: str
   const byCourse = isCourseMode(d);
   // the student's SIWES is shown in full only where it is theirs: eligible now, or paid, or registered
   const theirs = d.eligible || !!d.paid || !!d.registration;
+  // V812: their programme left SIWES after they paid: no SIWES details of the session, no SIWES course to register — the fee, kept, is all there is
+  const left = n.step === "PAID_NO_COURSE";
   const toRegister = ownCourseList(coursesToRegister(d));
   return (
     <>
@@ -292,7 +299,8 @@ export function Siwes({ d, paid = null, name, number }: { d: MySiwes; paid?: str
           byCourse ? (toRegister ? `Now register ${toRegister} on Course Registration.` : heldCourses(d).length
               ? (heldAs(d, "UNSENT").length ? "Your SIWES course is on your registration, not yet submitted: submit the registration on Course Registration." : "Your SIWES course is on your registration.")
               : "Now register your SIWES course on Course Registration.")
-            : d.registration ? "Your SIWES course is registered." : "Now register your SIWES course below."}</Note>
+            : left ? PAID_NO_COURSE_CONFIRMED
+              : d.registration ? "Your SIWES course is registered." : "Now register your SIWES course below."}</Note>
       ) : null}
       {/* v4-2: on ELSEWHERE the student's own SIWES sessions and nothing owed here; a student SIWES does not bind owes nothing */}
       <Tiles items={siwesTiles(d, n.step).map(([label, value, sub]) => [label, value, null, sub])} />
@@ -306,9 +314,9 @@ export function Siwes({ d, paid = null, name, number }: { d: MySiwes; paid?: str
       </Note>
       {/* the session shown is not the student's SIWES, which is in another: its sessions first, never this session's details as theirs */}
       {n.step === "ELSEWHERE" ? <OtherSessions d={d} /> : null}
-      {n.step !== "ELSEWHERE" ? (byCourse ? <CourseDetails d={d} /> : <Details d={d} />) : null}
+      {n.step !== "ELSEWHERE" && !left ? (byCourse ? <CourseDetails d={d} /> : <Details d={d} />) : null}
       {theirs ? <Fee d={d} pay={n.pay} /> : null}
-      {theirs ? (byCourse ? <CourseRegistration d={d} /> : <Registration d={d} register={n.register} print={n.print} name={name} number={number} />) : null}
+      {theirs && !left ? (byCourse ? <CourseRegistration d={d} /> : <Registration d={d} register={n.register} print={n.print} name={name} number={number} />) : null}
       {n.step !== "ELSEWHERE" ? <OtherSessions d={d} /> : null}
     </>
   );

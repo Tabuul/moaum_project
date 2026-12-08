@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1208
+\set EXPECTED 1240
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -57617,6 +57617,371 @@ BEGIN
     PERFORM pg_temp.assert('V814 P4: the sittings are those the record declares, as the document list reads them — two declared offer two and not a third; none declared reads the sittings entered, one line for each',
         coalesce(m4 = 'declared 2: t/t/f | none declared, two on record: t/t/f of 2 lines', false),
         coalesce(m4, '-'));
+END $$;
+
+-- ── V812. A programme leaves SIWES with its courses: the Academic Office's guided act (registration.siwes_end_programme) takes a programme's SIWES courses
+-- off the list — the desk's rows, the marker the catalogue wrote from the title, the programme's rows in the sessions still to come or running — while every
+-- payment and registration that stands is kept, and a new student is not charged. The owner's word of 8 December 2026, with the screenshot of the SIWES desk
+-- (B.Sc. Radiography and Radiation Science: RAD 416 Clinical Posting/SIWES, the CCMAS course RAD 474 beside it): "i want to remove this course from the list
+-- of siwes registration" — "radiography dont' pay for siwes is a free registration"; "their payment and registration stand; new students are not charged".
+-- The fixture is Radiography-like: a clinical posting that reads SIWES, the CCMAS twin another programme carries too, three required courses, and students in each
+-- state (paid and registered on the SIWES page, on Course Registration, paid alone, held unpaid, an open reference, a closed session's payment).
+CREATE OR REPLACE FUNCTION pg_temp.v812_student(n int, prog text, lvl int) RETURNS uuid LANGUAGE plpgsql AS $g$
+DECLARE i uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at, study_mode)
+    VALUES (i, 'MOAUM/ADM/96/7' || lpad(n::text, 5, '0'), 'MOAU/ZSR/96/7' || lpad(n::text, 5, '0'), 'ZZRAD', 'R' || n, prog, 'UTME', '5812/5813', 100, lvl, 'ACTIVE', now(), 'FULL_TIME');
+    RETURN i;
+END $g$;
+CREATE OR REPLACE FUNCTION pg_temp.v812_reg(stu uuid, sess text, sem int, lvl int) RETURNS uuid LANGUAGE plpgsql AS $g$
+DECLARE r uuid := gen_random_uuid();
+BEGIN INSERT INTO registration.course_registration (id, student_id, session, semester, level) VALUES (r, stu, sess, sem, lvl); RETURN r; END $g$;
+CREATE OR REPLACE FUNCTION pg_temp.v812_pay(stu uuid, sess text, ref text, confirmed boolean DEFAULT true) RETURNS uuid LANGUAGE plpgsql AS $g$
+DECLARE p uuid;
+BEGIN
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, note, receipt_no)
+    VALUES (stu, sess, ref, 'SIWES registration fee ' || sess, 4000, now(), CASE WHEN confirmed THEN now() ELSE now() + interval '5 days' END, CASE WHEN confirmed THEN now() END,
+            CASE WHEN confirmed THEN nullif(current_setting('moaum.actor_id', true), '')::uuid END, 'Paystack', 'check V812', CASE WHEN confirmed THEN 'RCT-' || ref END) RETURNING id INTO p;
+    RETURN p;
+END $g$;
+CREATE OR REPLACE FUNCTION pg_temp.v812_pay_legacy(stu uuid, sess text, ref text) RETURNS uuid LANGUAGE plpgsql AS $g$
+DECLARE p uuid;
+BEGIN
+    INSERT INTO finance.payment_reference (student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, note, receipt_no)
+    VALUES (stu, sess, ref, 'SIWES registration (legacy)', 4000, now(), now() + interval '5 days', now(), nullif(current_setting('moaum.actor_id', true), '')::uuid, 'Legacy', 'check V812', 'RCT-' || ref) RETURNING id INTO p;
+    RETURN p;
+END $g$;
+-- an entry placed with the gate running: 'ok' or the refusal's code
+CREATE OR REPLACE FUNCTION pg_temp.v812_put(reg uuid, off uuid, units int DEFAULT 3, st text DEFAULT 'REGISTERED') RETURNS text LANGUAGE plpgsql AS $g$
+BEGIN INSERT INTO registration.entry (registration_id, offering_id, units, status) VALUES (reg, off, units, st); RETURN 'ok';
+EXCEPTION WHEN check_violation THEN RETURN split_part(SQLERRM, ':', 1); END $g$;
+CREATE OR REPLACE FUNCTION pg_temp.v812_try(q text) RETURNS text LANGUAGE plpgsql AS $g$
+BEGIN EXECUTE q; RETURN 'ok'; EXCEPTION WHEN OTHERS THEN RETURN split_part(SQLERRM, ':', 1); END $g$;
+CREATE OR REPLACE FUNCTION pg_temp.v812_approve(reg uuid) RETURNS void LANGUAGE sql AS $g$
+    UPDATE registration.course_registration SET status = 'APPROVED', approved_at = now(), approval_mode = 'HOD' WHERE id = reg;
+    UPDATE registration.entry SET status = 'APPROVED' WHERE registration_id = reg AND status = 'REGISTERED' $g$;
+-- what the money guards say of a payment
+CREATE OR REPLACE FUNCTION pg_temp.v812_guards(pay uuid) RETURNS text LANGUAGE sql AS $g$
+    SELECT coalesce((SELECT finance.siwes_stands_on(r.id)::text FROM finance.payment_reference r WHERE r.id = pay), 'f')
+        || '/' || pg_temp.v812_try(format('SELECT finance.siwes_refund_refusal(%L, 4000)', (SELECT reference FROM finance.payment_reference WHERE id = pay)))
+        || '/' || coalesce(EXISTS (SELECT 1 FROM jsonb_array_elements_text(finance.payment_reallocation_check(pay, 'SCHOOL_FEES', '5813/5814', 2) -> 'refusals') x WHERE x LIKE 'REALLOC_LINKED%'), false)::text
+        || '/' || coalesce(EXISTS (SELECT 1 FROM unnest(finance.payment_archive_refusals(pay)) x WHERE x LIKE 'PAR_LINKED%'), false)::text $g$;
+
+DO $$
+DECLARE who uuid := gen_random_uuid(); S text := '5813/5814'; S0 text := '5812/5813'; S2 text := '5814/5815'; v_err text := NULL; dept text; fac text;
+        sa uuid; sb uuid; sc uuid; sd uuid; se uuid; sf uuid; sh uuid; sg uuid;   -- the students
+        ra uuid; rb uuid; rc uuid; rd uuid; re_ uuid; rf uuid; rg uuid;                     -- their registrations
+        pa uuid; pb uuid; pc uuid; pd uuid; ph uuid; pg uuid;                      -- their payments
+        o416 uuid; o474 uuid; o411 uuid; o412 uuid; o413 uuid; o416z uuid; o416b uuid;
+        j jsonb; r jsonb;
+        m_prev text; m_short text; m_unknown text; m_office text; m_unchanged text; m_shared text; m_shared_apply text; m_sub text;
+        m_end text; m_stand text; m_new text; m_unpaid text; m_closed text; m_again text; m_inc text; m_move text;
+        n_inc int; sl uuid; sq uuid; sk uuid; rk uuid; sm uuid; pm uuid; rm uuid; sn uuid; pn uuid; rn uuid; m_snap_b text; m_snap_a text; m_sep2 text; m_fields text; sy uuid; py uuid; j4 jsonb; r3 jsonb; r4 jsonb; m_allow2 text; m_sep text; m_strand text; m_ended text; m_same text; m_by text; m_281 text; m_g2 text; m_attach2 text; m_pre text; m_before text; m_after text; m_after_ref text; m_ck text; m_full text; m_attach text; o477 uuid; sx uuid; rx uuid; r2 jsonb; j3 jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.actor_id', who::text, true); PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.reason', 'check V812', true);
+    UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE state = 'CURRENT';
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES
+        (gen_random_uuid(), S0, DATE '5812-10-01', DATE '5813-08-31', 'CLOSED'), (gen_random_uuid(), S, DATE '5813-10-01', DATE '5814-08-31', 'PLANNED'),
+        (gen_random_uuid(), S2, DATE '5814-10-01', DATE '5815-08-31', 'PLANNED') ON CONFLICT (name) DO NOTHING;
+    UPDATE policy.academic_session SET state = 'CURRENT', made_current_at = now(), senate_minute = 'SEN/5813/812' WHERE name = S;
+    SELECT p.dept_code, p.faculty_code INTO dept, fac FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND p.dept_code IS NOT NULL ORDER BY p.code LIMIT 1;
+    -- two programmes: C97812 (Radiography-like) and C97813, another that carries the CCMAS clinical course too (so that course is shared)
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level, duration_years) VALUES
+        ('C97812', 'B.Sc. V812 Radiography-like', dept, fac, 'UNDER GRADUATE', 0, 400, 4), ('C97813', 'B.Sc. V812 Another', dept, fac, 'UNDER GRADUATE', 0, 400, 4),
+        ('C97814', 'B.Sc. V812 Attachment', dept, fac, 'UNDER GRADUATE', 0, 400, 4),
+        ('C97815', 'B.Sc. V812 Another with its own SIWES course', dept, fac, 'UNDER GRADUATE', 0, 400, 4),
+        ('C97816', 'B.Sc. V812 Another carrying a second SIWES course', dept, fac, 'UNDER GRADUATE', 0, 400, 4),
+        ('C97817', 'B.Sc. V812 Carrying it off the desk', dept, fac, 'UNDER GRADUATE', 0, 400, 4),
+        ('C97820', 'B.Sc. V812 On the desk with no desk course', dept, fac, 'UNDER GRADUATE', 0, 400, 4);
+    -- the clinical posting reads SIWES in its title: the title trigger marks it, as it marked RAD 416 and RAD 474
+    INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES
+        ('ZZR 416', 'Clinical Posting/SIWES (V812)', 4, 2, 400, dept, 'Core', 'LIVE'), ('ZZR 474', 'Students Industrial Work Experience (SIWES) (V812)', 3, 2, 400, dept, 'Core', 'LIVE'),
+        ('ZZR 411', 'V812 required A', 3, 2, 400, dept, 'Core', 'LIVE'), ('ZZR 412', 'V812 required B', 3, 2, 400, dept, 'Core', 'LIVE'), ('ZZR 413', 'V812 required C', 3, 2, 400, dept, 'Core', 'LIVE'),
+        ('ZZR 477', 'Industrial Attachment (SIWES) (V812)', 6, 2, 400, dept, 'Core', 'LIVE'),
+        ('ZZR 478', 'Industrial Training (V812 another)', 3, 2, 400, dept, 'Core', 'LIVE'),
+        ('ZZR 479', 'Industrial Work Experience (V812 marked)', 3, 2, 400, dept, 'Core', 'LIVE'),
+        ('ZZR 281', 'Industrial Training I (V812)', 2, 2, 200, dept, 'Core', 'LIVE');
+    INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES
+        ('ZZR 416', 'C97812', 400, 'Core'), ('ZZR 474', 'C97812', 400, 'Core'), ('ZZR 411', 'C97812', 400, 'Core'), ('ZZR 412', 'C97812', 400, 'Core'), ('ZZR 413', 'C97812', 400, 'Core'),
+        ('ZZR 474', 'C97813', 400, 'Core'), ('ZZR 411', 'C97813', 400, 'Core'), ('ZZR 477', 'C97814', 400, 'Core'), ('ZZR 474', 'C97815', 400, 'Core'), ('ZZR 474', 'C97816', 400, 'Core'), ('ZZR 479', 'C97816', 400, 'Core'),
+        ('ZZR 474', 'C97817', 200, 'Core'), ('ZZR 474', 'C97820', 400, 'Core'), ('ZZR 411', 'C97820', 400, 'Core'), ('ZZR 281', 'C97812', 200, 'Core');
+    o416 := catalogue.open_class('ZZR 416', S, 2, 'REGULAR'); o474 := catalogue.open_class('ZZR 474', S, 2, 'REGULAR'); o411 := catalogue.open_class('ZZR 411', S, 2, 'REGULAR');
+    o412 := catalogue.open_class('ZZR 412', S, 2, 'REGULAR'); o413 := catalogue.open_class('ZZR 413', S, 2, 'REGULAR');
+    o477 := catalogue.open_class('ZZR 477', S, 2, 'REGULAR'); o416z := catalogue.open_class('ZZR 416', S0, 2, 'REGULAR'); o416b := catalogue.open_class('ZZR 416', S, 2, 'CCE');
+    INSERT INTO finance.siwes_fee (session, amount, state, note, stated_by, stated_office, published_by, published_office, published_at)
+    VALUES (S, 4000, 'PUBLISHED', 'check V812', who, 'bursar', who, 'bursar', now()), (S0, 4000, 'PUBLISHED', 'check V812', who, 'bursar', who, 'bursar', now());
+    -- A paid and registered on the SIWES page (the clinical posting alone); B paid and registered it on Course Registration with the required courses (a link); D paid, nothing registered;
+    -- E holds it unpaid (the old portal's override); F nothing; G paid and registered in the closed session; H an open SIWES reference
+    sa := pg_temp.v812_student(1, 'C97812', 400); pa := pg_temp.v812_pay(sa, S, 'V812-A'); ra := pg_temp.v812_reg(sa, S, 2, 400);
+    INSERT INTO registration.entry (registration_id, offering_id, units, status) VALUES (ra, o416, 4, 'APPROVED'); PERFORM pg_temp.v812_approve(ra);
+    DELETE FROM registration.siwes_course_entry WHERE student_id = sa;
+    INSERT INTO registration.siwes_registration (student_id, session, level, semester, course_registration_id, offering_id, course_code, payment_reference_id, registered_by, registered_office)
+    VALUES (sa, S, 400, 2, ra, o416, 'ZZR 416', pa, who, 'academic');
+    sb := pg_temp.v812_student(2, 'C97812', 400); pb := pg_temp.v812_pay(sb, S, 'V812-B'); rb := pg_temp.v812_reg(sb, S, 2, 400);
+    INSERT INTO registration.entry (registration_id, offering_id, units, status) VALUES (rb, o416, 4, 'APPROVED'), (rb, o411, 3, 'APPROVED'), (rb, o412, 3, 'APPROVED'), (rb, o413, 3, 'APPROVED'); PERFORM pg_temp.v812_approve(rb);
+    sd := pg_temp.v812_student(4, 'C97812', 400); pd := pg_temp.v812_pay(sd, S, 'V812-D');
+    se := pg_temp.v812_student(5, 'C97812', 400); re_ := pg_temp.v812_reg(se, S, 2, 400);
+    PERFORM set_config('moaum.siwes_override', 'on', true); PERFORM pg_temp.v812_put(re_, o416, 4); PERFORM set_config('moaum.siwes_override', 'off', true);
+    sf := pg_temp.v812_student(6, 'C97812', 400);
+    sg := pg_temp.v812_student(7, 'C97812', 400); pg := pg_temp.v812_pay(sg, S0, 'V812-G'); rg := pg_temp.v812_reg(sg, S0, 2, 400);
+    INSERT INTO registration.entry (registration_id, offering_id, units, status) VALUES (rg, o416z, 4, 'APPROVED'); PERFORM pg_temp.v812_approve(rg);
+    -- X: a student of a programme whose 400 Level Second Semester is an attachment semester (the SIWES course alone), registered in it
+    sx := pg_temp.v812_student(9, 'C97814', 400); rx := pg_temp.v812_reg(sx, S, 2, 400);
+    PERFORM set_config('moaum.siwes_override', 'on', true); PERFORM pg_temp.v812_put(rx, o477, 6); PERFORM set_config('moaum.siwes_override', 'off', true);
+    sh := pg_temp.v812_student(8, 'C97812', 400); ph := pg_temp.v812_pay(sh, S, 'V812-H', false);
+    -- L paid on the old portal (a legacy payment) and registered nothing; Q drew a reference that expired
+    sl := pg_temp.v812_student(10, 'C97812', 400); PERFORM pg_temp.v812_pay_legacy(sl, S, 'V812-L');
+    sq := pg_temp.v812_student(11, 'C97812', 400); PERFORM pg_temp.v812_pay(sq, S, 'V812-Q', false);
+    UPDATE finance.payment_reference SET generated_at = now() - interval '9 days', expires_at = now() - interval '2 days' WHERE student_id = sq AND reference = 'V812-Q';
+    -- K, a student of another programme, holds the clinical posting unpaid (the old portal's override): not counted among this programme's held-unpaid students
+    -- M, a student of another programme who paid and registered the clinical posting (a link): a payment that stands, not this programme's; N paid, registered it and dropped it, and the payment was archived: a link to a dropped entry is nobody standing
+    sm := pg_temp.v812_student(14, 'C97813', 400); pm := pg_temp.v812_pay(sm, S, 'V812-M'); rm := pg_temp.v812_reg(sm, S, 2, 400); PERFORM pg_temp.v812_put(rm, o416, 4);
+    sn := pg_temp.v812_student(15, 'C97812', 400); pn := pg_temp.v812_pay(sn, S, 'V812-N'); rn := pg_temp.v812_reg(sn, S, 2, 400); PERFORM pg_temp.v812_put(rn, o416, 4);
+    UPDATE registration.entry SET status = 'DROPPED' WHERE registration_id = rn;
+    PERFORM set_config('moaum.payment_archive', 'settling', true); UPDATE finance.payment_reference SET archived_at = now() WHERE id = pn; PERFORM set_config('moaum.payment_archive', '', true);
+    sk := pg_temp.v812_student(13, 'C97813', 400); rk := pg_temp.v812_reg(sk, S, 2, 400);
+    PERFORM set_config('moaum.siwes_override', 'on', true); PERFORM pg_temp.v812_put(rk, o416, 4); PERFORM set_config('moaum.siwes_override', 'off', true);
+    -- the desk: both programmes added, the clinical posting set for C97812, the period opened
+    PERFORM registration.siwes_add_programme(S, 'C97812'); PERFORM registration.siwes_add_programme(S, 'C97813'); PERFORM registration.siwes_add_programme(S, 'C97815'); PERFORM registration.siwes_add_programme(S, 'C97816'); PERFORM registration.siwes_add_programme(S, 'C97820');
+    PERFORM registration.siwes_set_course('C97812', NULL, 'ZZR 416'); PERFORM registration.siwes_set_course('C97815', NULL, 'ZZR 478'); PERFORM registration.siwes_set_course('C97813', NULL, 'ZZR 474');
+    PERFORM registration.siwes_set_period(S, 'OPEN', current_date - 1, current_date + 10, current_date + 30, current_date + 210, 6, 'check V812');
+    -- the next session (planned) takes the programme too: the act takes it out of both
+    INSERT INTO registration.siwes_period (session, state, set_by, set_office) VALUES (S2, 'DRAFT', who, 'academic') ON CONFLICT DO NOTHING;
+    PERFORM registration.siwes_add_programme(S2, 'C97812');
+    -- a closed session's programme row (the act reaches only a session still to come or running)
+    INSERT INTO registration.siwes_period (session, state, set_by, set_office) VALUES (S0, 'CLOSED', who, 'academic') ON CONFLICT DO NOTHING;
+    INSERT INTO registration.siwes_programme (session, programme_code, added_by, added_office) VALUES (S0, 'C97812', who, 'academic') ON CONFLICT DO NOTHING;
+    -- F, a new student: while the course is a SIWES course, the clinical posting is refused until the fee is paid
+    rf := pg_temp.v812_reg(sf, S, 2, 400);
+    m_pre := pg_temp.v812_put(rf, o416, 4);
+    m_before := 'A ' || pg_temp.v812_guards(pa) || ' | B ' || pg_temp.v812_guards(pb) || ' | D ' || pg_temp.v812_guards(pd) || ' | G ' || pg_temp.v812_guards(pg) || ' | H ' || pg_temp.v812_guards(ph) || ' | M ' || pg_temp.v812_guards(pm);
+    -- an inclusion for the course (a student a session behind): ended with it
+    BEGIN
+        INSERT INTO registration.siwes_allowance (student_id, session, course_code, reason, set_by, set_office) VALUES (sf, S, 'ZZR 416', 'check V812: a session behind', who, 'academic');
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO registration.siwes_allowance (student_id, session, course_code, reason, set_by, set_office) VALUES (sf, S, 'ZZR 478', 'check V812: an unrelated course', who, 'academic');
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END;
+    m_inc := (SELECT count(*) FROM registration.siwes_allowance WHERE student_id = sf AND course_code = 'ZZR 416' AND ended_at IS NULL)::text;
+
+    -- the preview writes nothing and says what it would do; the refusals of the act
+    j := registration.siwes_end_programme('C97812', NULL, false);
+    m_prev := (SELECT string_agg(e ->> 'code' || ':' || coalesce(e ->> 'refusal', '-') || ':' || (e -> 'sharedWith')::text, ' ' ORDER BY e ->> 'code') FROM jsonb_array_elements(j -> 'courses') e)
+              || ' | sessions ' || (j -> 'sessions')::text || ' | facts ' || (j -> 'facts' ->> 'paidOrRegistered') || '/' || (j -> 'facts' ->> 'siwesPageRegistrations') || '/' || (j -> 'facts' ->> 'standingOnTheFee')
+              || '/' || (j -> 'facts' ->> 'heldUnpaid') || '/' || (j -> 'facts' ->> 'openReferences') || ' | refusals ' || (SELECT string_agg(e ->> 'code', ',') FROM jsonb_array_elements(j -> 'refusals') e) || ' | applied ' || (j ->> 'applied');
+    m_fields := (SELECT e ->> 'title' || '/' || (e ->> 'units') || '/' || (e ->> 'atDesk') || '/' || (e ->> 'marked') || '/' || jsonb_array_length(e -> 'curricula') FROM jsonb_array_elements(j -> 'courses') e WHERE e ->> 'code' = 'ZZR 416');
+    m_unchanged := (SELECT string_agg(k.code || '=' || k.industrial_training::text || '/' || (k.siwes_declined_at IS NOT NULL)::text, ',' ORDER BY k.code) FROM catalogue.course k WHERE k.code IN ('ZZR 416', 'ZZR 474'))
+                   || ' | desk ' || (SELECT count(*) FROM registration.siwes_course WHERE programme_code = 'C97812') || ' | programme rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97812' AND session IN (S, S2));
+    m_short := pg_temp.v812_try($q$SELECT registration.siwes_end_programme('C97812', 'too short', true)$q$);
+    m_unknown := pg_temp.v812_try($q$SELECT registration.siwes_end_programme('C00000', 'a reason of ten characters', true)$q$);
+    PERFORM set_config('moaum.actor_office', 'student', true);
+    m_office := pg_temp.v812_try($q$SELECT registration.siwes_end_programme('C97812', 'a reason of ten characters', true)$q$);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    m_shared_apply := pg_temp.v812_try($q$SELECT registration.siwes_end_programme('C97812', 'a reason of ten characters', true)$q$);
+    m_shared := (SELECT string_agg(e ->> 'code', ',') FROM jsonb_array_elements(j -> 'refusals') e);
+    m_after_ref := (SELECT string_agg(k.code || '=' || k.industrial_training::text || '/' || (k.siwes_declined_at IS NOT NULL)::text, ',' ORDER BY k.code) FROM catalogue.course k WHERE k.code IN ('ZZR 416', 'ZZR 474'))
+                   || ' | desk ' || (SELECT count(*) FROM registration.siwes_course WHERE programme_code = 'C97812') || ' | programme rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97812' AND session = S);
+    -- a subset: only the clinical posting; ZZR 474, carried by another programme that still takes part, stays
+    m_snap_b := (SELECT count(*) FROM finance.payment_reference) || '/' || (SELECT count(*) FROM registration.siwes_period) || '/' || (SELECT count(*) FROM registration.siwes_registration) || '/' || (SELECT count(*) FROM registration.siwes_course_entry)
+                || '/' || (SELECT count(*) FROM registration.entry) || '/' || (SELECT count(*) FROM registration.course_registration) || '/' || (SELECT count(*) FROM finance.siwes_fee);
+    r := registration.siwes_end_programme('C97812', 'Radiography pays no SIWES fee: a free registration', true, ARRAY['ZZR 416']);
+    m_snap_a := (SELECT count(*) FROM finance.payment_reference) || '/' || (SELECT count(*) FROM registration.siwes_period) || '/' || (SELECT count(*) FROM registration.siwes_registration) || '/' || (SELECT count(*) FROM registration.siwes_course_entry)
+                || '/' || (SELECT count(*) FROM registration.entry) || '/' || (SELECT count(*) FROM registration.course_registration) || '/' || (SELECT count(*) FROM finance.siwes_fee);
+    m_sub := (r ->> 'applied') || ' ' || (SELECT string_agg(k.code || '=' || k.industrial_training::text || '/' || (k.siwes_declined_at IS NOT NULL)::text, ',' ORDER BY k.code) FROM catalogue.course k WHERE k.code IN ('ZZR 416', 'ZZR 474'))
+             || ' | desk ' || (SELECT count(*) FROM registration.siwes_course WHERE programme_code = 'C97812') || ' | C97812 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97812' AND session IN (S, S2))
+             || ' | C97813 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97813' AND session = S)
+             || ' | C97815 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97815' AND session = S)
+             || ' | C97816 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97816' AND session = S)
+             || ' | C97820 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97820' AND session = S)
+             || ' | closed rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE session = S0) || ' | inclusion ended ' || (SELECT (ended_at IS NOT NULL)::text FROM registration.siwes_allowance WHERE student_id = sf AND course_code = 'ZZR 416' ORDER BY set_at DESC LIMIT 1)
+             || ' | before ' || m_inc;
+    -- the attachment semester: the act refuses the course the semester is made of while students are registered in it, in the preview and when applied, and writes nothing
+    m_attach := pg_temp.v812_try($q$SELECT registration.siwes_end_programme('C97814', 'a reason of ten characters', true)$q$)
+                || ' | preview ' || coalesce((SELECT string_agg(e ->> 'code' || '=' || coalesce(e ->> 'refusal', '-'), ',') FROM jsonb_array_elements(registration.siwes_end_programme('C97814', NULL, false) -> 'courses') e), 'none')
+                || ' | marked ' || (SELECT industrial_training::text || '/' || (siwes_declined_at IS NOT NULL)::text FROM catalogue.course WHERE code = 'ZZR 477');
+    m_by := (SELECT (siwes_declined_by = who)::text || '/' || siwes_declined_why FROM catalogue.course WHERE code = 'ZZR 416');
+    m_281 := (SELECT industrial_training::text || '/' || (siwes_declined_at IS NOT NULL)::text FROM catalogue.course WHERE code = 'ZZR 281');
+    m_allow2 := (SELECT count(*) FROM registration.siwes_allowance WHERE student_id = sf AND course_code = 'ZZR 478' AND ended_at IS NULL)::text;
+    m_g2 := 'G entries ' || (SELECT count(*) FROM registration.entry WHERE registration_id = rg) || ' reg ' || (SELECT count(*) FROM registration.course_registration WHERE id = rg);
+    m_attach2 := pg_temp.v812_try($q$SELECT registration.siwes_end_programme('C97814', 'a reason of ten characters', true, NULL, true)$q$);
+    -- a separate course made from the course taken off (the split by curriculum) takes the take-off with it
+    BEGIN
+        PERFORM catalogue.separate_course('ZZR 416', 'Clinical Posting/SIWES (CCMAS reading)', 'CCMAS', '[{"programme":"C97812","level":400}]'::jsonb, 'check V812');
+        m_sep := (SELECT string_agg(code || '=' || industrial_training::text || '/' || (siwes_declined_at IS NOT NULL)::text, ',' ORDER BY code) FROM catalogue.course WHERE catalogue.shown_code(code) = 'ZZR 416');
+        RAISE EXCEPTION 'the V812 separate course is undone';
+    EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'the V812 separate course is undone' THEN RAISE; END IF;
+    END;
+    -- a separate course made from a course that IS a SIWES course keeps its marker, though an unrelated course under the same shown code was taken off
+    BEGIN
+        INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES
+            ('ZZR 490', 'Students Industrial Work Experience (SIWES) (V812 marked)', 2, 2, 400, dept, 'Core', 'LIVE'), ('ZZR 490 V', 'Industrial Training (V812 variant)', 2, 2, 400, dept, 'Core', 'LIVE');
+        PERFORM registration.siwes_mark_course('ZZR 490 V', false);
+        PERFORM catalogue.separate_course('ZZR 490', 'Industrial Attachment (V812 CCMAS)', 'CCMAS', '[]'::jsonb, 'check V812');
+        m_sep2 := (SELECT string_agg(code || '=' || industrial_training::text || '/' || (siwes_declined_at IS NOT NULL)::text, ',' ORDER BY code) FROM catalogue.course WHERE code LIKE 'ZZR 490%');
+        RAISE EXCEPTION 'the V812 second separate course is undone';
+    EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'the V812 second separate course is undone' THEN RAISE; END IF;
+    END;
+    -- another programme whose desk course is the shared course while it keeps another SIWES course and its students paid: refused until its desk course is set
+    BEGIN
+        INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level, duration_years) VALUES ('C97818', 'B.Sc. V812 Keeping another', dept, fac, 'UNDER GRADUATE', 0, 400, 4);
+        INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES ('ZZR 474', 'C97818', 400, 'Core'), ('ZZR 479', 'C97818', 400, 'Core');
+        PERFORM registration.siwes_add_programme(S, 'C97818'); PERFORM registration.siwes_set_course('C97818', NULL, 'ZZR 474');
+        sy := pg_temp.v812_student(12, 'C97818', 400); py := pg_temp.v812_pay(sy, S, 'V812-Y');
+        m_strand := pg_temp.v812_try($q$SELECT registration.siwes_end_programme('C97812', 'a reason of ten characters', true, ARRAY['ZZR 474'], true)$q$)
+                    || ' | preview ' || coalesce((SELECT string_agg(e ->> 'code' || '=' || coalesce(e ->> 'refusal', '-'), ',') FROM jsonb_array_elements(registration.siwes_end_programme('C97812', NULL, false, ARRAY['ZZR 474'], true) -> 'courses') e), 'none')
+                    || ' | who ' || (registration.siwes_end_programme('C97812', NULL, false, ARRAY['ZZR 474'], true) -> 'refusals' -> 0 ->> 'programme') || ':' || (registration.siwes_end_programme('C97812', NULL, false, ARRAY['ZZR 474'], true) -> 'refusals' -> 0 -> 'courses')::text
+                    || ' | marked ' || (SELECT industrial_training::text FROM catalogue.course WHERE code = 'ZZR 474')
+                    || ' | its desk ' || (SELECT string_agg(course_code, ',') FROM registration.siwes_course WHERE programme_code = 'C97818');
+        PERFORM registration.siwes_set_course('C97818', NULL, 'ZZR 479');
+        r3 := registration.siwes_end_programme('C97812', 'a reason of ten characters', true, ARRAY['ZZR 474'], true);
+        m_strand := m_strand || ' | set first, then ' || (r3 ->> 'applied') || ' marked ' || (SELECT industrial_training::text FROM catalogue.course WHERE code = 'ZZR 474')
+                    || ' | its desk ' || (SELECT string_agg(course_code, ',') FROM registration.siwes_course WHERE programme_code = 'C97818')
+                    || ' | its rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97818' AND session = S) || ' | its payment ' || pg_temp.v812_guards(py);
+        RAISE EXCEPTION 'the V812 stranded check is undone';
+    EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'the V812 stranded check is undone' THEN RAISE; END IF;
+    END;
+    -- a desk row that names an ended course: the preview does not say there is nothing to end, and the applied act clears it
+    BEGIN
+        INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, final_level, duration_years) VALUES ('C97819', 'B.Sc. V812 Ended course', dept, fac, 'UNDER GRADUATE', 0, 400, 4);
+        INSERT INTO catalogue.course (code, title, units, semester, level, dept_code, kind, state) VALUES ('ZZR 481', 'Industrial Attachment (V812 ended)', 3, 2, 400, dept, 'Core', 'LIVE');
+        INSERT INTO catalogue.course_offer (course_code, programme_code, level, basis) VALUES ('ZZR 481', 'C97819', 400, 'Core');
+        PERFORM registration.siwes_add_programme(S, 'C97819'); PERFORM registration.siwes_set_course('C97819', NULL, 'ZZR 481');
+        DELETE FROM registration.siwes_programme WHERE programme_code = 'C97819';
+        UPDATE catalogue.course SET state = 'ENDED', ended_on = current_date WHERE code = 'ZZR 481';
+        j4 := registration.siwes_end_programme('C97819', NULL, false);
+        r4 := registration.siwes_end_programme('C97819', 'a reason of ten characters', true);
+        m_ended := 'nothing ' || (j4 ->> 'nothing') || ' courses ' || jsonb_array_length(j4 -> 'courses') || ' | applied ' || (r4 ->> 'applied') || ' desk after ' || (SELECT count(*) FROM registration.siwes_course WHERE programme_code = 'C97819');
+        RAISE EXCEPTION 'the V812 ended course is undone';
+    EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'the V812 ended course is undone' THEN RAISE; END IF;
+    END;
+    m_ck := pg_temp.v812_try($q$UPDATE catalogue.course SET industrial_training = true WHERE code = 'ZZR 416'$q$);
+    -- the rest of the act, with the shared course too: undone after being read
+    BEGIN
+        r2 := registration.siwes_end_programme('C97812', 'Radiography pays no SIWES fee: the CCMAS course too', true, NULL, true);
+        j3 := registration.siwes_end_programme('C97812', NULL, false);
+        m_full := (r2 ->> 'applied') || ' ' || (SELECT string_agg(k.code || '=' || k.industrial_training::text || '/' || (k.siwes_declined_at IS NOT NULL)::text, ',' ORDER BY k.code) FROM catalogue.course k WHERE k.code IN ('ZZR 416', 'ZZR 474'))
+                  || ' | C97812 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97812' AND session = S) || ' | C97813 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97813' AND session = S)
+                  || ' | C97815 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97815' AND session = S)
+                  || ' | C97816 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97816' AND session = S)
+                  || ' | C97820 rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE programme_code = 'C97820' AND session = S)
+                  || ' | C97815 desk ' || (SELECT count(*) FROM registration.siwes_course WHERE programme_code = 'C97815')
+                  || ' | C97813 desk ' || (SELECT count(*) FROM registration.siwes_course WHERE programme_code = 'C97813')
+                  || ' | closed rows ' || (SELECT count(*) FROM registration.siwes_programme WHERE session = S0)
+                  || ' | F applies ' || registration.siwes_applies(sf, S)::text
+                  || ' | facts after it left ' || (j3 -> 'facts' ->> 'paidOrRegistered') || '/' || (j3 -> 'facts' ->> 'siwesPageRegistrations')
+                  || ' | asked again: nothing ' || (j3 ->> 'nothing') || ' courses ' || jsonb_array_length(j3 -> 'courses') || ' sessions ' || jsonb_array_length(j3 -> 'sessions')
+                  || ' | then ' || (registration.siwes_end_programme('C97812', 'Radiography pays no SIWES fee: again', true) ->> 'applied')
+                  || ' | A ' || pg_temp.v812_guards(pa) || ' | B ' || pg_temp.v812_guards(pb);
+        RAISE EXCEPTION 'the V812 full act is undone';
+    EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'the V812 full act is undone' THEN RAISE; END IF;
+    END;
+    m_after := 'A ' || pg_temp.v812_guards(pa) || ' | B ' || pg_temp.v812_guards(pb) || ' | D ' || pg_temp.v812_guards(pd) || ' | G ' || pg_temp.v812_guards(pg) || ' | H ' || pg_temp.v812_guards(ph) || ' | M ' || pg_temp.v812_guards(pm);
+    -- what stands
+    m_stand := 'A ' || pg_temp.v812_guards(pa) || ' reg ' || (SELECT count(*) FROM registration.siwes_registration x WHERE x.student_id = sa AND x.session = S)
+               || ' | B ' || pg_temp.v812_guards(pb) || ' entries ' || (SELECT count(*) FROM registration.entry WHERE registration_id = rb AND status = 'APPROVED')
+               || ' | D ' || pg_temp.v812_guards(pd) || ' | links ' || (SELECT count(*) FROM registration.siwes_course_entry x JOIN people.student st ON st.id = x.student_id WHERE x.session = S AND st.programme_code = 'C97812') || ' | siwes reg ' || (SELECT count(*) FROM registration.siwes_registration WHERE session = S);
+    m_unpaid := 'E in the unpaid list ' || EXISTS (SELECT 1 FROM registration.siwes_entries_unpaid(S) u WHERE u.student_id = se)::text || ' | applies ' || registration.siwes_applies(sf, S)::text
+                || ' | may pay ' || coalesce(registration.siwes_may_pay(sf, S)::text, '-');
+    -- a new student registers the clinical posting and the required courses free, and no link is written
+    m_new := pg_temp.v812_put(rf, o416, 4) || ',' || pg_temp.v812_put(rf, o411, 3) || ',' || pg_temp.v812_put(rf, o412, 3)
+             || ' | links ' || (SELECT count(*) FROM registration.siwes_course_entry WHERE student_id = sf);
+    -- the closed session's payment and registration stay as they were
+    m_closed := 'G ' || pg_temp.v812_guards(pg);
+    -- the course stays off whatever its title says: a retitle away and back, between two SIWES titles; put back by adding it again, and a second take-off
+    UPDATE catalogue.course SET title = 'Clinical Posting' WHERE code = 'ZZR 416';
+    UPDATE catalogue.course SET title = 'Clinical Posting/SIWES II' WHERE code = 'ZZR 416';
+    UPDATE catalogue.course SET title = 'Clinical Posting/SIWES (V812) again' WHERE code = 'ZZR 416';
+    m_again := 'retitled: ' || (SELECT industrial_training::text || '/' || (siwes_declined_at IS NOT NULL)::text FROM catalogue.course WHERE code = 'ZZR 416');
+    PERFORM registration.siwes_mark_course('ZZR 416', true);
+    m_again := m_again || ' | added again: ' || (SELECT industrial_training::text || '/' || (siwes_declined_at IS NULL)::text FROM catalogue.course WHERE code = 'ZZR 416');
+    -- the plain door keeps its refusal while a student stands on the course (B holds it on a registration that stands on the fee); a course nobody holds is taken off by it and remembered
+    m_again := m_again || ' | plain door on 416: ' || pg_temp.v812_try($q$SELECT registration.siwes_mark_course('ZZR 416', false)$q$);
+    DELETE FROM registration.siwes_course WHERE programme_code = 'C97813';   -- the plain door keeps a course set for a programme: that row goes first
+    PERFORM registration.siwes_mark_course('ZZR 474', false);
+    UPDATE catalogue.course SET title = 'Students Industrial Work Experience' WHERE code = 'ZZR 474';
+    UPDATE catalogue.course SET title = 'Industrial Attachment' WHERE code = 'ZZR 474';
+    m_again := m_again || ' | 474 taken off by the plain door and retitled: ' || (SELECT industrial_training::text || '/' || (siwes_declined_at IS NOT NULL)::text FROM catalogue.course WHERE code = 'ZZR 474')
+               || ' | 474 stamped by ' || (SELECT (siwes_declined_by = who)::text FROM catalogue.course WHERE code = 'ZZR 474');
+    -- an entry on a payment whose class moves to another class of the same course keeps its link when the course is no longer a SIWES course
+    UPDATE catalogue.course SET industrial_training = true, siwes_declined_at = NULL WHERE code = 'ZZR 416';
+    INSERT INTO registration.siwes_course_entry (student_id, session, course_registration_id, offering_id, course_code, level, semester, payment_reference_id, registered_by, registered_office)
+    VALUES (sb, S, rb, o416, 'ZZR 416', 400, 2, pb, who, 'academic') ON CONFLICT DO NOTHING;
+    UPDATE catalogue.course SET industrial_training = false, siwes_declined_at = now() WHERE code = 'ZZR 416';
+    UPDATE registration.entry SET status = 'REGISTERED' WHERE registration_id = rb AND offering_id = o416;
+    UPDATE registration.entry SET status = 'APPROVED' WHERE registration_id = rb AND offering_id = o416;
+    m_same := 'B after an approval on the same class ' || pg_temp.v812_guards(pb) || ' | links ' || (SELECT count(*) FROM registration.siwes_course_entry WHERE student_id = sb AND session = S);
+    UPDATE registration.entry SET offering_id = o416z WHERE registration_id = rb AND offering_id = o416;
+    m_move := 'B after the class moved ' || pg_temp.v812_guards(pb) || ' | link on ' || coalesce((SELECT (offering_id = o416z)::text FROM registration.siwes_course_entry WHERE student_id = sb AND session = S LIMIT 1), 'none');
+    RAISE EXCEPTION 'the V812 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT; IF v_err = 'the V812 check undoes its writes' THEN v_err := NULL; END IF; END;
+  PERFORM pg_temp.assert('V812: the block ran to its end (nothing errored before the properties)', v_err IS NULL, coalesce(v_err, ''));
+  -- the premise: while the clinical posting is a SIWES course, a student who has paid nothing is refused it
+  PERFORM pg_temp.assert('V812: SIWES — before the act, a student who has not paid is refused the clinical posting (the fee is charged)', coalesce(m_pre = 'SIWES_UNPAID', false), coalesce(m_pre, 'null'));
+  -- the preview
+  PERFORM pg_temp.assert('V812: SIWES — the preview names each course, every other programme that carries it (on the desk or not, at any level), and the planned and current sessions the programme takes part in',
+      coalesce(m_prev LIKE 'ZZR 416:-:[] ZZR 474:SIWES_COURSE_SHARED:["C97813", "C97815", "C97816", "C97817", "C97820"] | sessions ["5813/5814", "5814/5815"] |%', false), coalesce(m_prev, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — the preview counts who stands (paid or registered 4 with the old portal''s payer, on the SIWES page 1, on the fee by an entry 1, held unpaid 1, an open reference 1 with the expired one left out), refuses the shared course, and has applied nothing',
+      coalesce(m_prev LIKE '%| facts 4/1/1/1/1 | refusals SIWES_COURSE_SHARED | applied false', false), coalesce(m_prev, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — the preview writes nothing: both courses still SIWES courses, none declined, the desk row and the programme''s rows in both sessions there',
+      coalesce(m_unchanged = 'ZZR 416=true/false,ZZR 474=true/false | desk 1 | programme rows 2', false), coalesce(m_unchanged, 'null'));
+  -- the refusals
+  PERFORM pg_temp.assert('V812: SIWES — a reason of fewer than ten characters, a programme that does not exist, another office, and a course another programme carries are each refused by name',
+      coalesce(m_short = 'SIWES_END_REASON' AND m_unknown = 'SIWES_PROGRAMME_UNKNOWN' AND m_office = 'SIWES_OFFICE' AND m_shared_apply = 'SIWES_COURSE_SHARED', false),
+      coalesce(m_short, '-') || '/' || coalesce(m_unknown, '-') || '/' || coalesce(m_office, '-') || '/' || coalesce(m_shared_apply, '-'));
+  -- the act on the one course asked for
+  PERFORM pg_temp.assert('V812: SIWES — the course asked for stops being a SIWES course and is remembered as taken off (its title can no longer mark it); the shared course is left alone and the desk row goes',
+      coalesce(m_sub LIKE 'true ZZR 416=false/true,ZZR 474=true/false | desk 0 |%', false), coalesce(m_sub, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — the programme leaves both the running and the planned session, the programmes that carry the shared course stay, and a closed session''s row is kept',
+      coalesce(m_sub LIKE '%| C97812 rows 0 | C97813 rows 1 | C97815 rows 1 | C97816 rows 1 | C97820 rows 1 | closed rows 1 |%', false), coalesce(m_sub, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — an inclusion made for the course (a student a session behind) ends with it, and an inclusion made for another course is left open',
+      coalesce(m_sub LIKE '%| inclusion ended true | before 1' AND m_allow2 = '1', false), coalesce(m_sub, 'null') || ' / ' || coalesce(m_allow2, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — who took the course off and why is kept on the course', coalesce(m_by = 'true/Radiography pays no SIWES fee: a free registration', false), coalesce(m_by, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — a SIWES course the programme carries below 300 Level is not taken off by the act', coalesce(m_281 = 'true/false', false), coalesce(m_281, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — a course taken off cannot be marked again by writing the flag over the stamp (ck_course_siwes_declined)', coalesce(m_ck LIKE '%ck_course_siwes_declined%', false), coalesce(m_ck, 'null'));
+  -- what stands
+  PERFORM pg_temp.assert('V812: SIWES — the payment and registration of a student who paid and registered on the SIWES page stand: the money guards still refuse its refund, its move and its archive, and the registration is there',
+      coalesce(m_stand LIKE 'A true/REFUND_SIWES_REGISTERED/true/true reg 1 |%', false), coalesce(m_stand, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — the payment of a student who registered the course on Course Registration stands as it did (the link keeps it), and the four courses are still registered',
+      coalesce(m_stand LIKE '%| B true/REFUND_SIWES_REGISTERED/true/true entries 4 |%', false), coalesce(m_stand, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — a payment with nothing registered stays as it was (refundable), the link table (the link of a dropped entry too) and the SIWES registrations lose no row',
+      coalesce(m_stand LIKE '%| D false/ok/false/false | links 2 | siwes reg 1', false), coalesce(m_stand, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — what every payment of the programme says to the money guards is the same after the act as before (paid and registered, paid alone, a closed session''s, an open reference, and one of another programme that stands on the same course)',
+      coalesce(m_before = m_after AND m_before LIKE 'A true/%' AND m_before LIKE '%| B true/%' AND m_before LIKE '%| M true/%', false), coalesce(m_before, 'null') || ' >> ' || coalesce(m_after, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — a student who held the course unpaid (the old portal''s override) leaves the unpaid list: the fee is no longer asked, the course is no longer a SIWES course',
+      coalesce(m_unpaid LIKE 'E in the unpaid list false |%', false), coalesce(m_unpaid, 'null'));
+  -- new students
+  PERFORM pg_temp.assert('V812: SIWES — a new student registers the clinical posting and the required courses without paying anything, and no SIWES link is written', coalesce(m_new = 'ok,ok,ok | links 0', false), coalesce(m_new, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — a closed session''s payment, registration and entry are not touched', coalesce(m_closed = 'G false/ok/false/false' AND m_g2 = 'G entries 1 reg 1', false), coalesce(m_closed, 'null') || ' / ' || coalesce(m_g2, 'null'));
+  -- the act with the shared course too
+  PERFORM pg_temp.assert('V812: SIWES — with the shared course too, both stop being SIWES courses, the programmes left with no SIWES course (with a desk row naming the course or only carrying it) leave the session while the one with a SIWES course of its own on the desk and the one whose structure carries another SIWES course stay, the closed session''s row is kept, the other programme''s desk row for the course is cleared, and a student of it is no longer held to SIWES',
+      coalesce(m_full LIKE 'true ZZR 416=false/true,ZZR 474=false/true | C97812 rows 0 | C97813 rows 0 | C97815 rows 1 | C97816 rows 1 | C97820 rows 0 | C97815 desk 1 | C97813 desk 0 | closed rows 1 | F applies false |%', false), coalesce(m_full, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — asked again, the act finds nothing to do and applies nothing, the preview still counts the students who stand though the programme has left the desk, and the standing payments are still standing',
+      coalesce(m_full LIKE '%| facts after it left 4/1 | asked again: nothing true courses 0 sessions 0 | then false | A true/REFUND_SIWES_REGISTERED/true/true | B true/REFUND_SIWES_REGISTERED/true/true', false), coalesce(m_full, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — the preview lists each course with its title, units, whether it is set on the desk and whether it is marked, and the curricula of its desk rows',
+      coalesce(m_fields = 'Clinical Posting/SIWES (V812)/4/true/true/0', false), coalesce(m_fields, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — the act changes nothing besides what it names: the payments, the periods, the SIWES registrations, the links, the entries, the course registrations and the fees are as many after it as before',
+      coalesce(m_snap_b = m_snap_a, false), coalesce(m_snap_b, 'null') || ' >> ' || coalesce(m_snap_a, 'null'));
+  -- the course stays off
+  PERFORM pg_temp.assert('V812: SIWES — a course taken off stays off through a retitle away and back between two titles that read SIWES; the Academic Office may put it back by adding it, and that clears the stamp',
+      coalesce(m_again LIKE 'retitled: false/true | added again: true/true |%', false), coalesce(m_again, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — the single-course door still refuses to take a course off while a student stands on its fee, and takes off (and remembers, with who did it) one nobody holds',
+      coalesce(m_again LIKE '%| plain door on 416: SIWES_COURSE_IN_USE | 474 taken off by the plain door and retitled: false/true | 474 stamped by true', false), coalesce(m_again, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — a separate course made from a course taken off (the split by curriculum) takes the take-off with it and is not charged', coalesce(m_sep = 'ZZR 416=false/true,ZZR 416 CCMAS=false/true', false), coalesce(m_sep, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — a separate course made from a course that is a SIWES course keeps its marker though another course under the same shown code was taken off', coalesce(m_sep2 = 'ZZR 490=true/false,ZZR 490 CCMAS=true/false,ZZR 490 V=false/true', false), coalesce(m_sep2, 'null'));
+  -- the links of what stands
+  PERFORM pg_temp.assert('V812: SIWES — a held course moved to another class of the same course after it stopped being a SIWES course keeps its link, and the payment still stands',
+      coalesce(m_move = 'B after the class moved true/REFUND_SIWES_REGISTERED/true/true | link on true', false), coalesce(m_move, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — an approval of a held course on the same class leaves its link where it is', coalesce(m_same = 'B after an approval on the same class true/REFUND_SIWES_REGISTERED/true/true | links 1', false), coalesce(m_same, 'null'));
+  -- what the act refuses
+  PERFORM pg_temp.assert('V812: SIWES — the course an attachment semester is made of is not taken off while students are registered in it, whatever shared_ok says: refused by the act and shown refused by the preview, nothing written',
+      coalesce(m_attach = 'SIWES_COURSE_IN_USE | preview ZZR 477=SIWES_COURSE_IN_USE | marked true/false' AND m_attach2 = 'SIWES_COURSE_IN_USE', false), coalesce(m_attach, 'null') || ' / ' || coalesce(m_attach2, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — with shared_ok, a course that is another programme''s desk course is refused while that programme keeps another SIWES course and its students paid, until its desk course is set; then the act goes through and the payment stands; the refusal names the programme and every desk course the act would have cleared',
+      coalesce(m_strand = 'SIWES_COURSE_SHARED_IN_USE | preview ZZR 474=SIWES_COURSE_SHARED_IN_USE | who C97818:["ZZR 474"] | marked true | its desk ZZR 474 | set first, then true marked false | its desk ZZR 479 | its rows 1 | its payment false/ok/false/false', false), coalesce(m_strand, 'null'));
+  PERFORM pg_temp.assert('V812: SIWES — a desk row that names an ended course is not "nothing to end": the preview says so, and the applied act clears it',
+      coalesce(m_ended = 'nothing false courses 0 | applied true desk after 0', false), coalesce(m_ended, 'null'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

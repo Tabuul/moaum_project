@@ -27,6 +27,14 @@ import {
   includeSessionNote,
   candidateWords, eligibleTileWords, levelsWords, lineLoad, ownCourseWhy, programmeLevelWords, programmeLevels, reasonWord, siwesLevelOf, siwesSlotWords,
   type SiwesAllowOptions, type SiwesAllowance, type SiwesAllowanceCandidate,
+  // V812: a programme leaves SIWES with its courses; a student who paid is told nothing more is asked
+  END_LEARNED_NONE, END_NO_COURSE, END_REASON_MAX, END_REASON_MIN, END_SHARED_TICK, END_WHAT, PAID_NO_COURSE_CONFIRMED, endBody, endConsequence, endCourseDetail, endCourseState, endCourseWords,
+  endCoursesToSend, endDoneWords, endFactsWords, endInUseCodes, endInUseWords, endLearn, endNoCourseWords, endNothingWords, endProgrammesWords, endReasonProblem, endSelectionKey, endSessionsWords,
+  endSharedInUseWords, endSharedOk, endSharedWords, paidNoCourseWords, paidNoSiwesCourse, siwesCardHeading, siwesDetailNote,
+  type SiwesEnd, type SiwesEndCourse, type SiwesEndPicks,
+  // V812, the review of the dialog and of the student's level: the choice the refusals are found under, the nothing-to-end note, the level of a registration that stands
+  END_CHOICE_NONE, endAllow, endAsk, endChoiceKey, endLearnUnder, endNothingNote, endPicksOf, endTick, siwesLevelCell, siwesLevelRow,
+  type SiwesEndChoice, type SiwesEndRefusal,
 } from "./siwes.ts";
 
 const OPEN: MySiwes = {
@@ -1117,8 +1125,10 @@ test("V776: a course added to the SIWES courses, or taken off them: what the des
   assert.match(off, /no programme comes by it as its SIWES course/);
   // V777: taking it off stops charging it
   assert.match(off, /it stops charging the SIWES registration fee, and no programme comes by it as its SIWES course\./);
-  assert.match(off, /It stays off while its title stands, until it is added here again\./);
-  assert.match(off, /refused while the course is set here as a programme's SIWES course, while a student holds it, in a session still to come or running, on a registration that stands on the SIWES fee, while students who have paid or registered for SIWES are reached by it, or while students are registered in an attachment semester it makes\.$/);
+  // V812: a take-off is remembered, so it stays off whatever the title says; and the way for a programme whose students stand is End SIWES
+  assert.match(off, /It stays off, whatever its title says, until it is added here again\./);
+  assert.doesNotMatch(off, /while its title stands/);
+  assert.match(off, /refused while the course is set here as a programme's SIWES course, while a student holds it, in a session still to come or running, on a registration that stands on the SIWES fee, while students who have paid or registered for SIWES are reached by it, or while students are registered in an attachment semester it makes\. To take a programme out of SIWES with its courses where students have paid or registered, use End SIWES on the programme's row: their payment and registration stand\.$/);
   assert.match(siwesCourseOffWords({ code: "ZZK 396", title: null }), /^Take ZZK 396 off the SIWES courses\?/);
   assert.doesNotMatch(off, /SIWES_COURSE_IN_USE|industrial_training/);
   // a course nobody was recognised by and no attachment semester rests on: neither is spoken of
@@ -1344,7 +1354,7 @@ test("V776: taking a course off the SIWES courses names the programmes left wait
   // V777: the programmes it was written down for lose only the binding; the fee is a course's, and goes with the course
   assert.doesNotMatch(off, /not asked to pay/);
   assert.match(off, /\n\nTaking it off also ends the attachment semester — the semester that holds the SIWES course alone — of B\.Sc\. Made-up Structure \(300 Level, Second Semester\)\.\n\n/);
-  assert.match(off, /or while students are registered in an attachment semester it makes\.$/);
+  assert.match(off, /or while students are registered in an attachment semester it makes\. To take a programme out of SIWES with its courses where students have paid or registered, use End SIWES on the programme's row: their payment and registration stand\.$/);
   // recognised for several; no attachment semester: not spoken of
   const dept = siwesCourseOffWords({ ...L_DEPARTMENT, setFor: [{ code: "C98765", source: "DEPARTMENT", level: 300 }, { code: "C98761", curriculum: "BMAS", source: "STRUCTURE", level: 300 }] }, names);
   assert.match(dept, /The programmes it was written down for \(B\.Sc\. Made-up Department; B\.Sc\. Made-up Structure \(BMAS\)\) wait for a SIWES course again: their 300 Level students are not held to the SIWES course alone/);
@@ -1616,8 +1626,12 @@ test("V776 round 3: an older answer without the new keys renders as before — n
 test("V776: a course set here as a programme's SIWES course is not asked about taking off: the programme is named, and another course first", () => {
   const names = { C97761: "B.Sc. Made-up Structure" };
   assert.equal(siwesCourseSetHereWords({ code: "ZZK 399", setFor: [{ code: "C97761", curriculum: null, source: "SET" }] }, names),
-    "ZZK 399 is set here as the SIWES course of B.Sc. Made-up Structure: set another course for it first, and then it can be taken off.");
-  assert.match(siwesCourseSetHereWords({ code: "ZZK 399", setFor: [{ code: "C97761", curriculum: "CCMAS", source: "SET" }, { code: "C97762", curriculum: null, source: "SET" }] }, names), /set another course for them first/);
+    "ZZK 399 is set here as the SIWES course of B.Sc. Made-up Structure: set another course for it first, and then it can be taken off. "
+      + "To take it out of SIWES with this course instead, even where students have paid or registered, use End SIWES on the programme's row: their payment and registration stand.");
+  const several = siwesCourseSetHereWords({ code: "ZZK 399", setFor: [{ code: "C97761", curriculum: "CCMAS", source: "SET" }, { code: "C97762", curriculum: null, source: "SET" }] }, names);
+  assert.match(several, /set another course for them first/);
+  assert.match(several, /To take them out of SIWES with this course instead, even where students have paid or registered, use End SIWES on each programme's row: their payment and registration stand\.$/);
+  assert.doesNotMatch(several, /[A-Z]{2,}_[A-Z]/);
   // a course only written down from the catalogue, or set for nobody, is asked about as before
   assert.equal(siwesCourseSetHereWords({ code: "ZZK 399", setFor: [{ code: "C97761", curriculum: null, source: "STRUCTURE" }] }, names), "");
   assert.equal(siwesCourseSetHereWords({ code: "ZZK 399", setFor: [] }, names), "");
@@ -1996,7 +2010,10 @@ test("V777: the desk's first panel holds nobody to SIWES alone while the period 
     assert.match(value, /their students pay the SIWES fee and register the course on Course Registration, like every other student\.$/);
     assert.doesNotMatch(value, /300 Level/);
   }
-  const fee = "they register the Second Semester as before, and still pay the SIWES fee when they register a SIWES course.";
+  // V812: Remove ends the binding to the SIWES course alone: a SIWES course of the programme stays one, and its students still pay the fee for it;
+  // it is refused while students have paid or registered, and End SIWES is the way then
+  const fee = "they register the Second Semester as before. A SIWES course of the programme stays a SIWES course, so its students still pay the SIWES fee when they register it. "
+    + "This is refused while any of its students has paid or registered: End SIWES, on the programme's row, then takes the programme out of SIWES with its courses, and what stands is kept.";
   assert.equal(removeProgrammeWords("B.Sc. Made-up", "C97761", "2025/2026", { state: "OPEN" }, [300]),
     `Take B.Sc. Made-up (C97761) out of SIWES for 2025/2026? Its 300 Level students are then no longer held to the SIWES course alone: ${fee}`);
   for (const p of [{ state: "DRAFT" }, null]) {
@@ -2325,4 +2342,686 @@ test("V802: the Include dialog offers only a course not in reach, not passed and
   assert.equal(allowOptionsNote({ ...OPTIONS, courses: [OPTIONS.courses[0], OPTIONS.courses[2]] })?.title, "Nothing left to include");
   // no code of the database's is shown
   for (const n of [allowOptionsNote({ ...OPTIONS, bound: true }), allowOptionsNote({ ...OPTIONS, subject: false })]) assert.doesNotMatch(`${n?.title} ${n?.words}`, /SIWES_ALLOW|NOT_NEEDED|[A-Z]{2,}_[A-Z]/);
+});
+
+// ── V812: a programme leaves SIWES with its courses; a student who paid is told nothing more is asked ─────────────────────────────
+
+// a student of a programme that has left SIWES, who paid the fee before it did and registered nothing: registration.siwes_eligibility lists the
+// configuration's reasons beside NO_SIWES_COURSE; the made-up programme and student stand for the owner's Radiography
+const LEFT: MySiwes = { ...OPEN, eligible: false, applies: false, mode: null, bound: false, registerOn: null, canPay: false, courses: [], level: 400, semester: 2, course: null,
+  programme: { code: "C97761", name: "B.Sc. Made-up Radiography" }, siwesLevel: null, period: null, registrationOpen: false,
+  reasons: ["NOT_SIWES_LEVEL", "NOT_CONFIGURED", "NO_COURSE", "NO_SIWES_COURSE"],
+  paid: { reference: "MOAUM-SIW-9", amount: "4000.00", receiptNo: "R-9", at: "2026-11-20T10:00:00Z", source: "PORTAL" } };
+
+const LEFT_STUDENT = "No SIWES fee is asked of you any more";
+// true of a student who registered nothing and of one whose course is registered on Course Registration (the answer cannot tell them apart)
+const LEFT_STUDENT_WORDS = "Your programme carries no SIWES course now, so no SIWES fee is asked of you any more. The SIWES fee you paid is kept, and your courses are registered on Course Registration like any other. "
+  + "You may ask the Bursary for a refund of the fee; the Bursary can refund it only if no course you have registered relies on that payment.";
+const LEFT_OFFICE_WORDS = "The programme carries no SIWES course now, so no SIWES fee is asked of the student any more. The SIWES fee paid is kept, and the student's courses are registered on Course Registration like any other. "
+  + "The student may ask the Bursary for a refund of the fee; the Bursary can refund it only if no course the student has registered relies on that payment.";
+
+test("V812: a student who paid for a programme that has left SIWES is told nothing more is asked, the payment is kept, and they may ask for a refund", () => {
+  assert.equal(paidNoSiwesCourse(LEFT), true);
+  // each condition counts: nothing paid, a registration standing, SIWES binding them, the COURSE shape, the one reason that stands missing, no answer
+  assert.equal(paidNoSiwesCourse({ ...LEFT, paid: null }), false);
+  assert.equal(paidNoSiwesCourse({ ...LEFT, registration: { id: "r1", status: "APPROVED", at: null } }), false);
+  assert.equal(paidNoSiwesCourse({ ...LEFT, eligible: true }), false);
+  assert.equal(paidNoSiwesCourse({ ...LEFT, mode: "COURSE" }), false);
+  assert.equal(paidNoSiwesCourse({ ...LEFT, reasons: ["NOT_CONFIGURED", "NO_COURSE"] }), false);
+  assert.equal(paidNoSiwesCourse({ ...LEFT, reasons: undefined as unknown as string[] }), false);
+  assert.equal(paidNoSiwesCourse(null), false);
+  assert.equal(paidNoSiwesCourse(undefined), false);
+  // the page: never "you cannot register now ... ask the Academic Office"
+  const n = siwesNext(LEFT, "2026-12-08");
+  assert.deepEqual([n.step, n.tone, n.title, n.words], ["PAID_NO_COURSE", "info", LEFT_STUDENT, LEFT_STUDENT_WORDS]);
+  assert.deepEqual([n.pay, n.register, n.print, n.receipt], [false, false, false, true]);
+  // D6: no link to register anything — the answer cannot tell a student who registered nothing from one whose course is registered already
+  assert.equal(n.link, null);
+  assert.doesNotMatch(n.title + n.words, /cannot register now|ask the Academic Office|not eligible/i);
+  // never told to register the course, and never promised the refund
+  assert.doesNotMatch(n.title + n.words, /register (your|the|it)\b|register here|on request|refunds the payment|will be refunded/i);
+  assert.match(n.words, /You may ask the Bursary for a refund of the fee; the Bursary can refund it only if no course you have registered relies on that payment\.$/);
+  assert.match(n.words, /your courses are registered on Course Registration like any other\./);
+  // the old portal's payment has no receipt of the portal's
+  assert.equal(siwesNext({ ...LEFT, paid: { ...LEFT.paid!, source: "OLD_PORTAL", receiptNo: null, reference: null } }, "2026-12-08").receipt, false);
+  assert.equal(siwesNext({ ...LEFT, paid: { ...LEFT.paid!, source: "OLD_PORTAL", receiptNo: null, reference: null } }, "2026-12-08").step, "PAID_NO_COURSE");
+  // a registration that stands is a registration: said as ever
+  assert.equal(siwesNext({ ...LEFT, registration: { id: "r1", status: "APPROVED", at: "2026-11-25", courseCode: "ZZR 416" } }, "2026-12-08").step, "REGISTERED");
+  // without NO_SIWES_COURSE the payment is held for another reason, as before
+  assert.equal(siwesNext({ ...LEFT, reasons: ["NOT_CONFIGURED", "NO_COURSE"] }, "2026-12-08").step, "PAID_NOT_ELIGIBLE");
+  // a student who paid nothing is told as before (V777)
+  assert.equal(siwesNext({ ...LEFT, paid: null }, "2026-12-08").step, "NOT_ELIGIBLE");
+  assert.equal(siwesNext({ ...LEFT, paid: null }, "2026-12-08").title, "No SIWES fee is asked of you");
+  // the same words on the desk's detail, said of the student
+  assert.deepEqual(paidNoCourseWords("student"), { title: LEFT_STUDENT, words: LEFT_STUDENT_WORDS });
+  const office = paidNoCourseWords("office");
+  assert.equal(office.title, "No SIWES fee is asked of this student any more");
+  assert.equal(office.words, LEFT_OFFICE_WORDS);
+  assert.deepEqual(paidNoCourseWords(), paidNoCourseWords("student"));
+  assert.doesNotMatch(`${office.title} ${office.words}`, /\byou\b|\byour\b/i);
+  assert.doesNotMatch(`${office.title} ${office.words}`, /on request|refunds the payment/i);
+  // a payment confirmed for such a student says nothing more is asked, never "now register your SIWES course"
+  assert.equal(PAID_NO_COURSE_CONFIRMED, "No SIWES fee is asked of you any more: your programme carries no SIWES course now, and the payment is kept.");
+  assert.doesNotMatch(PAID_NO_COURSE_CONFIRMED, /register/i);
+  // no code of the database's is shown
+  for (const w of [n.title, n.words, office.title, office.words, PAID_NO_COURSE_CONFIRMED]) assert.doesNotMatch(w, /[A-Z]{2,}_[A-Z]|NO_SIWES_COURSE|NOT_CONFIGURED/);
+});
+
+test("V812: the page's tiles and the dashboard card say the same of such a student, without a SIWES semester or level", () => {
+  assert.deepEqual(siwesTiles(LEFT, "PAID_NO_COURSE"), [
+    ["SIWES session", "2025/2026", "B.Sc. Made-up Radiography"],
+    ["You", "No SIWES fee asked", "Your programme carries no SIWES course now"],
+    ["SIWES fee", "Paid", "₦4,000 · 20 November 2026"],
+  ]);
+  // no training or level of theirs is made up; old answers without a programme or a payment date leave the sub empty or a dash
+  assert.equal(siwesTiles({ ...LEFT, programme: null }, "PAID_NO_COURSE")[0][2], "");
+  // the card is shown (they paid) and its step is this one
+  assert.equal(siwesCardShown(LEFT), true);
+  assert.equal(siwesNext(LEFT, "2026-12-08").step, "PAID_NO_COURSE");
+  // D6: its heading names the session alone — never a SIWES semester or level they no longer have
+  assert.equal(siwesCardHeading(LEFT, "PAID_NO_COURSE"), "SIWES 2025/2026");
+  assert.equal(siwesCardHeading({ ...LEFT, session: null }, "PAID_NO_COURSE"), "SIWES");
+  assert.doesNotMatch(siwesCardHeading({ ...LEFT, siwesLevel: 400 }, "PAID_NO_COURSE"), /Semester|Level|·/);
+  // every other step keeps the level and semester; the COURSE shape has none of its own
+  assert.equal(siwesCardHeading(OPEN, "REGISTER"), `SIWES 2025/2026 · ${siwesSlotWords(siwesLevelOf(OPEN))}`);
+  assert.match(siwesCardHeading(OPEN, "REGISTER"), /Second Semester/);
+  assert.equal(siwesCardHeading({ ...OPEN, mode: "COURSE" }, "PAY"), "SIWES 2025/2026");
+  // the desk's list: the roster's reasons are the configuration's, never NO_SIWES_COURSE; a student who paid is "Paid, not registered" as ever
+  // (C6/D3: no row state of a programme that has left — the roster carries nobody who only paid, and the detail speaks for those it lists)
+  const roster = ["NOT_SIWES_LEVEL", "NOT_CONFIGURED", "NO_COURSE"];
+  assert.deepEqual(rowState({ paid: true, registered: false, eligible: false, reasons: roster }), ["Paid, not registered", "warn"]);
+  assert.deepEqual(rowState({ paid: true, registered: false, eligible: false, reasons: [...roster, "NO_SIWES_COURSE"] }), ["Paid, not registered", "warn"]);
+  assert.deepEqual(rowState({ paid: true, registered: false, eligible: true, reasons: [] }), ["Paid, not registered", "warn"]);
+  assert.deepEqual(rowState({ paid: true, registered: false }), ["Paid, not registered", "warn"]);
+  assert.deepEqual(rowState({ paid: true, registered: true, eligible: false, reasons: ["NO_SIWES_COURSE"] }), ["Registered", "ok"]);
+  assert.deepEqual(rowState({ paid: false, registered: false, eligible: false, reasons: ["NO_SIWES_COURSE"] }), ["Not eligible: No SIWES course at the level", "grey"]);
+  for (const r of [{ paid: true, registered: false, eligible: false, reasons: [...roster, "NO_SIWES_COURSE"] }, { paid: false, registered: false, eligible: false, reasons: roster }]) {
+    assert.doesNotMatch(rowState(r)[0], /no SIWES course now/i);
+  }
+});
+
+test("V812: the desk's detail of a student who is not eligible, in the Academic Office's voice — what stands is said, never the student's sentence over a registration that is kept", () => {
+  const REG = { id: "r1", status: "APPROVED", at: "2026-11-25", courseCode: "ZZR 416" };
+  // paid, registered nothing: the office's version of the page's words
+  assert.deepEqual(siwesDetailNote(LEFT), { kind: "info", title: "No SIWES fee is asked of this student any more", words: LEFT_OFFICE_WORDS });
+  // registered and paid: the registration stands (D1: it was a red "Why not eligible" in the student's voice)
+  const both = siwesDetailNote({ ...LEFT, registration: REG });
+  assert.deepEqual(both, { kind: "info", title: "No SIWES fee is asked of this student any more",
+    words: "The programme carries no SIWES course now, so no SIWES fee is asked of the student any more. The student's SIWES registration and the SIWES fee paid stand: nothing here undoes them." });
+  // registered, nothing paid on the SIWES fee
+  assert.deepEqual(siwesDetailNote({ ...LEFT, registration: REG, paid: null }), { kind: "info", title: "No SIWES fee is asked of this student any more",
+    words: "The programme carries no SIWES course now, so no SIWES fee is asked of the student any more. The student's SIWES registration stands: nothing here undoes it." });
+  // a registration undone (dropped) and a payment kept
+  assert.deepEqual(siwesDetailNote({ ...LEFT, registration: { ...REG, status: "DROPPED" } }), { kind: "info", title: "No SIWES fee is asked of this student any more",
+    words: "The programme carries no SIWES course now, so no SIWES fee is asked of the student any more. The SIWES fee paid is kept." });
+  // neither paid nor registered: no SIWES course at their level; the office may include a student a session behind
+  assert.deepEqual(siwesDetailNote({ ...LEFT, paid: null }), { kind: "info", title: "No SIWES fee is asked of this student",
+    words: "The programme carries no SIWES course at the student's level, so no SIWES fee is asked of the student. "
+      + "A student whose SIWES course lies below their level (after a deferment or a step down) can be included for it by the Academic Office." });
+  // a registration stands and the student is not eligible for another reason: the registration is said, then what eligibility reads
+  assert.deepEqual(siwesDetailNote({ ...LEFT, registration: REG, paid: null, reasons: ["NOT_IN_STUDY"] }), { kind: "info", title: "The student's SIWES registration stands",
+    words: "The student's SIWES registration stands: nothing here undoes it. Eligibility now reads: Not in study." });
+  assert.equal(siwesDetailNote({ ...LEFT, registration: REG, paid: null, reasons: [] })?.words, "The student's SIWES registration stands: nothing here undoes it.");
+  // any other reason, and nothing standing: the red note of the reasons, as before
+  assert.deepEqual(siwesDetailNote({ ...LEFT, paid: null, reasons: ["NOT_CONFIGURED"] }), { kind: "bad", title: "Why not eligible", words: "Your programme is not among those taking SIWES this session." });
+  // eligible, no reasons, no answer: no note
+  assert.equal(siwesDetailNote({ ...LEFT, eligible: true, reasons: [] }), null);
+  assert.equal(siwesDetailNote({ ...LEFT, paid: null, reasons: [] }), null);
+  assert.equal(siwesDetailNote(null), null);
+  assert.equal(siwesDetailNote(undefined), null);
+  // never the student's own sentence where the office reads, never a code
+  for (const d of [LEFT, { ...LEFT, registration: REG }, { ...LEFT, registration: REG, paid: null }, { ...LEFT, paid: null }, { ...LEFT, registration: REG, paid: null, reasons: ["NOT_IN_STUDY"] }]) {
+    const note = siwesDetailNote(d)!;
+    assert.equal(note.kind, "info");
+    assert.doesNotMatch(`${note.title} ${note.words}`, /\byou\b|\byour\b|ask the Academic Office to include you|[A-Z]{2,}_[A-Z]/i);
+  }
+});
+
+// what registration.siwes_end_programme answers for a made-up programme (C97761, 400 Level, set for BMAS and read for CCMAS) with a second SIWES course by title
+const END_RAD: SiwesEndCourse = { code: "ZZR 416", title: "Clinical Posting/SIWES", units: 4, curricula: ["BMAS"], marked: true, atDesk: true, sharedWith: [], refusal: null };
+const END_CLINICAL: SiwesEndCourse = { code: "ZZR 474 CCMAS", title: "Clinical Practice", units: 6, curricula: [], marked: true, atDesk: false, sharedWith: [], refusal: null };
+const END_SHARED: SiwesEndCourse = { code: "ZZR 499", title: "Industrial Training", units: 3, curricula: [], marked: true, atDesk: false, sharedWith: ["C97762", "C97763"], refusal: "SIWES_COURSE_SHARED" };
+const END_USED: SiwesEndCourse = { code: "ZZR 498", title: "Attachment", units: 6, curricula: [], marked: true, atDesk: false, sharedWith: [], refusal: "SIWES_COURSE_IN_USE" };
+// a shared course that is another programme's desk course, that programme keeping another SIWES course and having students who stand
+const END_SHARED_USED: SiwesEndCourse = { code: "ZZR 497", title: "Clinical Attachment", units: 6, curricula: [], marked: true, atDesk: false, sharedWith: ["C97764"], refusal: "SIWES_COURSE_SHARED" };
+const END_SHARED_USED_REFUSED: SiwesEndCourse = { ...END_SHARED_USED, refusal: "SIWES_COURSE_SHARED_IN_USE" };
+const END_SHARED_USED_REFUSAL = { code: "SIWES_COURSE_SHARED_IN_USE", course: "ZZR 497", programme: "C97764", message: "C97764 has ZZR 497 as its SIWES course and keeps another SIWES course" };
+const NO_PICKS: SiwesEndPicks = { off: [], shared: [], inUse: [] };
+const END_NAMES = { C97762: "B.Sc. Made-up Imaging", C97763: "B.Sc. Made-up Therapy", C97764: "B.Sc. Made-up Nursing" };
+
+test("V812: the reason End SIWES asks for is ten characters or more, said before it is sent", () => {
+  assert.equal(END_REASON_MIN, 10);
+  assert.equal(endReasonProblem(""), "Say why the programme leaves SIWES, in ten characters or more.");
+  assert.equal(endReasonProblem(null), "Say why the programme leaves SIWES, in ten characters or more.");
+  assert.equal(endReasonProblem("too short"), "Say why the programme leaves SIWES, in ten characters or more.");
+  assert.equal(endReasonProblem("   nine chr   "), "Say why the programme leaves SIWES, in ten characters or more.");
+  assert.equal(endReasonProblem("1234567890"), null);
+  assert.equal(endReasonProblem("  free registration, as for the other posting  "), null);
+  assert.equal(endReasonProblem("x".repeat(END_REASON_MAX)), null);
+  assert.equal(endReasonProblem("x".repeat(END_REASON_MAX + 1)), `Keep the reason to ${END_REASON_MAX} characters.`);
+  // the audit reason of the act is cut at 500 after its own prefix: the dialog's limit leaves room for it
+  assert.ok(END_REASON_MAX + "SIWES ended for C97761: ".length <= 500);
+});
+
+test("V812: each course of the act is told by where it stands: taken, unticked, shared (not taken unless allowed), shared and in use, or in use (never)", () => {
+  assert.equal(endCourseState(END_RAD, NO_PICKS), "TAKEN");
+  assert.equal(endCourseState(END_RAD, { ...NO_PICKS, off: ["ZZR 416"] }), "OFF");
+  assert.equal(endCourseState(END_SHARED, NO_PICKS), "SHARED");
+  assert.equal(endCourseState(END_SHARED, { ...NO_PICKS, shared: ["ZZR 499"] }), "TAKEN");
+  assert.equal(endCourseState(END_SHARED, { off: ["ZZR 499"], shared: ["ZZR 499"], inUse: [] }), "OFF");
+  assert.equal(endCourseState(END_USED, NO_PICKS), "IN_USE");
+  assert.equal(endCourseState(END_USED, { off: [], shared: ["ZZR 498"], inUse: [] }), "IN_USE");
+  // a shared course the next read finds in use (the answer names it) is not taken, allowed or not
+  assert.equal(endCourseState({ ...END_SHARED, refusal: null }, { off: [], shared: ["ZZR 499"], inUse: ["ZZR 499"] }), "IN_USE");
+  // B2: allowed, and another programme's desk course with students standing: never taken — by the answer's refusal, or by what was learned of it
+  assert.equal(endCourseState(END_SHARED_USED_REFUSED, { ...NO_PICKS, shared: ["ZZR 497"] }), "SHARED_IN_USE");
+  assert.equal(endCourseState(END_SHARED_USED, { off: [], shared: ["ZZR 497"], inUse: [], sharedInUse: ["ZZR 497"] }), "SHARED_IN_USE");
+  assert.equal(endCourseState(END_SHARED_USED, { off: [], shared: [], inUse: [], sharedInUse: ["ZZR 497"] }), "SHARED_IN_USE");
+  assert.equal(endCourseState(END_SHARED_USED, { off: ["ZZR 497"], shared: ["ZZR 497"], inUse: [], sharedInUse: ["ZZR 497"] }), "SHARED_IN_USE");
+  assert.equal(endCourseState(END_SHARED_USED, { off: [], shared: ["ZZR 497"], inUse: [], sharedInUse: ["ZZR 499"] }), "TAKEN");
+  assert.equal(endCourseState(END_SHARED_USED, { off: [], shared: ["ZZR 497"], inUse: [] }), "TAKEN");
+  assert.deepEqual(endInUseCodes({ programme: "C97761", courses: [END_RAD, END_USED] }, { programme: "C97761", courses: [{ ...END_SHARED, refusal: "SIWES_COURSE_IN_USE" }, END_USED] }, null, undefined),
+    ["ZZR 498", "ZZR 499"]);
+  assert.deepEqual(endInUseCodes(null), []);
+  // what is sent: the courses taken, in the answer's order
+  const all = [END_RAD, END_CLINICAL, END_SHARED, END_USED, END_SHARED_USED];
+  assert.deepEqual(endCoursesToSend(all, NO_PICKS), ["ZZR 416", "ZZR 474 CCMAS"]);
+  assert.deepEqual(endCoursesToSend(all, { off: ["ZZR 474 CCMAS"], shared: [], inUse: [] }), ["ZZR 416"]);
+  assert.deepEqual(endCoursesToSend(all, { off: [], shared: ["ZZR 499"], inUse: [] }), ["ZZR 416", "ZZR 474 CCMAS", "ZZR 499"]);
+  assert.deepEqual(endCoursesToSend(all, { off: [], shared: ["ZZR 499", "ZZR 497"], inUse: [], sharedInUse: ["ZZR 497"] }), ["ZZR 416", "ZZR 474 CCMAS", "ZZR 499"]);
+  assert.deepEqual(endCoursesToSend(all, { off: ["ZZR 416", "ZZR 474 CCMAS"], shared: [], inUse: [] }), []);
+  assert.deepEqual(endCoursesToSend(null, NO_PICKS), []);
+  // a shared course is allowed only where it is taken: the act's own switch follows the ticks
+  assert.equal(endSharedOk(all, NO_PICKS), false);
+  assert.equal(endSharedOk(all, { off: [], shared: ["ZZR 499"], inUse: [] }), true);
+  assert.equal(endSharedOk(all, { off: ["ZZR 499"], shared: ["ZZR 499"], inUse: [] }), false);
+  assert.equal(endSharedOk([END_RAD], { off: [], shared: ["ZZR 499"], inUse: [] }), false);
+  assert.equal(endSharedOk([END_SHARED_USED], { off: [], shared: ["ZZR 497"], inUse: [], sharedInUse: ["ZZR 497"] }), false);
+  assert.equal(endSharedOk(null, NO_PICKS), false);
+  // the choice a read answers
+  assert.equal(endSelectionKey(["ZZR 416"], false), '["ZZR 416"]|false');
+  assert.notEqual(endSelectionKey(["ZZR 416"], false), endSelectionKey(["ZZR 416"], true));
+  assert.notEqual(endSelectionKey([], false), endSelectionKey(["ZZR 416"], false));
+});
+
+test("V812: a refusal found only under the choice that asks for it is kept, so the dialog settles instead of asking for ever", () => {
+  // the first read (shared not allowed) says SHARED; the officer allows it; the read that asks for it says SHARED_IN_USE; the read of the
+  // choice that follows (the course no longer asked, shared not allowed) carries no courses — what was learned stays
+  const twoCourses = [END_RAD, END_SHARED_USED];
+  const first: SiwesEnd = { programme: "C97761", courses: twoCourses, refusals: [{ code: "SIWES_COURSE_SHARED", course: "ZZR 497", message: "x" }] };
+  let learned = endLearn(END_LEARNED_NONE, first);
+  assert.equal(learned, END_LEARNED_NONE);   // nothing to learn: the same object, so no render
+  const picks = (): SiwesEndPicks => ({ off: [], shared: ["ZZR 497"], inUse: learned.inUse, sharedInUse: learned.sharedInUse });
+  assert.deepEqual(endCoursesToSend(twoCourses, picks()), ["ZZR 416", "ZZR 497"]);
+  assert.equal(endSharedOk(twoCourses, picks()), true);
+  const asked: SiwesEnd = { programme: "C97761", courses: [END_RAD, END_SHARED_USED_REFUSED], refusals: [END_SHARED_USED_REFUSAL] };
+  learned = endLearn(learned, asked);
+  assert.deepEqual(learned, { inUse: [], sharedInUse: ["ZZR 497"], refusals: [END_SHARED_USED_REFUSAL] });
+  assert.deepEqual(endCoursesToSend(twoCourses, picks()), ["ZZR 416"]);
+  assert.equal(endSharedOk(twoCourses, picks()), false);
+  assert.equal(endCourseState(twoCourses[1], picks()), "SHARED_IN_USE");
+  // the next read (nothing shared asked) lists none of it; the choice is unchanged, and so is what is known
+  const next: SiwesEnd = { programme: "C97761", courses: [END_RAD], refusals: [] };
+  const again = endLearn(learned, next, null, undefined);
+  assert.equal(again, learned);
+  assert.deepEqual(endCoursesToSend(twoCourses, picks()), ["ZZR 416"]);
+  assert.equal(endCourseState(twoCourses[1], picks()), "SHARED_IN_USE");
+  // a course in use is kept the same way
+  const used = endLearn(END_LEARNED_NONE, { programme: "C97761", courses: [END_USED, END_RAD] });
+  assert.deepEqual(used, { inUse: ["ZZR 498"], sharedInUse: [], refusals: [] });
+  assert.equal(endLearn(used, { programme: "C97761", courses: [END_USED] }), used);
+  // an answer's entry seen twice is kept once
+  assert.equal(endLearn(learned, asked).refusals.length, 1);
+});
+
+test("V812: the call is the reading first (no course named) and then the same call applied with the courses chosen", () => {
+  assert.deepEqual(endBody("C97761", "", false, null, false), { programmeCode: "C97761", reason: "", apply: false, courses: null, sharedOk: false });
+  assert.deepEqual(endBody("C97761", "  free registration, as before  ", true, ["ZZR 416", "ZZR 474 CCMAS"], false),
+    { programmeCode: "C97761", reason: "free registration, as before", apply: true, courses: ["ZZR 416", "ZZR 474 CCMAS"], sharedOk: false });
+  // none chosen is an empty list, never null (null names every course the programme carries)
+  assert.deepEqual(endBody("C97761", "reason of ten or more", true, [], true).courses, []);
+});
+
+test("V812: what the dialog says of each course and of the programmes that also carry it — in the officer's words, never a code", () => {
+  assert.equal(endCourseWords(END_RAD), "ZZR 416 — Clinical Posting/SIWES (4 units)");
+  assert.equal(endCourseWords({ code: "ZZR 417", title: null, units: 1 }), "ZZR 417 (1 unit)");
+  assert.equal(endCourseWords({ code: "ZZR 417" }), "ZZR 417");
+  // a separate course under a code is told apart by its curriculum
+  assert.equal(endCourseWords(END_CLINICAL), "ZZR 474 — Clinical Practice (CCMAS) (6 units)");
+  assert.equal(endCourseDetail(END_RAD), "set here for BMAS");
+  assert.equal(endCourseDetail({ ...END_RAD, curricula: ["BMAS", "CCMAS"] }), "set here for BMAS, CCMAS");
+  assert.equal(endCourseDetail({ ...END_RAD, curricula: [] }), "set here");
+  assert.equal(endCourseDetail(END_CLINICAL), "a SIWES course the programme carries");
+  assert.equal(endCourseDetail({ ...END_RAD, marked: false }), "set here for BMAS; not on the SIWES courses");
+  assert.equal(endCourseDetail({}), "a SIWES course the programme carries");
+  // a shared course (D0/B1/C2/A0/E1): every other programme that carries it, on this desk or not — "carried", never "which still take part in SIWES"
+  const tail = " Taking it off the SIWES courses stops charging their students the SIWES fee for it too. A programme it leaves with no SIWES course leaves its SIWES sessions too.";
+  assert.equal(endSharedWords(END_SHARED, END_NAMES), `ZZR 499 is also carried by B.Sc. Made-up Imaging (C97762) and B.Sc. Made-up Therapy (C97763).${tail}`);
+  assert.equal(endSharedWords({ code: "ZZR 499", sharedWith: ["C97762"] }, {}), `ZZR 499 is also carried by C97762.${tail}`);
+  assert.equal(endSharedWords({ code: "ZZR 499 BMAS", sharedWith: ["C97762", "C97763", "C97764"] }, {}), `ZZR 499 is also carried by C97762, C97763 and C97764.${tail}`);
+  const many = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"];
+  assert.equal(endProgrammesWords(many), "C1, C2, C3, C4, C5, C6 and 2 other programmes");
+  assert.equal(endProgrammesWords(many.slice(0, 7), { C7: "B.Sc. Seven" }), "C1, C2, C3, C4, C5, C6 and 1 other programme");
+  assert.equal(endProgrammesWords(many.slice(0, 6), { C6: "B.Sc. Six" }), "C1, C2, C3, C4, C5 and B.Sc. Six (C6)");
+  assert.equal(endProgrammesWords(many, {}, 2), "C1, C2 and 6 other programmes");
+  assert.equal(endProgrammesWords([], {}), "");
+  assert.equal(endProgrammesWords(null), "");
+  for (const w of [endSharedWords(END_SHARED, END_NAMES), endSharedWords({ code: "ZZR 499", sharedWith: many }, {})]) assert.doesNotMatch(w, /still take|takes part in SIWES|take part in SIWES/);
+  assert.equal(END_SHARED_TICK, "It may stop being charged for those programmes too");
+  assert.equal(endInUseWords(END_USED), "ZZR 498 stays a SIWES course for now: students are registered in the attachment semester it makes. They finish the semester first, and then it can be taken off.");
+  // B2: allowed, and another programme's SIWES course with students standing: the programme named, and the way out
+  assert.equal(endSharedInUseWords(END_SHARED_USED, [END_SHARED_USED_REFUSAL], END_NAMES),
+    "ZZR 497 is set on this desk as the SIWES course of B.Sc. Made-up Nursing (C97764), which keeps another SIWES course, and some of its students have paid or registered. "
+    + "It stays a SIWES course for now: set its SIWES course to its other SIWES course first (Set course, on its row of this desk), then press End SIWES here again.");
+  // a programme the desk does not name is named by its code; several programmes, in the plural
+  assert.match(endSharedInUseWords(END_SHARED_USED, [END_SHARED_USED_REFUSAL], {}), /^ZZR 497 is set on this desk as the SIWES course of C97764, which keeps another/);
+  // B4: a refusal lists every desk course of its programme that the act would have cleared (`courses`): it is the answer for each, so two programmes named for one course
+  const NURSING_BOTH = { ...END_SHARED_USED_REFUSAL, course: "ZZR 496", courses: ["ZZR 496", "ZZR 497"] };
+  assert.equal(endSharedInUseWords({ code: "ZZR 497" }, [END_SHARED_USED_REFUSAL, { ...END_SHARED_USED_REFUSAL, course: "ZZR 496", courses: ["ZZR 496", "ZZR 497"], programme: "C97765" }], { C97764: "B.Sc. Made-up Nursing" }),
+    "ZZR 497 is set on this desk as the SIWES course of B.Sc. Made-up Nursing (C97764) and C97765, which keep another SIWES course, and some of their students have paid or registered. "
+    + "It stays a SIWES course for now: set their SIWES courses to their other SIWES courses first (Set course, on each row of this desk), then press End SIWES here again.");
+  // the entry names its first course in `course` and all of them in `courses`: the other courses it covers are reached through the list, whatever carries them
+  assert.match(endSharedInUseWords({ code: "ZZR 497" }, [NURSING_BOTH], END_NAMES), /SIWES course of B\.Sc\. Made-up Nursing \(C97764\), which keeps/);
+  assert.match(endSharedInUseWords({ code: "ZZR 496" }, [NURSING_BOTH], END_NAMES), /SIWES course of B\.Sc\. Made-up Nursing \(C97764\), which keeps/);
+  // a programme that merely carries the course is not named for it by a refusal that is another course's (a refusal that does not list the course)
+  assert.match(endSharedInUseWords({ code: "ZZR 496" }, [END_SHARED_USED_REFUSAL], END_NAMES), /SIWES course of another programme, which keeps/);
+  const TWO_PROGRAMMES = [
+    { code: "SIWES_COURSE_SHARED_IN_USE", course: "ZZR 474", courses: ["ZZR 474"], programme: "C97764", message: "x" },
+    { code: "SIWES_COURSE_SHARED_IN_USE", course: "ZZR 475", courses: ["ZZR 475"], programme: "C97765", message: "x" },
+  ];
+  // 474 and 475 are both carried by both programmes (the courses of the answer say so), but each is the desk course of one: each is named for its own course alone
+  const C474: SiwesEndCourse = { code: "ZZR 474", sharedWith: ["C97764", "C97765"] };
+  const C475: SiwesEndCourse = { code: "ZZR 475", sharedWith: ["C97765"] };
+  assert.match(endSharedInUseWords(C474, TWO_PROGRAMMES, END_NAMES), /SIWES course of B\.Sc\. Made-up Nursing \(C97764\), which keeps/);
+  assert.doesNotMatch(endSharedInUseWords(C474, TWO_PROGRAMMES, END_NAMES), /C97765/);
+  assert.match(endSharedInUseWords(C475, TWO_PROGRAMMES, END_NAMES), /SIWES course of C97765, which keeps/);
+  assert.match(endSharedInUseWords({ code: "ZZR 474" }, TWO_PROGRAMMES, END_NAMES), /SIWES course of B\.Sc\. Made-up Nursing \(C97764\), which keeps/);
+  assert.match(endSharedInUseWords({ code: "ZZR 475" }, TWO_PROGRAMMES, END_NAMES), /SIWES course of C97765, which keeps/);
+  assert.doesNotMatch(endSharedInUseWords({ code: "ZZR 474" }, TWO_PROGRAMMES, END_NAMES), /C97765/);
+  assert.doesNotMatch(endSharedInUseWords({ code: "ZZR 475" }, TWO_PROGRAMMES, END_NAMES), /C97764/);
+  // an answer without `courses` names the one course its refusal carries, and an empty list is no list
+  assert.match(endSharedInUseWords({ code: "ZZR 474" }, [{ ...TWO_PROGRAMMES[0], courses: null }, { ...TWO_PROGRAMMES[1], courses: [] }], END_NAMES), /SIWES course of B\.Sc\. Made-up Nursing \(C97764\), which keeps/);
+  assert.match(endSharedInUseWords({ code: "ZZR 475" }, [{ ...TWO_PROGRAMMES[0], courses: null }, { ...TWO_PROGRAMMES[1], courses: [] }], END_NAMES), /SIWES course of C97765, which keeps/);
+  // another programme's refusal that is not this course's, and refusals of another kind, are not named
+  assert.match(endSharedInUseWords({ code: "ZZR 495" }, [END_SHARED_USED_REFUSAL, { code: "SIWES_COURSE_SHARED", course: "ZZR 495", programme: "C97771" }], END_NAMES),
+    /SIWES course of another programme, which keeps another SIWES course, and some of its students/);
+  assert.match(endSharedInUseWords(END_SHARED_USED, null, END_NAMES), /SIWES course of another programme, which keeps/);
+  // the sessions it leaves
+  assert.equal(endSessionsWords(["2025/2026"]), "The programme leaves SIWES in 2025/2026. A session already closed keeps its record.");
+  assert.equal(endSessionsWords(["2025/2026", "2026/2027"]), "The programme leaves SIWES in 2025/2026 and 2026/2027. A session already closed keeps its record.");
+  assert.equal(endSessionsWords(["2025/2026", "2026/2027", "2027/2028"]), "The programme leaves SIWES in 2025/2026, 2026/2027 and 2027/2028. A session already closed keeps its record.");
+  for (const none of [[], null, undefined]) assert.equal(endSessionsWords(none), "The programme takes part in no planned or current session, so there is none to leave.");
+});
+
+test("V812: who stands, in lines that follow the facts — over every session, whether or not the programme is in one", () => {
+  // the owner's words: their payment and registration stand, the held are not asked, the open references can no longer be paid, the Bursary may refund
+  assert.deepEqual(endFactsWords({ paidOrRegistered: 12, siwesPageRegistrations: 5, standingOnTheFee: 4, heldUnpaid: 3, openReferences: 2 }), [
+    "12 students have paid or registered: their payment and registration stand.",
+    "Of them, 5 registered on the SIWES page and 4 have a SIWES course registered on Course Registration.",
+    "3 students hold the course unpaid and will not be asked to pay.",
+    "2 students have an open SIWES payment reference that can no longer be paid.",
+    "The Bursary may refund a payment while no registration stands on it.",
+  ]);
+  assert.deepEqual(endFactsWords({ paidOrRegistered: 1, siwesPageRegistrations: 1, heldUnpaid: 1, openReferences: 1 }), [
+    "1 student has paid or registered: their payment and registration stand.",
+    "Of them, 1 registered on the SIWES page.",
+    "1 student holds the course unpaid and will not be asked to pay.",
+    "1 student has an open SIWES payment reference that can no longer be paid.",
+    "The Bursary may refund a payment while no registration stands on it.",
+  ]);
+  assert.equal(endFactsWords({ paidOrRegistered: 3, standingOnTheFee: 1 })[1], "Of them, 1 has a SIWES course registered on Course Registration.");
+  // paid and registered with nothing of the two apart: no "of them" line
+  assert.deepEqual(endFactsWords({ paidOrRegistered: 3 }), ["3 students have paid or registered: their payment and registration stand.", "The Bursary may refund a payment while no registration stands on it."]);
+  // D4: the programme in no session, but students stand on the fee: never "No student has paid or registered", whatever count carries them
+  for (const f of [{ paidOrRegistered: 0, standingOnTheFee: 1 }, { paidOrRegistered: 0, siwesPageRegistrations: 1 }, { standingOnTheFee: "2" }, { paidOrRegistered: 1, standingOnTheFee: 1 }]) {
+    const lines = endFactsWords(f);
+    assert.doesNotMatch(lines.join(" "), /No student has paid or registered/);
+    assert.match(lines[0], /^\d+ students? ha(s|ve) paid or registered: their payment and registration stand\.$/);
+  }
+  assert.equal(endFactsWords({ paidOrRegistered: 0, standingOnTheFee: 4 })[0], "4 students have paid or registered: their payment and registration stand.");
+  assert.equal(endFactsWords({ paidOrRegistered: 2, siwesPageRegistrations: 3 })[0], "3 students have paid or registered: their payment and registration stand.");
+  // counts may arrive as text; none paid says so and promises no refund
+  assert.deepEqual(endFactsWords({ paidOrRegistered: "76" })[0], "76 students have paid or registered: their payment and registration stand.");
+  for (const f of [{}, null, undefined, { paidOrRegistered: 0, heldUnpaid: 0, openReferences: 0 }]) assert.deepEqual(endFactsWords(f), ["No student has paid or registered."]);
+  // students held on the course unpaid with nobody paid: said after "No student has paid or registered"
+  assert.deepEqual(endFactsWords({ heldUnpaid: 2 }), ["No student has paid or registered.", "2 students hold the course unpaid and will not be asked to pay."]);
+  assert.doesNotMatch(endFactsWords({ paidOrRegistered: 5 }).join(" "), /on request/);
+});
+
+test("V812: what changes for its students — only the courses taken off stop being charged, the courses left are charged as before", () => {
+  // D2: a course taken off
+  assert.deepEqual(endConsequence(["ZZR 416", "ZZR 474 CCMAS"], []), { title: "From now on",
+    words: "Its students register ZZR 416 and ZZR 474 like any other courses, with no SIWES fee, and are no longer held to the SIWES course alone." });
+  assert.deepEqual(endConsequence(["ZZR 416"], ["ZZR 499"]), { title: "From now on",
+    words: "Its students register ZZR 416 like any other course, with no SIWES fee, and are no longer held to the SIWES course alone. ZZR 499 stays a SIWES course and is charged as before." });
+  assert.equal(endConsequence(["ZZR 416"], ["ZZR 499", "ZZR 498"]).words,
+    "Its students register ZZR 416 like any other course, with no SIWES fee, and are no longer held to the SIWES course alone. ZZR 499 and ZZR 498 stay SIWES courses and are charged as before.");
+  // a split by curriculum is one shown code
+  assert.match(endConsequence(["ZZR 474 CCMAS", "ZZR 474 BMAS"], []).words, /^Its students register ZZR 474 like any other course, with no SIWES fee,/);
+  // none taken off: the "no SIWES fee" sentence is not said; the courses left are charged as before
+  assert.deepEqual(endConsequence([], ["ZZR 499"]), { title: "Charging stays as before", words: "ZZR 499 stays a SIWES course, so its students pay the SIWES fee for it as before." });
+  assert.deepEqual(endConsequence([], ["ZZR 499", "ZZR 498"]), { title: "Charging stays as before", words: "ZZR 499 and ZZR 498 stay SIWES courses, so its students pay the SIWES fee for them as before." });
+  assert.deepEqual(endConsequence(null, ["ZZR 499"]).title, "Charging stays as before");
+  for (const c of [endConsequence([], ["ZZR 499"]), endConsequence([], ["ZZR 499", "ZZR 498"]), endConsequence([], []), endConsequence(null, null)]) {
+    assert.doesNotMatch(`${c.title} ${c.words}`, /no SIWES fee|From now on|any other course/);
+    assert.match(c.words, /as before\.$/);
+  }
+  // no course at all: nothing changes in what its students pay
+  assert.deepEqual(endConsequence([], []), { title: "Charging stays as before",
+    words: "The programme carries no SIWES course to take off, so nothing changes in what its students pay: a SIWES course they register is charged as before." });
+});
+
+test("V812: the sentences the dialog carries, and the programme with no course to take off or nothing to end", () => {
+  assert.match(END_WHAT, /^End SIWES takes the programme out of every planned and current session, clears its SIWES course on this desk, and takes its SIWES courses off the SIWES courses\. /);
+  assert.match(END_WHAT, /What stands is kept: no payment, SIWES registration or course on a registration is touched, and a closed session keeps its record\.$/);
+  assert.equal(END_NO_COURSE, "No course is taken off the SIWES courses: the programme leaves its sessions and its place on this desk, and its courses stay SIWES courses.");
+  assert.equal(endNothingWords("B.Sc. Made-up Radiography"), "Nothing to end: B.Sc. Made-up Radiography takes part in no planned or current session and carries no SIWES course.");
+  assert.equal(endNothingWords(null), "Nothing to end: the programme takes part in no planned or current session and carries no SIWES course.");
+  // E6/E5: not "nothing", and no course listed: with a session, its place in the sessions and on the desk ends; with none, the desk place that names an ended course is cleared
+  assert.equal(endNoCourseWords(["2025/2026"]), "The programme carries no SIWES course: only its place in the sessions and on this desk ends.");
+  for (const none of [[], null, undefined]) {
+    assert.equal(endNoCourseWords(none), "The programme takes part in no planned or current session and carries no SIWES course, but a SIWES course set for it on this desk names a course that has ended: End SIWES clears it.");
+  }
+  // no code of the database's, no database word
+  const said = [
+    endCourseWords(END_RAD), endCourseDetail(END_RAD), endSharedWords(END_SHARED, END_NAMES), endInUseWords(END_USED), endSharedInUseWords(END_SHARED_USED, [END_SHARED_USED_REFUSAL], END_NAMES),
+    endSharedInUseWords(END_SHARED_USED, null), endSessionsWords(["2025/2026"]), END_SHARED_TICK, endNoCourseWords([]), endNoCourseWords(["2025/2026"]),
+    ...endFactsWords({ paidOrRegistered: 12, siwesPageRegistrations: 5, standingOnTheFee: 4, heldUnpaid: 3, openReferences: 2 }),
+    ...[endConsequence(["ZZR 416"], ["ZZR 499"]), endConsequence([], ["ZZR 499"]), endConsequence([], [])].flatMap((c) => [c.title, c.words]),
+    END_WHAT, END_NO_COURSE, endNothingWords("B.Sc. Made-up"), endReasonProblem("") ?? "", endDoneWords({ applied: true, name: "B.Sc. Made-up", sessions: ["2025/2026"], courses: [END_RAD] }).words,
+    endDoneWords({ applied: true, name: "B.Sc. Made-up", sessions: [], courses: [] }).words, endDoneWords({ applied: false, name: "B.Sc. Made-up", courses: [END_SHARED] }).words,
+  ];
+  for (const w of said) assert.doesNotMatch(w, /SIWES_[A-Z_]+|[A-Z]{2,}_[A-Z]|industrial_training|siwes_|registration\.|\bapply\b|\bjson\b|\bnull\b|undefined|\bRPC\b|\bSQL\b|\bdesk row\b/);
+  // the new refusal's code is never shown, whatever the answer carries
+  const shown = [endSharedInUseWords(END_SHARED_USED_REFUSED, [END_SHARED_USED_REFUSAL], END_NAMES), endSharedInUseWords(END_SHARED_USED_REFUSED, [{ ...END_SHARED_USED_REFUSAL, message: "SIWES_COURSE_SHARED_IN_USE: x" }], {})];
+  for (const w of shown) assert.doesNotMatch(w, /SIWES_COURSE_SHARED_IN_USE|SHARED_IN_USE|_IN_USE/);
+});
+
+test("V812: what is said when the programme has left, or that there was nothing to end", () => {
+  const done: SiwesEnd = { programme: "C97761", name: "B.Sc. Made-up Radiography", apply: true, applied: true, nothing: false, sessions: ["2025/2026"], courses: [END_RAD, END_CLINICAL], refusals: [] };
+  assert.deepEqual(endDoneWords(done), { tone: "ok",
+    words: "B.Sc. Made-up Radiography has left SIWES in 2025/2026; ZZR 416 and ZZR 474 are no longer SIWES courses. Every payment and registration that stands is kept." });
+  assert.equal(endDoneWords({ ...done, courses: [END_RAD] }).words,
+    "B.Sc. Made-up Radiography has left SIWES in 2025/2026; ZZR 416 is no longer a SIWES course. Every payment and registration that stands is kept.");
+  // no session to leave, or no course taken: only what was done is said
+  assert.equal(endDoneWords({ ...done, sessions: [] }).words,
+    "B.Sc. Made-up Radiography has left SIWES; ZZR 416 and ZZR 474 are no longer SIWES courses. Every payment and registration that stands is kept.");
+  assert.equal(endDoneWords({ ...done, courses: [] }).words, "B.Sc. Made-up Radiography has left SIWES in 2025/2026. Every payment and registration that stands is kept.");
+  // E6: no session and no course — its place on the desk, set for a course that has ended, was all there was
+  assert.deepEqual(endDoneWords({ ...done, sessions: [], courses: [] }),
+    { tone: "ok", words: "B.Sc. Made-up Radiography has left SIWES; its SIWES course set on this desk is cleared. Every payment and registration that stands is kept." });
+  // a course the answer still refuses is not said to be off
+  assert.equal(endDoneWords({ ...done, courses: [END_RAD, END_USED] }).words,
+    "B.Sc. Made-up Radiography has left SIWES in 2025/2026; ZZR 416 is no longer a SIWES course. Every payment and registration that stands is kept.");
+  // the programme's code where the answer has no name
+  assert.match(endDoneWords({ ...done, name: null }).words, /^C97761 has left SIWES in 2025\/2026/);
+  // nothing applied: said, never "has left"
+  assert.deepEqual(endDoneWords({ ...done, applied: false, nothing: true, sessions: [], courses: [] }),
+    { tone: "info", words: "Nothing to end: B.Sc. Made-up Radiography takes part in no planned or current session and carries no SIWES course." });
+  // nothing written while courses stay (the dialog passes the courses it listed): never "carries no SIWES course"
+  assert.deepEqual(endDoneWords({ ...done, applied: false, nothing: true, sessions: [], courses: [END_SHARED] }),
+    { tone: "info", words: "Nothing was ended: B.Sc. Made-up Radiography takes part in no planned or current session, and its SIWES courses stay SIWES courses." });
+  assert.equal(endDoneWords(null).tone, "info");
+  assert.equal(endDoneWords(undefined).words, "Nothing to end: the programme takes part in no planned or current session and carries no SIWES course.");
+});
+
+// ── V812, the review of the end dialog: what the database judges of a course depends on the courses of the same call ──────────────
+
+// B.Sc. Made-up A (C97780, the programme ended) carries ZZB 416 (its own) and ZZB 474 and ZZB 479, both also carried by C97781 (B.Sc. Made-up B): 474 is
+// B's SIWES course on this desk, B keeps 479 beside it, and students of B have paid — so 474 is refused (SIWES_COURSE_SHARED_IN_USE) in a call that
+// does not take 479 with it, and accepted in one that does (registration.siwes_end_programme judges "B keeps another SIWES course" against the call's courses)
+const ZB_416: SiwesEndCourse = { code: "ZZB 416", title: "Clinical Posting", units: 4, curricula: [], marked: true, atDesk: true, sharedWith: [], refusal: null };
+const ZB_474: SiwesEndCourse = { code: "ZZB 474", title: "Clinical Practice I", units: 6, curricula: [], marked: true, atDesk: false, sharedWith: ["C97781"], refusal: null };
+const ZB_479: SiwesEndCourse = { code: "ZZB 479", title: "Clinical Practice II", units: 6, curricula: [], marked: true, atDesk: false, sharedWith: ["C97781"], refusal: null };
+
+/** the database's answer to one call: `asked` null is the first read (every course), `sharedOk` the call's own switch */
+function zzbDatabase(asked: string[] | null, sharedOk: boolean): SiwesEnd {
+  const listed = [ZB_416, ZB_474, ZB_479].filter((c) => asked === null || asked.includes(c.code));
+  let courses: SiwesEndCourse[] = listed.map((c) => ({ ...c, refusal: (c.sharedWith ?? []).length > 0 && !sharedOk ? "SIWES_COURSE_SHARED" : null }));
+  const refusals: SiwesEndRefusal[] = courses.filter((c) => c.refusal).map((c) => ({ code: "SIWES_COURSE_SHARED", course: c.code, message: "x" }));
+  const taken = courses.filter((c) => !c.refusal).map((c) => c.code);
+  if (sharedOk && taken.includes("ZZB 474") && !taken.includes("ZZB 479")) {
+    courses = courses.map((c) => (c.code === "ZZB 474" ? { ...c, refusal: "SIWES_COURSE_SHARED_IN_USE" } : c));
+    refusals.push({ code: "SIWES_COURSE_SHARED_IN_USE", course: "ZZB 474", courses: ["ZZB 474"], programme: "C97781", message: "C97781 has ZZB 474 as its SIWES course and keeps another SIWES course" });
+  }
+  return { programme: "C97780", name: "B.Sc. Made-up A", apply: asked !== null, applied: false, nothing: false, sessions: ["2026/2027"], courses, refusals, facts: {} };
+}
+
+/** the dialog's two effects, run on the lib's own functions: the first read, then a read whenever the choice asks what the answer shown does
+ *  not answer (a read is of the courses the choice takes and whether it allows a shared one; what it finds is learned under the choice) */
+function zzbDialog() {
+  let reads = 1;
+  const first = zzbDatabase(null, false);
+  let choice: SiwesEndChoice = END_CHOICE_NONE;
+  let learned = endLearnUnder(END_LEARNED_NONE, endChoiceKey(choice), first);
+  let shown = first;
+  let shownKey = endAsk(first.courses, choice, learned).key;
+  const ask = () => endAsk(first.courses, choice, learned);
+  return {
+    /** reads until the answer shown answers the choice; fails where it would ask for ever */
+    settle() {
+      const before = reads;
+      for (;;) {
+        const a = ask();
+        if (shownKey === a.key) return { send: a.send, sharedOk: a.sharedOk, reads: reads - before, shown, a };
+        assert.ok(reads - before < 6, "the dialog keeps asking");
+        shown = zzbDatabase(a.send, a.sharedOk);
+        reads++;
+        learned = endLearnUnder(learned, endChoiceKey(choice), shown);
+        shownKey = a.key;
+      }
+    },
+    tick(code: string, on: boolean) { choice = endTick(choice, code, on); },
+    allow(code: string, on: boolean) { choice = endAllow(choice, code, on); },
+    states: () => Object.fromEntries(first.courses!.map((c) => [c.code, endCourseState(c, ask().picks)])),
+    refusals: () => learned.refusals,
+  };
+}
+
+test("V812 B0: a refusal found under one choice is not kept under the next — the two orders of ticking end at the same selection", () => {
+  const all = { "ZZB 416": "TAKEN", "ZZB 474": "TAKEN", "ZZB 479": "TAKEN" };
+  // order 1: 479 allowed first, then 474
+  const one = zzbDialog();
+  assert.deepEqual(one.states(), { "ZZB 416": "TAKEN", "ZZB 474": "SHARED", "ZZB 479": "SHARED" });
+  one.allow("ZZB 479", true);
+  assert.deepEqual(one.settle().send, ["ZZB 416", "ZZB 479"]);
+  one.allow("ZZB 474", true);
+  const end1 = one.settle();
+  assert.deepEqual([end1.send, end1.sharedOk], [["ZZB 416", "ZZB 474", "ZZB 479"], true]);
+  assert.deepEqual(one.states(), all);
+  // order 2: 474 allowed first — read alone with 416, it is refused (479 is not in the call) — then 479
+  const two = zzbDialog();
+  two.allow("ZZB 474", true);
+  const mid = two.settle();
+  assert.deepEqual(mid.send, ["ZZB 416"]);
+  assert.equal(mid.sharedOk, false);
+  assert.deepEqual(two.states(), { "ZZB 416": "TAKEN", "ZZB 474": "SHARED_IN_USE", "ZZB 479": "SHARED" });
+  // the red sentence is true now: B keeps 479, which is not taken
+  assert.match(endSharedInUseWords(ZB_474, two.refusals(), { C97781: "B.Sc. Made-up B" }), /SIWES course of B\.Sc\. Made-up B \(C97781\), which keeps another SIWES course/);
+  two.allow("ZZB 479", true);
+  const end2 = two.settle();
+  // 474 is asked again together with 479 and no longer refused: the same selection as in the other order, and the database accepts it
+  assert.deepEqual([end2.send, end2.sharedOk], [end1.send, end1.sharedOk]);
+  assert.deepEqual(two.states(), all);
+  assert.deepEqual(end2.shown.refusals, []);
+  assert.ok(end2.shown.courses!.every((c) => !c.refusal));
+  assert.deepEqual(two.refusals(), []);
+  assert.equal(zzbDatabase(end2.send, end2.sharedOk).refusals!.length, 0);
+  // the same end by unticking and ticking again: 479 allowed away and back after both were taken
+  two.allow("ZZB 479", false);
+  const back = two.settle();
+  assert.deepEqual(back.send, ["ZZB 416"]);
+  assert.deepEqual(two.states(), { "ZZB 416": "TAKEN", "ZZB 474": "SHARED_IN_USE", "ZZB 479": "SHARED" });
+  two.allow("ZZB 479", true);
+  assert.deepEqual(two.settle().send, ["ZZB 416", "ZZB 474", "ZZB 479"]);
+  assert.deepEqual(two.states(), all);
+  // 479 unticked after both were taken: 474 is read without it and refused; ticked again, taken with it
+  two.tick("ZZB 479", false);
+  assert.deepEqual(two.settle().send, ["ZZB 416"]);
+  assert.equal(two.states()["ZZB 474"], "SHARED_IN_USE");
+  two.tick("ZZB 479", true);
+  assert.deepEqual(two.settle().send, ["ZZB 416", "ZZB 474", "ZZB 479"]);
+  assert.deepEqual(two.states(), all);
+});
+
+test("V812 B0: the dialog still settles — under one choice what is found only grows, and a settled dialog asks no more", () => {
+  for (const order of [["ZZB 474", "ZZB 479"], ["ZZB 479", "ZZB 474"], ["ZZB 474"], ["ZZB 479"]]) {
+    const d = zzbDialog();
+    for (const code of order) {
+      d.allow(code, true);
+      const s = d.settle();
+      assert.ok(s.reads <= 3, `${order.join(" then ")}: ${s.reads} reads for one tick`);
+      // settled: nothing more to ask, and the call it settled on is accepted by the database as it is
+      assert.equal(d.settle().reads, 0);
+      assert.deepEqual(zzbDatabase(s.send, s.sharedOk).courses!.map((c) => c.refusal ?? null), s.send.map(() => null));
+    }
+  }
+  // a course refused under the choice stays refused while the choice stands, whatever the read that follows carries
+  const d = zzbDialog();
+  d.allow("ZZB 474", true);
+  d.settle();
+  assert.equal(d.states()["ZZB 474"], "SHARED_IN_USE");
+  assert.equal(d.settle().reads, 0);
+  assert.equal(d.states()["ZZB 474"], "SHARED_IN_USE");
+});
+
+test("V812 B0: what was found of the shared courses belongs to the choice it was found under; the attachment semesters' is the course's own and stays", () => {
+  const key1 = endChoiceKey({ off: [], shared: ["ZZB 474"] });
+  const found = zzbDatabase(["ZZB 416", "ZZB 474"], true);
+  const learned = endLearnUnder(END_LEARNED_NONE, key1, found, { programme: "C97780", courses: [{ ...ZB_416, code: "ZZB 498", refusal: "SIWES_COURSE_IN_USE" }] });
+  assert.deepEqual(learned.sharedInUse, ["ZZB 474"]);
+  assert.deepEqual(learned.inUse, ["ZZB 498"]);
+  assert.equal(learned.choice, key1);
+  // under that choice: its picks carry the refusal; under another, they do not — and keep what is in use
+  assert.deepEqual(endPicksOf({ off: [], shared: ["ZZB 474"] }, learned), { off: [], shared: ["ZZB 474"], inUse: ["ZZB 498"], sharedInUse: ["ZZB 474"] });
+  assert.deepEqual(endPicksOf({ off: [], shared: ["ZZB 474", "ZZB 479"] }, learned).sharedInUse, []);
+  assert.deepEqual(endPicksOf({ off: [], shared: ["ZZB 474", "ZZB 479"] }, learned).inUse, ["ZZB 498"]);
+  // the key does not depend on the order a choice was made in
+  assert.equal(endChoiceKey({ off: ["ZZB 479", "ZZB 416"], shared: ["ZZB 474", "ZZB 479"] }), endChoiceKey({ off: ["ZZB 416", "ZZB 479"], shared: ["ZZB 479", "ZZB 474"] }));
+  assert.notEqual(endChoiceKey({ off: ["ZZB 416"], shared: [] }), endChoiceKey({ off: [], shared: ["ZZB 416"] }));
+  // a read of another choice that finds none drops what was found; one that finds the same again keeps it
+  const key2 = endChoiceKey({ off: [], shared: ["ZZB 474", "ZZB 479"] });
+  const none = endLearnUnder(learned, key2, zzbDatabase(["ZZB 416", "ZZB 474", "ZZB 479"], true));
+  assert.deepEqual([none.sharedInUse, none.refusals, none.inUse, none.choice], [[], [], ["ZZB 498"], key2]);
+  const again = endLearnUnder(learned, key1, found);
+  assert.equal(again, learned);
+  const regained = endLearnUnder(none, key1, found);
+  assert.deepEqual([regained.sharedInUse, regained.choice], [["ZZB 474"], key1]);
+  // under a choice what was found only grows (the same object back when nothing is new), and what was found under no choice is dropped for any
+  assert.equal(endLearnUnder(learned, key1, zzbDatabase(["ZZB 416"], false)), learned);
+  const untagged = endLearn(END_LEARNED_NONE, found);
+  assert.equal("choice" in untagged, false);
+  assert.deepEqual(endPicksOf({ off: [], shared: ["ZZB 474"] }, untagged).sharedInUse, []);
+  // nothing found under a new choice and nothing known: the same object, so no render
+  assert.equal(endLearnUnder(END_LEARNED_NONE, key1, zzbDatabase(null, false)), END_LEARNED_NONE);
+  // the officer's ticks, as the dialog makes them: allowing is taking (an unticking is undone); not allowing leaves the unticking as it was
+  assert.deepEqual(endTick(END_CHOICE_NONE, "ZZB 416", false), { off: ["ZZB 416"], shared: [] });
+  assert.deepEqual(endTick({ off: ["ZZB 416"], shared: [] }, "ZZB 416", false), { off: ["ZZB 416"], shared: [] });
+  assert.deepEqual(endTick({ off: ["ZZB 416"], shared: [] }, "ZZB 416", true), { off: [], shared: [] });
+  assert.deepEqual(endAllow({ off: ["ZZB 474"], shared: [] }, "ZZB 474", true), { off: [], shared: ["ZZB 474"] });
+  assert.deepEqual(endAllow({ off: ["ZZB 474"], shared: ["ZZB 474"] }, "ZZB 474", false), { off: ["ZZB 474"], shared: [] });
+  assert.deepEqual(endAllow({ off: [], shared: ["ZZB 474"] }, "ZZB 474", true), { off: [], shared: ["ZZB 474"] });
+});
+
+// ── V812, the review of the student's level ────────────────────────────────────────────────────────────────────────────────────
+
+// what GET /me/siwes really answers for a student of a programme that has left SIWES whose registration on the SIWES page stands: the programme
+// carries no SIWES course now, so `siwesLevel` is the 300 Level registration.siwes_slot_level falls back to; the period is still there and open
+const LEFT_REGISTERED: MySiwes = { ...LEFT, siwesLevel: 300, level: 400, period: OPEN.period, registrationOpen: true,
+  registration: { id: "r1", status: "APPROVED", at: "2026-11-25T09:00:00Z", courseCode: "ZZR 416", level: 400 } };
+
+test("V812 B1: a student whose SIWES registration stands is told the level it was made at, never the 300 Level the answer falls back to", () => {
+  const n = siwesNext(LEFT_REGISTERED, "2026-12-08");
+  assert.equal(n.step, "REGISTERED");
+  assert.equal(siwesLevelOf(LEFT_REGISTERED), 400);
+  assert.equal(siwesCardHeading(LEFT_REGISTERED, n.step), "SIWES 2025/2026 · 400 Level, Second Semester");
+  assert.deepEqual(siwesTiles(LEFT_REGISTERED, n.step)[0], ["SIWES session", "2025/2026", "400 Level · Second Semester"]);
+  // the student's details panel and the desk's detail row
+  assert.equal(siwesLevelCell(LEFT_REGISTERED), "400 Level");
+  assert.equal(siwesLevelRow(LEFT_REGISTERED), "400 Level, Second Semester");
+  for (const w of [siwesCardHeading(LEFT_REGISTERED, n.step), siwesTiles(LEFT_REGISTERED, n.step)[0].join(" "), siwesLevelCell(LEFT_REGISTERED), siwesLevelRow(LEFT_REGISTERED)]) assert.doesNotMatch(w, /300/);
+  // a registration made at another level than the programme's fallback says its own, whatever the student's level is now; an older answer
+  // whose registration carries no level has the student's own
+  assert.equal(siwesLevelOf({ ...LEFT_REGISTERED, level: 500, registration: { ...LEFT_REGISTERED.registration!, level: 400 } }), 400);
+  assert.equal(siwesLevelOf({ ...LEFT_REGISTERED, registration: { id: "r1", status: "APPROVED", at: null, courseCode: "ZZR 416" } }), 400);
+  assert.equal(siwesLevelOf({ ...LEFT_REGISTERED, level: null, registration: { id: "r1", status: "APPROVED", at: null } }), null);
+  // a registration whose reasons carry no NO_SIWES_COURSE (the programme still takes SIWES) is as it was: its level
+  assert.equal(siwesLevelOf({ ...OPEN, siwesLevel: 400, level: 400, registration: { id: "r1", status: "APPROVED", at: null, level: 400 } }), 400);
+  assert.equal(siwesCardHeading({ ...OPEN, siwesLevel: 400, level: 400, registration: { id: "r1", status: "APPROVED", at: null, level: 400 } }, "REGISTERED"), "SIWES 2025/2026 · 400 Level, Second Semester");
+});
+
+test("V812 B1: a student whose programme carries no SIWES course at their level, and who registered nothing, has no SIWES level made up for them", () => {
+  // the 300 Level of the answer is the fallback of a programme with no course (or the level of one below the student's own): neither is named
+  const none: MySiwes = { ...LEFT, paid: null, siwesLevel: 300, level: 400, period: OPEN.period, registrationOpen: true };
+  assert.equal(siwesLevelOf(none), null);
+  assert.equal(siwesLevelOf(LEFT), null);
+  assert.equal(siwesLevelOf({ ...LEFT, siwesLevel: 300 }), null);
+  assert.deepEqual(siwesTiles(none, "NOT_ELIGIBLE")[0], ["SIWES session", "2025/2026", "Second Semester"]);
+  assert.equal(siwesCardHeading(none, "NOT_ELIGIBLE"), "SIWES 2025/2026 · Second Semester");
+  assert.equal(siwesLevelCell(none), "—");
+  assert.equal(siwesLevelRow(none), "—");
+  assert.equal(siwesLevelCell({ ...none, siwesLevel: null }), "—");
+  // the student who paid and registered nothing: the same, on the desk's detail too
+  const paidOnly: MySiwes = { ...LEFT, siwesLevel: 300, period: OPEN.period };
+  assert.equal(siwesLevelRow(paidOnly), "—");
+  assert.doesNotMatch([siwesLevelRow(none), siwesLevelCell(none), siwesTiles(none, "NOT_ELIGIBLE")[0].join(" ")].join(" "), /300|400/);
+  // a student of a programme that takes SIWES is as before: the programme's level, or "the SIWES level of your programme" where the answer does not say
+  assert.equal(siwesLevelCell({ ...OPEN, siwesLevel: 400, level: 400 }), "400 Level");
+  assert.equal(siwesLevelRow({ ...OPEN, siwesLevel: 400, level: 400 }), "400 Level, Second Semester");
+  assert.equal(siwesLevelCell({ ...OPEN, eligible: false, applies: false, reasons: ["NOT_300_LEVEL"], level: 400 }), "The SIWES level of your programme");
+  assert.equal(siwesLevelRow({ ...OPEN, eligible: false, applies: false, reasons: ["NOT_300_LEVEL"], level: 400 }), "—");
+  assert.equal(siwesLevelCell(null), "The SIWES level of your programme");
+  assert.equal(siwesLevelRow(undefined), "—");
+});
+
+// ── V812, the review of the dialog's lines and the notice after the act ───────────────────────────────────────────────────────
+
+test("V812 B2: who stands is the programme's own — each count lies within the headline, and nothing of another programme inflates it", () => {
+  // the facts the database now answers for a programme of 4 who paid or registered, 1 of whom holds ZZB 416 on the fee, while a student of another
+  // programme holds the shared ZZB 479 (not counted): the count of those who hold a course on the fee is 1
+  assert.deepEqual(endFactsWords({ paidOrRegistered: 4, siwesPageRegistrations: 1, standingOnTheFee: 1 }).slice(0, 2), [
+    "4 students have paid or registered: their payment and registration stand.",
+    "Of them, 1 registered on the SIWES page and 1 has a SIWES course registered on Course Registration.",
+  ]);
+  // a programme nobody of whom has paid or registered, whatever others hold: none, and no "of them"
+  assert.deepEqual(endFactsWords({ paidOrRegistered: 0, siwesPageRegistrations: 0, standingOnTheFee: 0, heldUnpaid: 0, openReferences: 0 }), ["No student has paid or registered."]);
+  // the larger of the counts is the headline's own where each count lies within it (as the database counts them): the headline is `paidOrRegistered`
+  for (let p = 0; p <= 5; p++) {
+    for (let page = 0; page <= p; page++) {
+      for (let fee = 0; fee <= p; fee++) {
+        const lines = endFactsWords({ paidOrRegistered: p, siwesPageRegistrations: page, standingOnTheFee: fee });
+        assert.equal(lines[0], p === 0 ? "No student has paid or registered." : `${p} ${p === 1 ? "student has" : "students have"} paid or registered: their payment and registration stand.`);
+        // "of them" says each count as it is and only where there is one, never more than the headline
+        const of = lines.find((l) => l.startsWith("Of them,"));
+        assert.equal(!!of, p > 0 && (page > 0 || fee > 0));
+        for (const n of (of?.match(/\d+/g) ?? []).map(Number)) assert.ok(n <= p);
+      }
+    }
+  }
+});
+
+test("V812 B3: the notice after the act names a course once where the programme's courses are separate courses under one code", () => {
+  const done: SiwesEnd = { programme: "C97761", name: "B.Sc. Made-up Radiography", apply: true, applied: true, nothing: false, sessions: ["2026/2027"], refusals: [],
+    courses: [{ code: "ZZR 416" }, { code: "ZZR 416 CCMAS" }] };
+  // a split by curriculum (ZZR 416 under BMAS and CCMAS): one course shown, as the dialog's own note names it
+  assert.equal(endDoneWords(done).words,
+    "B.Sc. Made-up Radiography has left SIWES in 2026/2027; ZZR 416 is no longer a SIWES course. Every payment and registration that stands is kept.");
+  assert.deepEqual(endConsequence(["ZZR 416", "ZZR 416 CCMAS"], []).words.match(/register (.*) like/)?.[1], "ZZR 416");
+  // beside another course, each shown code once and the verb in the plural
+  assert.equal(endDoneWords({ ...done, courses: [{ code: "ZZR 416 BMAS" }, { code: "ZZR 416 CCMAS" }, { code: "ZZR 474" }] }).words,
+    "B.Sc. Made-up Radiography has left SIWES in 2026/2027; ZZR 416 and ZZR 474 are no longer SIWES courses. Every payment and registration that stands is kept.");
+  // a refused one is not named, and the split pair with one of them refused is still one course taken
+  assert.equal(endDoneWords({ ...done, courses: [{ code: "ZZR 416" }, { code: "ZZR 416 CCMAS", refusal: "SIWES_COURSE_IN_USE" }] }).words,
+    "B.Sc. Made-up Radiography has left SIWES in 2026/2027; ZZR 416 is no longer a SIWES course. Every payment and registration that stands is kept.");
+});
+
+test("V812 B5: the dialog's note under \"Nothing to end\" does not say it again; the notice after the act, which has no title over it, does", () => {
+  assert.equal(endNothingNote("B.Sc. Made-up Radiography"), "B.Sc. Made-up Radiography takes part in no planned or current session and carries no SIWES course.");
+  assert.equal(endNothingNote(null), "The programme takes part in no planned or current session and carries no SIWES course.");
+  assert.equal(endNothingNote(""), "The programme takes part in no planned or current session and carries no SIWES course.");
+  for (const n of ["B.Sc. Made-up Radiography", null, undefined]) assert.doesNotMatch(endNothingNote(n), /^Nothing to end/i);
+  // the notice after the act and the words the toast carries are as they were
+  assert.equal(endNothingWords("B.Sc. Made-up Radiography"), `Nothing to end: ${endNothingNote("B.Sc. Made-up Radiography")}`.replace("Nothing to end: B.Sc.", "Nothing to end: B.Sc."));
+  assert.equal(endDoneWords({ programme: "C97761", name: "B.Sc. Made-up Radiography", applied: false, nothing: true, courses: [] }).words, endNothingWords("B.Sc. Made-up Radiography"));
+  assert.doesNotMatch(endNothingNote("B.Sc. Made-up"), /SIWES_[A-Z_]+|[A-Z]{2,}_[A-Z]/);
 });

@@ -36,6 +36,10 @@
  *  V802: SIWES binds a configured programme's students at the level the programme takes it — 300, 400 or 500 Level, the level of its
  *  SIWES course for each curriculum — in the Second Semester still: each programme's row shows its level, and Set course takes a course
  *  of 400 Level as it does one of 300.
+ *  V812 (the owner's word of 8 December 2026, Radiography: "dont pay for siwes is a free registration"): each programme's row also carries
+ *  End SIWES… — the one act that takes a programme out of SIWES with its SIWES courses while students of it have paid or registered
+ *  (Remove and "Not a SIWES course" keep their refusals): read first, then applied with a reason; what stands is kept, new students are
+ *  not charged.
  *  The SIWES registration fee is the Bursary's (Fee Setup); it is never a school fee and never counted with one. */
 import { useEffect, useState } from "react";
 import type { Problem } from "@/lib/api";
@@ -51,17 +55,19 @@ import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/export
 import { day } from "@/lib/format";
 import { shownCode } from "@/lib/course-code";
 import {
+  END_CHOICE_NONE, END_LEARNED_NONE, END_NO_COURSE, END_REASON_MAX, END_SHARED_TICK, END_WHAT, endAllow, endAsk, endBody, endChoiceKey, endConsequence, endCourseDetail, endCourseState, endCourseWords,
+  endDoneWords, endFactsWords, endInUseWords, endLearnUnder, endNoCourseWords, endNothingNote, endReasonProblem, endSessionsWords, endSharedInUseWords, endSharedWords, endTick, siwesDetailNote, siwesLevelRow,
   ADD_PROGRAMME_HINT, GROUP_HEAD, HISTORY_HEAD, INCLUDED_WORDS, NO_COURSE_FOUND, NO_COURSE_YET, ON_COURSE_REGISTRATION, PROGRAMMES_HINT, SIWES_COURSE_ADD_HINT, SIWES_COURSE_LEVEL_HINT, SIWES_SETTERS,
   STATUSES, STATUS_WORD, STUDENT_HEAD, SUGGESTED_WORDS, UNPAID_HEAD, UNPAID_WORDS, allowEndWords, allowOptionState, allowOptionsNote, allowPick, allowReasonProblem, allowanceCourseWhere,
   allowanceCourseWords, allowanceEnded, allowanceEndedWords, allowancePills, allowanceSetWords, allowanceSummary, apiStatus, attachmentForWords, byWords, candidateReason,
   candidateFlags, candidateRecordWords, candidateWords, includeSessionNote, carriedByWords, configWarnings, confirmUseItWords, courseCodeTyped, courseHint, courseHintWords, courseStateWarning,
   courseStateWord, courseWords, dateWord, eligibleTileWords, emptyPeriodForm, foundInsteadWords, groupLine, heldToSiwesRow, historyLine, levelSemesterWords, lineLoad, naira, notRecognisedWords, num,
-  onSiwesCourses, otherCoursesOf, periodProblems, periodWords, programmeAddedWords, programmeCourseLines, programmeLevelWords, programmeLevels, programmeNames, reasonWords, recognisedForWords,
+  onSiwesCourses, otherCoursesOf, periodProblems, periodWords, programmeAddedWords, programmeCourseLines, programmeLevelWords, programmeLevels, programmeNames, recognisedForWords,
   removeProgrammeWords, rowState, scopeWords, secondSemesterWords, sessionNames, setForWords, shownStatus, siwesCourseAddedWords, siwesCourseKnownWords, siwesCourseOf, siwesCourseOffWords,
   siwesCourseSetHereWords, siwesCoursesHint, siwesQuery, sourceWord, studentLine, trainingWords, unitName, unitOptions, unpaidLine, unpaidStanding, unpaidTabShown, unpaidTotals, unpaidWhere,
   unreachedLines, type MySiwes, type Opt, type PeriodForm, type SiwesAllowOptions, type SiwesAllowance, type SiwesAllowanceView, type SiwesCatalogueCourse, type SiwesConfig,
-  type SiwesConfigProgramme, type SiwesCourse, type SiwesCourseLine, type SiwesFilters, type SiwesGroup, type SiwesHistoryRow, type SiwesStats, type SiwesStudentPage, type SiwesStudentRow,
-  type SiwesUnpaidEntry,
+  type SiwesConfigProgramme, type SiwesCourse, type SiwesCourseLine, type SiwesEnd, type SiwesEndChoice, type SiwesEndLearned, type SiwesFilters, type SiwesGroup, type SiwesHistoryRow, type SiwesStats,
+  type SiwesStudentPage, type SiwesStudentRow, type SiwesUnpaidEntry,
 } from "@/lib/siwes";
 
 export type SiwesTab = "config" | "students" | "stats" | "unpaid" | "included";
@@ -174,6 +180,158 @@ function CourseModal({ programme, onClose, onDone }: { programme: SiwesConfigPro
   );
 }
 
+/** V812 · End SIWES for a programme (the owner's word of 8 December 2026: "radiography dont pay for siwes is a free registration"): the one
+ *  act that takes a programme out of SIWES with its SIWES courses while students of it have paid or registered — Remove and "Not a SIWES
+ *  course" refuse that. It reads first (POST /programmes/end, apply false): the courses that stop being SIWES courses, each ticked
+ *  (a course other programmes also carry — on this desk or not — is not ticked, and may be allowed to stop being charged for them too;
+ *  one whose students are registered in its attachment semester stays, and so does one that is another programme's SIWES course on this
+ *  desk while that programme keeps another course and has students who paid or registered: unticked and disabled, the programme named
+ *  and the way out said — set its SIWES course first), the sessions the programme leaves, and who stands — read again as the choice
+ *  changes — then, with a reason, the same call applied. What stands is kept; new students are not charged. What the database refuses is
+ *  shown here, in the dialog, in words */
+function EndSiwesModal({ programme, names, onClose, onDone }: { programme: SiwesConfigProgramme; names: Record<string, string>; onClose: () => void; onDone: () => void }) {
+  // the first read (every course the programme carries) and the read the choice now asks, with the choice it answers
+  const [base, setBase] = useState<SiwesEnd | null>(null);
+  const [view, setView] = useState<{ answer: SiwesEnd; key: string } | null>(null);
+  const [readProblem, setReadProblem] = useState<Problem | null>(null);
+  // the officer's own choice: the courses unticked, the shared ones allowed
+  const [choice, setChoice] = useState<SiwesEndChoice>(END_CHOICE_NONE);
+  // what the reads have found refused so far. A shared course is judged for its use only once it is allowed, and the read that follows
+  // (without it) no longer carries the refusal: it is kept while the choice stays, so the course does not flip back to taken and be read
+  // again for ever. The database judges "the other programme keeps another SIWES course" against the courses of the same call, so a refusal
+  // found under one choice is not kept under the next: a new choice is read again, with every course it takes, and the refusal is found
+  // again only where it still stands (a course read refused alone is asked again together with the others)
+  const [learned, setLearned] = useState<SiwesEndLearned>(END_LEARNED_NONE);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const courses = base?.courses ?? [];
+  const { picks, send, sharedOk, key: asked } = endAsk(courses, choice, learned);
+  const choiceKey = endChoiceKey(choice);
+  const sendKey = JSON.stringify(send);
+  const viewKey = view?.key ?? null;
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const r = await call("POST", "/programmes/end", endBody(programme.code, "", false, null, false), `SIWES: ending SIWES for ${programme.code} read`);
+      if (!live) return;
+      if (!r.ok) { setReadProblem(r.problem); return; }
+      const a = r.data as unknown as SiwesEnd;
+      // the first read answers the default choice: every course not refused is taken
+      const first = endLearnUnder(END_LEARNED_NONE, endChoiceKey(END_CHOICE_NONE), a);
+      setBase(a);
+      setLearned(first);
+      setView({ answer: a, key: endAsk(a.courses, END_CHOICE_NONE, first).key });
+    })();
+    return () => { live = false; };
+  }, [programme.code]);
+  useEffect(() => {
+    if (!base || viewKey === null || viewKey === asked) return;
+    let live = true;
+    (async () => {
+      const r = await call("POST", "/programmes/end", endBody(programme.code, "", false, JSON.parse(sendKey) as string[], sharedOk), `SIWES: ending SIWES for ${programme.code} read`);
+      if (!live) return;
+      if (!r.ok) { setReadProblem(r.problem); return; }
+      const answer = r.data as unknown as SiwesEnd;
+      setLearned((l) => endLearnUnder(l, choiceKey, answer));
+      setView({ answer, key: asked });
+    })();
+    return () => { live = false; };
+  }, [base, viewKey, asked, sendKey, sharedOk, choiceKey, programme.code]);
+  const reading = !readProblem && (!view || view.key !== asked);
+  const why = reason.trim();
+  const reasonBad = endReasonProblem(why);
+  const nothing = !!base?.nothing;
+  const answer = view?.answer ?? base;
+  // what changes for its students: only the courses taken off stop being charged; those that stay are charged as before
+  const after = endConsequence(send, courses.map((c) => c.code).filter((c) => !send.includes(c)));
+  async function save() {
+    if (!base || reading || readProblem || reasonBad) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await call("POST", "/programmes/end", endBody(programme.code, why, true, send, sharedOk), `SIWES ended for ${programme.code}: ${why}`.slice(0, 300));
+      if (!r.ok) { setProblem(r.problem); notifyProblem(r.problem); return; }
+      // an answer that wrote nothing is told with the courses the dialog listed: they stay SIWES courses
+      const done = r.data as unknown as SiwesEnd;
+      const said = endDoneWords(done.applied ? done : { ...done, courses: base.courses });
+      notify(said.words, said.tone, 12000);
+      onDone();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+  // a new choice is read again: a read that failed is forgotten, and asked once more
+  const tick = (code: string, on: boolean) => {
+    setReadProblem(null);
+    setChoice((c) => endTick(c, code, on));
+  };
+  // allowing a shared course to stop being charged is taking it: an earlier unticking of it is undone
+  const allow = (code: string, on: boolean) => {
+    setReadProblem(null);
+    setChoice((c) => endAllow(c, code, on));
+  };
+  return (
+    <Modal wide title={`End SIWES for ${programme.name}`} sub={`${programme.code} · what stands is kept`} onClose={() => { if (!busy) onClose(); }}
+      foot={<>
+        <Btn kind="ghost" disabled={busy} onClick={onClose}>{nothing ? "Close" : "Cancel"}</Btn>
+        {nothing ? null : <Btn kind="urgent" busy={busy} busyLabel="Ending…" disabled={busy || !base || reading || !!readProblem || !!reasonBad} onClick={() => void save()}>End SIWES for this programme</Btn>}
+      </>}>
+      {!base ? (readProblem ? <ProblemNotice problem={readProblem} /> : <div className="sub2">Reading…</div>) : nothing ? (
+        <Note kind="info" title="Nothing to end">{endNothingNote(base.name ?? programme.name)}</Note>
+      ) : (
+        <>
+          <div className="sub2">{END_WHAT}</div>
+          <div className="mt-2">
+            <div className="sub2 mb-1">The courses that stop being SIWES courses</div>
+            {courses.length ? courses.map((c) => {
+              const state = endCourseState(c, picks);
+              const sharedCourse = (c.sharedWith ?? []).length > 0 && state !== "IN_USE" && state !== "SHARED_IN_USE";
+              return (
+                <div key={c.code} style={{ padding: "6px 0", borderBottom: "1px solid var(--line-2)" }}>
+                  <label className="row" style={{ alignItems: "flex-start", gap: 8, flexWrap: "wrap" }}>
+                    <input type="checkbox" className="pchk" checked={state === "TAKEN"} disabled={busy || state === "SHARED" || state === "IN_USE" || state === "SHARED_IN_USE"} onChange={(e) => tick(c.code, e.target.checked)} />
+                    <span className="grow"><b>{endCourseWords(c)}</b><span className="blk sub2">{endCourseDetail(c)}</span></span>
+                    {state === "TAKEN" ? null : <Pil kind="warn">STAYS A SIWES COURSE</Pil>}
+                  </label>
+                  {state === "IN_USE" ? <div className="sub2" style={{ color: "var(--red-ink)", marginLeft: 26 }}>{endInUseWords(c)}</div> : null}
+                  {state === "SHARED_IN_USE" ? <div className="sub2" style={{ color: "var(--red-ink)", marginLeft: 26 }}>{endSharedInUseWords(c, learned.refusals, names)}</div> : null}
+                  {sharedCourse ? (
+                    <div style={{ marginLeft: 26 }}>
+                      <div className="sub2" style={state === "SHARED" ? { color: "var(--red-ink)" } : undefined}>{endSharedWords(c, names)}</div>
+                      <label className="sub2 row row--tight" style={{ gap: 6 }}>
+                        <input type="checkbox" className="pchk" checked={choice.shared.includes(c.code)} disabled={busy} onChange={(e) => allow(c.code, e.target.checked)} /> {END_SHARED_TICK}
+                      </label>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            }) : <div className="sub2">{endNoCourseWords(base.sessions)}</div>}
+            {courses.length && !send.length ? <div className="sub2 mt-1">{END_NO_COURSE}</div> : null}
+          </div>
+          {/* with no course and no session the line above says it all: its place on this desk is what the act clears */}
+          {courses.length || (base.sessions ?? []).length ? <div className="mt-2">{endSessionsWords(base.sessions)}</div> : null}
+          <div className="mt-2">
+            <div className="sub2 mb-1">Who stands{reading ? " · reading…" : ""}</div>
+            {readProblem ? <ProblemNotice problem={readProblem} /> : (
+              <ul style={{ margin: 0, paddingLeft: "1.2em" }}>{endFactsWords(answer?.facts).map((w) => <li key={w}>{w}</li>)}</ul>
+            )}
+          </div>
+          <Note kind="info" title={after.title}>{after.words}</Note>
+          <div className="mt-2">
+            <Field id="sw-end-programme-why" label="Reason" required error={reason && reasonBad ? reasonBad : undefined}
+              hint="Why the programme leaves SIWES, in ten characters or more. Kept with the change.">
+              <textarea id="sw-end-programme-why" className="ctl" rows={2} maxLength={END_REASON_MAX} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+            </Field>
+          </div>
+        </>
+      )}
+      {problem ? <ProblemNotice problem={problem} /> : null}
+    </Modal>
+  );
+}
+
 /** V776 · the SIWES courses of the catalogue: each department carries SIWES under its own code and title. A course whose title reads
  *  SIWES or Industrial Training is listed as the catalogue takes it; the offices that set SIWES add any other by its code (a waiting
  *  programme whose own structure carries it is given it where its Second Semester is the SIWES semester), or take one off ("Not a
@@ -280,6 +438,8 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
   const [adding, setAdding] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [course, setCourse] = useState<SiwesConfigProgramme | null>(null);
+  // V812: the programme whose SIWES is being ended (End SIWES…)
+  const [ending, setEnding] = useState<SiwesConfigProgramme | null>(null);
   const p = config.period;
   const [pw, pt] = periodWords(p);
   async function add() {
@@ -415,6 +575,7 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
                 <span key="a" className="row row--inline row--tight">
                   <Btn kind="ghost" size="sm" disabled={busy !== null} onClick={() => setCourse(x)}>Set course</Btn>
                   <Btn kind="ghost" size="sm" busy={busy === x.code} disabled={busy !== null} onClick={() => void remove(x)}>Remove</Btn>
+                  <Btn kind="ghost" size="sm" disabled={busy !== null} onClick={() => setEnding(x)}>End SIWES…</Btn>
                 </span>
               ) : <span key="a" />,
             ];
@@ -457,6 +618,7 @@ function ConfigTab({ session, config, maySet, onDone }: { session: string; confi
       </Panel>
       <SiwesCoursesPanel config={config} maySet={maySet} onDone={onDone} />
       {course ? <CourseModal programme={course} onClose={() => setCourse(null)} onDone={onDone} /> : null}
+      {ending ? <EndSiwesModal programme={ending} names={programmeNames(config)} onClose={() => setEnding(null)} onDone={onDone} /> : null}
     </>
   );
 }
@@ -466,6 +628,7 @@ type Detail = MySiwes & { matricNo?: string | null; name?: string | null; histor
 /** one student's SIWES: what the eligibility says, the payment, the registration, and the earlier rows of the record */
 function StudentDetail({ row, session, d, problem, onClose }: { row: SiwesStudentRow; session: string; d: Detail | null; problem: Problem | null; onClose: () => void }) {
   const history = d?.history ?? [];
+  const note = siwesDetailNote(d);
   return (
     <Modal wide title={`${d?.name ?? row.name} · SIWES ${session}`} sub={`${d?.matricNo ?? row.matricNo ?? ""} · ${row.programme ?? row.programmeCode ?? ""}`} onClose={onClose}>
       {problem ? <ProblemNotice problem={problem} /> : !d ? <div className="sub2">Reading…</div> : (
@@ -473,8 +636,9 @@ function StudentDetail({ row, session, d, problem, onClose }: { row: SiwesStuden
           <KvGrid pairs={[
             ["Eligible", d.eligible ? "Yes" : "No"],
             ["Level", d.level != null ? `${d.level} Level` : "—"],
-            // V802: the level the student's programme takes SIWES at, for their curriculum
-            ["SIWES level", d.siwesLevel != null ? `${d.siwesLevel} Level, Second Semester` : "—"],
+            // V802: the level the student's programme takes SIWES at, for their curriculum; V812: the level a registration that stands was made
+            // at, and none for a student whose programme carries no SIWES course at their level (the answer's level is then made up)
+            ["SIWES level", siwesLevelRow(d)],
             ["Department", unitName(d.department) || row.department || "—"],
             ["Faculty", unitName(d.faculty) || row.faculty || "—"],
             // once registered, the course the registration was made on, whatever the programme is mapped to since
@@ -486,7 +650,9 @@ function StudentDetail({ row, session, d, problem, onClose }: { row: SiwesStuden
             ["Registration", d.registration ? `${d.registration.status.toLowerCase()} · ${dateWord(d.registration.at)}` : "Not registered"],
             ["Other Second Semester courses", otherCoursesOf(d).join(", ") || "None"],
           ]} />
-          {!d.eligible && d.reasons?.length ? <Note kind="bad" title="Why not eligible">{reasonWords(d.reasons, d.siwesLevel).join(" ")}</Note> : null}
+          {/* V812: where the programme carries no SIWES course now, or a registration stands: what stands, in the office's words — never "why
+              not eligible", and never the student's own sentence, over a registration that is kept */}
+          {note ? <Note kind={note.kind} title={note.title}>{note.words}</Note> : null}
           {history.length ? (
             <div className="mt-2">
               <div className="sub2 mb-1">The student&rsquo;s SIWES record</div>

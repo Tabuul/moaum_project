@@ -9,9 +9,13 @@
  *  V802 (the University's word of 6 December 2026): SIWES binds a configured programme's students at the level the programme takes it —
  *  300, 400 or 500 Level, the level of its SIWES course for the student's curriculum — in the Second Semester still; nothing here says
  *  "300 Level" of a programme whose level the answer does not carry. And the Academic Office includes a student a session behind (a
- *  deferment, a step down) for a SIWES course below their level: the course is then theirs to pay for and register. */
-import { dayWord, naira, num, type Money } from "./summer.ts";
-import { shownCode } from "./course-code.ts";
+ *  deferment, a step down) for a SIWES course below their level: the course is then theirs to pay for and register.
+ *  V812 (the owner's word of 8 December 2026, Radiography: "dont pay for siwes is a free registration"): a programme leaves SIWES with its
+ *  courses by one act of the Academic Office (End SIWES), whoever has paid or registered; what stands is kept, new students are not charged,
+ *  and a student who paid is told nothing more is asked, the payment is kept, and they may ask the Bursary for a refund, which it may
+ *  make only while no course they registered relies on the payment. */
+import { dayWord, naira, num, plural, type Money } from "./summer.ts";
+import { courseLabel, shownCode } from "./course-code.ts";
 
 export { naira, num, type Money };
 
@@ -95,8 +99,9 @@ export interface MySiwes {
   fee: { amount: Money; state: "DRAFT" | "PUBLISHED" | string } | null;
   paid: { reference: string | null; amount: Money; receiptNo: string | null; at: string | null; source: "PORTAL" | "OLD_PORTAL" | string } | null;
   openReference: { reference: string; amount: Money; expiresAt: string | null } | null;
-  /** the SIWES registration: courseCode is the course it was made on, whatever the programme's mapping says since */
-  registration: { id: string; status: string; at: string | null; courseCode?: string | null; registeredAt?: string | null } | null;
+  /** the SIWES registration: courseCode is the course it was made on, whatever the programme's mapping says since; `level` is the level it
+   *  was made at (V812: what a programme that has left SIWES keeps of it — the answer's `siwesLevel` is then a level made up) */
+  registration: { id: string; status: string; at: string | null; courseCode?: string | null; registeredAt?: string | null; level?: number | null } | null;
   /** the courses on the student's Second Semester registration for the session other than their SIWES course (the one registered, once
    *  registered): ordinary courses, carry-overs and deferred courses alike */
   otherCourses: string[];
@@ -214,6 +219,60 @@ export function reasonWords(codes: string[] | null | undefined, siwesLevel?: num
   return reasonsToSay(codes).map((c) => reasonWord(c, siwesLevel));
 }
 
+/** V812: a student who paid the SIWES fee for the session, holds no SIWES registration, and whose programme carries no SIWES course now
+ *  (it left SIWES with its courses, or its course was taken off): the answer then lists NO_SIWES_COURSE beside the configuration's
+ *  reasons (NOT_SIWES_LEVEL, NOT_CONFIGURED, NO_COURSE). Nothing is asked of them any more, and nothing waits on the Academic Office:
+ *  never "you cannot register now". The COURSE shape (a SIWES course of theirs among the ordinary ones) is a student the fee is asked of */
+export function paidNoSiwesCourse(d: Pick<MySiwes, "paid" | "registration" | "reasons" | "mode" | "eligible"> | null | undefined): boolean {
+  return !!d && !!d.paid && !d.registration && !d.eligible && !isCourseMode(d) && (d.reasons ?? []).includes("NO_SIWES_COURSE");
+}
+
+/** V812: what such a student is told — nothing more is asked of them, the payment is kept, their courses are registered on Course
+ *  Registration like any other, and they may ask the Bursary for a refund. The answer cannot tell a student who paid and registered
+ *  nothing from one who registered the course on Course Registration (that registration relies on the payment, and the Bursary may
+ *  refund a payment only while none does), so the words are true of both: they never tell the student to register the course, and
+ *  they never promise the refund. `office`: the same, said of the student, for the Academic Office's detail */
+export function paidNoCourseWords(voice: "student" | "office" = "student"): { title: string; words: string } {
+  return voice === "student"
+    ? { title: "No SIWES fee is asked of you any more",
+        words: "Your programme carries no SIWES course now, so no SIWES fee is asked of you any more. The SIWES fee you paid is kept, and your courses are registered on Course Registration like any other. "
+          + "You may ask the Bursary for a refund of the fee; the Bursary can refund it only if no course you have registered relies on that payment." }
+    : { title: "No SIWES fee is asked of this student any more",
+        words: "The programme carries no SIWES course now, so no SIWES fee is asked of the student any more. The SIWES fee paid is kept, and the student's courses are registered on Course Registration like any other. "
+          + "The student may ask the Bursary for a refund of the fee; the Bursary can refund it only if no course the student has registered relies on that payment." };
+}
+
+/** V812: said of a payment just confirmed for a student whose programme has left SIWES: the fee is not asked, nothing is registered here */
+export const PAID_NO_COURSE_CONFIRMED = "No SIWES fee is asked of you any more: your programme carries no SIWES course now, and the payment is kept.";
+
+/** V812 (D1): the note on the desk's detail of a student who is not eligible, in the Academic Office's voice — never the student's own
+ *  sentence ("Your programme carries no SIWES course…") said to the office that holds the record, and never "why not eligible" over a
+ *  registration that stands. Where the programme carries no SIWES course (NO_SIWES_COURSE) or a registration stands, what stands is said:
+ *  the payment kept and the course free for a student who only paid (paidNoCourseWords), the registration kept for one who registered.
+ *  Any other reason is the red "Why not eligible" of the student's reasons, as before. Null where the student is eligible or no reason is given */
+export function siwesDetailNote(d: Pick<MySiwes, "eligible" | "reasons" | "registration" | "paid" | "mode" | "siwesLevel"> | null | undefined): { kind: "info" | "bad"; title: string; words: string } | null {
+  if (!d || d.eligible) return null;
+  const reasons = d.reasons ?? [];
+  const registered = !!d.registration && !UNDONE.has(d.registration.status ?? "");
+  const none = reasons.includes("NO_SIWES_COURSE");
+  if (!none && !registered) return reasons.length ? { kind: "bad", title: "Why not eligible", words: reasonWords(reasons, d.siwesLevel).join(" ") } : null;
+  // paid, registered nothing, the programme carries no SIWES course now
+  if (paidNoSiwesCourse(d)) return { kind: "info", ...paidNoCourseWords("office") };
+  const paid = !!d.paid;
+  const stands = registered
+    ? (paid ? "The student's SIWES registration and the SIWES fee paid stand: nothing here undoes them." : "The student's SIWES registration stands: nothing here undoes it.")
+    : paid ? "The SIWES fee paid is kept." : "";
+  if (none) {
+    return { kind: "info", title: registered || paid ? "No SIWES fee is asked of this student any more" : "No SIWES fee is asked of this student",
+      words: [registered || paid ? "The programme carries no SIWES course now, so no SIWES fee is asked of the student any more." : "The programme carries no SIWES course at the student's level, so no SIWES fee is asked of the student.",
+        stands,
+        registered || paid ? "" : "A student whose SIWES course lies below their level (after a deferment or a step down) can be included for it by the Academic Office."].filter(Boolean).join(" ") };
+  }
+  // a registration stands, and the student is not eligible for another reason (not in study, a pass of SIWES …)
+  const why = reasonsToSay(reasons).map((r) => REASON_SHORT[r] ?? r.replaceAll("_", " ").toLowerCase()).join(", ");
+  return { kind: "info", title: "The student's SIWES registration stands", words: [stands, why ? `Eligibility now reads: ${why}.` : ""].filter(Boolean).join(" ") };
+}
+
 /** the reasons that leave a student outside SIWES altogether, as registration.siwes_applies reads them: with none of them, the SIWES
  *  rule binds the student's Second Semester whether or not they can register yet. NOT_IN_STUDY is one (K22: siwes_applies binds only
  *  a student in study, ACTIVE or PROBATION, by the roster's and the eligibility's own test); so is ALREADY_PASSED (a student who passed
@@ -236,13 +295,34 @@ export function siwesApplies(e: Pick<MySiwes, "eligible" | "reasons" | "registra
   return !(e.reasons ?? []).some((r) => OUTSIDE.has(r));
 }
 
-/** V802: the level the student's programme takes SIWES at (for their curriculum): the server's `siwesLevel`; from an older answer, the
- *  student's own level where SIWES binds them (a student the rule binds is at that level, by the rule); null otherwise — never a level
- *  made up */
+/** V802: the level of the student's SIWES: the level the student's programme takes SIWES at (for their curriculum), the server's
+ *  `siwesLevel`; from an older answer, the student's own level where SIWES binds them (a student the rule binds is at that level, by the
+ *  rule); null otherwise — never a level made up.
+ *  V812: two answers carry a `siwesLevel` that is not the student's. Once a programme has left SIWES with its courses, the server's
+ *  `siwesLevel` is the 300 Level it falls back to where no SIWES course is found; so a student whose SIWES registration stands has the level
+ *  the registration was made at (`registration.level`, else their own level), and a student whose programme carries no SIWES course at
+ *  their level (NO_SIWES_COURSE) and who registered nothing has none: that level may be the fallback, or one below their own */
 export function siwesLevelOf(d: Pick<MySiwes, "siwesLevel" | "level" | "eligible" | "reasons" | "registration" | "applies" | "mode"> | null | undefined): number | null {
   if (!d) return null;
+  if (d.registration) return d.registration.level ?? d.level ?? null;
+  if ((d.reasons ?? []).includes("NO_SIWES_COURSE")) return null;
   if (d.siwesLevel != null) return d.siwesLevel;
   return siwesApplies(d) && d.level != null ? d.level : null;
+}
+
+/** the "Level" of the student's SIWES details: the level, a dash for a student whose programme carries no SIWES course at their level
+ *  (V812: there is none to name), and for a level the answer does not give, the programme's own */
+export function siwesLevelCell(d: Parameters<typeof siwesLevelOf>[0]): string {
+  const level = siwesLevelOf(d);
+  if (level != null) return `${level} Level`;
+  return (d?.reasons ?? []).includes("NO_SIWES_COURSE") ? "—" : "The SIWES level of your programme";
+}
+
+/** the desk's "SIWES level" of one student: the level and the semester, or a dash where there is none to name (V812: the answer's
+ *  `siwesLevel` is never read where a registration stands or the programme carries no SIWES course at the student's level) */
+export function siwesLevelRow(d: Parameters<typeof siwesLevelOf>[0]): string {
+  const level = siwesLevelOf(d);
+  return level != null ? siwesSlotWords(level) : "—";
 }
 
 /** V802: where SIWES binds — "400 Level, Second Semester" (the separator given) — or "Second Semester" alone where the level is not known */
@@ -580,9 +660,13 @@ export function heldToSiwesRow(p: Pick<SiwesPeriod, "state" | "levels"> | null |
 }
 
 /** the question asked before a programme is taken out of SIWES for a session: what it ends is said only where it is in force. V802:
- *  `levels`, the levels the programme takes SIWES at (programmeLevels); with none known, its students at that level */
+ *  `levels`, the levels the programme takes SIWES at (programmeLevels); with none known, its students at that level. V812: it takes the
+ *  programme out of the session's binding alone — a SIWES course of the programme stays a SIWES course, and its students still pay the
+ *  fee when they register it (only End SIWES stops that); the door is refused while a student has paid or registered, and End SIWES is
+ *  the way then */
 export function removeProgrammeWords(name: string, code: string, session: string, p: Pick<SiwesPeriod, "state"> | null | undefined, levels?: number[] | null): string {
-  const fee = "they register the Second Semester as before, and still pay the SIWES fee when they register a SIWES course.";
+  const fee = "they register the Second Semester as before. A SIWES course of the programme stays a SIWES course, so its students still pay the SIWES fee when they register it. "
+    + "This is refused while any of its students has paid or registered: End SIWES, on the programme's row, then takes the programme out of SIWES with its courses, and what stands is kept.";
   const lw = levelsWords(levels);
   const who = lw ? `Its ${lw} students` : "Its students at the level it takes SIWES";
   return `Take ${name} (${code}) out of SIWES for ${session}? `
@@ -624,7 +708,9 @@ export type SiwesStep =
   // V777 (the COURSE shape): a SIWES course already on the student's registration with its fee unpaid — they pay it now; the fee paid,
   // the course to register on Course Registration; the fee paid and the course on a registration not yet submitted (SUBMIT_REGISTRATION)
   // or submitted and waiting for approval (AWAITING_APPROVAL)
-  | "PAY_HELD" | "REGISTER_COURSE" | "SUBMIT_REGISTRATION" | "AWAITING_APPROVAL";
+  | "PAY_HELD" | "REGISTER_COURSE" | "SUBMIT_REGISTRATION" | "AWAITING_APPROVAL"
+  // V812: the student paid the SIWES fee and registered nothing, and their programme has left SIWES (no SIWES course now): nothing more is asked
+  | "PAID_NO_COURSE";
 
 /** a SIWES registration that no longer stands: its SIWES course dropped or withdrawn (an office undid it) */
 const UNDONE = new Set(["DROPPED", "WITHDRAWN"]);
@@ -649,6 +735,14 @@ export function siwesUndone(d: Pick<MySiwes, "session" | "history" | "paid" | "r
 export function siwesCardShown(d: MySiwes | null | undefined): boolean {
   // V777: and while a SIWES course is theirs to pay for (mode COURSE): the fee is asked before it is registered
   return !!d && (isCourseMode(d) || siwesApplies(d) || !!d.paid || !!d.registration);
+}
+
+/** the dashboard card's heading: SIWES, the session, and the level and semester the student's SIWES is registered in. The COURSE shape has
+ *  no SIWES semester of its own, and (V812) a student whose programme has left SIWES (PAID_NO_COURSE) has no SIWES level or semester at
+ *  all: the heading names the session alone, never "Second Semester" or a level of a SIWES they no longer have */
+export function siwesCardHeading(d: MySiwes, step: SiwesStep): string {
+  const head = `SIWES${d.session ? ` ${d.session}` : ""}`;
+  return isCourseMode(d) || step === "PAID_NO_COURSE" ? head : `${head} · ${siwesSlotWords(siwesLevelOf(d))}`;
 }
 
 /** V777: the COURSE shape's tiles — the session and where its courses are taught, the student, the fee, the courses: the training
@@ -680,6 +774,14 @@ export function siwesTiles(d: MySiwes, step: SiwesStep): [string, string, string
   const s = d.session ?? "this session";
   if (isCourseMode(d)) return courseTiles(d);
   const slot = siwesSlotWords(siwesLevelOf(d), " · ");
+  // V812: the programme has left SIWES: no training, no level, no deadline of theirs — what they paid, and that nothing more is asked
+  if (step === "PAID_NO_COURSE") {
+    return [
+      ["SIWES session", d.session ?? "—", d.programme?.name ?? ""],
+      ["You", "No SIWES fee asked", "Your programme carries no SIWES course now"],
+      ["SIWES fee", "Paid", d.paid ? `${naira(d.paid.amount)} · ${dateWord(d.paid.at)}` : ""],
+    ];
+  }
   if (step === "ELSEWHERE") {
     return [
       ["Your SIWES", siwesElsewhere(d).map((h) => h.session).join(", ") || "—", slot],
@@ -832,6 +934,13 @@ export function siwesNext(d: MySiwes, today: string = lagosToday()): SiwesNext {
   // the period says: told the one reason that stands, never "not set for this session"
   if (!d.paid && (d.reasons ?? []).includes("NO_SIWES_COURSE")) {
     return { ...base, step: "NOT_ELIGIBLE", tone: "info", title: "No SIWES fee is asked of you", words: reasonWords(d.reasons, d.siwesLevel).join(" ") };
+  }
+  // V812: the same student who has paid — their programme left SIWES with its courses: the payment is kept, nothing more is asked, the
+  // courses are registered like any other (never "you cannot register now: ask the Academic Office"). No link and no button to register
+  // anything: the answer cannot tell a student who registered nothing from one whose course is on Course Registration already
+  if (paidNoSiwesCourse(d)) {
+    const w = paidNoCourseWords("student");
+    return { ...base, step: "PAID_NO_COURSE", tone: "info", receipt: portalPaid, title: w.title, words: w.words };
   }
   if (!d.period && !d.paid) {
     return { ...base, step: "NO_PERIOD", tone: "info", title: "SIWES registration is not set for this session", words: REASON_WORD.NO_PERIOD };
@@ -1547,7 +1656,11 @@ export function siwesCourseAddedWords(list: SiwesCatalogueCourse[] | null | unde
  *  it is (SIWES_COURSE_IN_USE) — the officer is told which programme, and to set another course for it first. Empty when it is not set */
 export function siwesCourseSetHereWords(c: Pick<SiwesCatalogueCourse, "code" | "setFor">, names: Record<string, string> = {}): string {
   const who = setForWords(c, names);
-  return who ? `${c.code} is set here as the SIWES course of ${who}: set another course for ${(c.setFor ?? []).filter((s) => !recognisedFor(s)).length === 1 ? "it" : "them"} first, and then it can be taken off.` : "";
+  if (!who) return "";
+  const them = (c.setFor ?? []).filter((s) => !recognisedFor(s)).length === 1 ? "it" : "them";
+  // V812: the other way — the programme leaves SIWES with its courses, whoever has paid or registered
+  return `${c.code} is set here as the SIWES course of ${who}: set another course for ${them} first, and then it can be taken off. `
+    + `To take ${them} out of SIWES with this course instead, even where students have paid or registered, use End SIWES on ${them === "it" ? "the programme's row" : "each programme's row"}: their payment and registration stand.`;
 }
 
 /** what "Not a SIWES course" does, asked before it is done (registration.siwes_mark_course's rules): the course stops charging the SIWES
@@ -1565,10 +1678,346 @@ export function siwesCourseOffWords(c: Pick<SiwesCatalogueCourse, "code" | "titl
     + "The portal then reads it as an ordinary course: it stops charging the SIWES registration fee, and no programme comes by it as its SIWES course. "
     + (recognised ? `${one ? "The programme it was written down for" : "The programmes it was written down for"} (${recognised}) ${one ? "waits" : "wait"} for a SIWES course again: `
       + `${one ? "its" : "their"} ${students} are not held to the SIWES course alone until one is set or written down. ` : "")
-    + "It stays off while its title stands, until it is added here again.\n\n"
+    + "It stays off, whatever its title says, until it is added here again.\n\n"
     + (attachment ? `Taking it off also ends the attachment semester — the semester that holds the SIWES course alone — of ${attachment}.\n\n` : "")
     + "It is refused while the course is set here as a programme's SIWES course, while a student holds it, in a session still to come or running, on a registration that stands on the SIWES fee, "
-    + "while students who have paid or registered for SIWES are reached by it, or while students are registered in an attachment semester it makes.";
+    + "while students who have paid or registered for SIWES are reached by it, or while students are registered in an attachment semester it makes. "
+    + "To take a programme out of SIWES with its courses where students have paid or registered, use End SIWES on the programme's row: their payment and registration stand.";
+}
+
+// ── V812: a programme leaves SIWES with its courses ────────────────────────────────────────────────────────────────────────────
+
+/** V812 (the owner's word of 8 December 2026, with the desk's row of B.Sc. Radiography and Radiation Science: "radiography dont pay for
+ *  siwes is a free registration"): the one act of the Academic Office that takes a programme out of SIWES with its SIWES courses while
+ *  students of it have paid or registered, which Remove and "Not a SIWES course" refuse. POST /siwes/admin/programmes/end, asked first
+ *  with `apply` false (what it would do) and then, with a reason, applied. What stands is kept: no payment, SIWES registration or entry
+ *  on one is touched; students held on the course unpaid are no longer asked; new students register the course free.
+ *  A course of the answer: `sharedWith`, every other undergraduate programme that carries it, at any level, whether or not it is on this
+ *  desk or takes part in a session, and any programme whose desk course it is (taking it off stops charging their students too: the
+ *  marker is the catalogue's, one for every programme); `refusal`, why it is not taken now (SIWES_COURSE_SHARED, SIWES_COURSE_IN_USE,
+ *  and, once a shared course is allowed, SIWES_COURSE_SHARED_IN_USE) — never shown as a code */
+export interface SiwesEndCourse {
+  code: string; title?: string | null; units?: number | null;
+  /** the curricula whose desk rows name it for the programme (none: a row for every curriculum, or no desk row) */
+  curricula?: string[] | null;
+  /** on the SIWES courses (the catalogue's marker); a desk row names it for the programme (atDesk) */
+  marked?: boolean | null; atDesk?: boolean | null;
+  sharedWith?: string[] | null;
+  refusal?: "SIWES_COURSE_SHARED" | "SIWES_COURSE_IN_USE" | "SIWES_COURSE_SHARED_IN_USE" | string | null;
+}
+
+/** who stands, counted before anything is written, over every planned and current session whether or not the programme is on the desk in
+ *  it: `paidOrRegistered` students of the programme with a SIWES payment standing (the old portal's too), a SIWES-page registration, or a
+ *  registration of a SIWES course on Course Registration standing on the fee; `siwesPageRegistrations` of them registered on the SIWES page;
+ *  `standingOnTheFee` those whose registration of one of the courses taken off, on Course Registration, stands on the fee (counted apart
+ *  from the SIWES-page ones; the programme's own students, and only while the entry stands — a dropped or withdrawn one is not counted),
+ *  so each of the two lies within `paidOrRegistered`; `heldUnpaid` students of the programme holding one of the courses unpaid (no longer
+ *  asked); `openReferences` students with a SIWES payment reference drawn, not paid and not expired */
+export interface SiwesEndFacts {
+  paidOrRegistered?: number | string | null; siwesPageRegistrations?: number | string | null; standingOnTheFee?: number | string | null;
+  heldUnpaid?: number | string | null; openReferences?: number | string | null;
+}
+
+/** a refusal of the answer: SIWES_COURSE_SHARED_IN_USE names the other programme (`programme`, its code) whose desk course the course is,
+ *  that keeps another SIWES course and has students who paid or registered. `courses` is every course of that programme's desk rows the
+ *  act would have cleared (`course` is the first of them, the only one an older answer names): the refusal is the answer for each */
+export interface SiwesEndRefusal { code: string; course?: string | null; courses?: string[] | null; programme?: string | null; message?: string | null }
+
+/** what siwes_end_programme answers, preview and applied alike. `nothing`: the programme takes part in no planned or current session,
+ *  carries no SIWES course and has no desk place to clear (a desk place naming a course that has ended is cleared by the applied act, so
+ *  `nothing` is false for it). `sessions`: the planned and current sessions the programme is on the desk in and so leaves; it may be empty
+ *  while students stand (the facts are over every session) */
+export interface SiwesEnd {
+  programme: string; name?: string | null; apply?: boolean | null; applied?: boolean | null; nothing?: boolean | null;
+  sessions?: string[] | null; courses?: SiwesEndCourse[] | null; facts?: SiwesEndFacts | null; refusals?: SiwesEndRefusal[] | null;
+}
+
+/** the reason an act of the Academic Office carries: ten characters or more (the database asks it of the applied act); the longest kept */
+export const END_REASON_MIN = 10;
+export const END_REASON_MAX = 400;
+
+/** what the database refuses in the reason (ten characters or more), said before it is sent; null when it passes */
+export function endReasonProblem(reason: string | null | undefined): string | null {
+  const r = (reason ?? "").trim();
+  if (r.length < END_REASON_MIN) return "Say why the programme leaves SIWES, in ten characters or more.";
+  if (r.length > END_REASON_MAX) return `Keep the reason to ${END_REASON_MAX} characters.`;
+  return null;
+}
+
+/** what the act does, said first */
+export const END_WHAT = "End SIWES takes the programme out of every planned and current session, clears its SIWES course on this desk, and takes its SIWES courses off the SIWES courses. "
+  + "What stands is kept: no payment, SIWES registration or course on a registration is touched, and a closed session keeps its record.";
+
+/** what changes for students from now on, by what is going to be taken off (`taken`) and what is left (`left`, the courses of the answer
+ *  not taken): the new rule only for the courses that stop being SIWES courses, the others charged as before — never "no SIWES fee" said
+ *  of a course that stays (D2). Where no course is taken off, the note says plainly that the courses left are charged as before; where
+ *  the programme carries no SIWES course at all, that nothing changes in what its students pay */
+export function endConsequence(taken: string[] | null | undefined, left: string[] | null | undefined): { title: string; words: string } {
+  // a separate course under one shown code (a split by curriculum) is named once
+  const off = [...new Set((taken ?? []).map((c) => shownCode(c)))];
+  const stay = [...new Set((left ?? []).map((c) => shownCode(c)))];
+  const stays = `${listed(stay)} ${stay.length === 1 ? "stays a SIWES course" : "stay SIWES courses"}`;
+  if (off.length) {
+    return { title: "From now on",
+      words: `Its students register ${listed(off)} like ${off.length === 1 ? "any other course" : "any other courses"}, with no SIWES fee, and are no longer held to the SIWES course alone.`
+        + (stay.length ? ` ${stays} and ${stay.length === 1 ? "is" : "are"} charged as before.` : "") };
+  }
+  if (stay.length) return { title: "Charging stays as before", words: `${stays}, so its students pay the SIWES fee for ${stay.length === 1 ? "it" : "them"} as before.` };
+  return { title: "Charging stays as before", words: "The programme carries no SIWES course to take off, so nothing changes in what its students pay: a SIWES course they register is charged as before." };
+}
+
+/** the tick on a course other programmes also carry: unticked, the course stays a SIWES course */
+export const END_SHARED_TICK = "It may stop being charged for those programmes too";
+
+/** the programme's name with its code, or its code alone where the name is not known */
+function endNamed(code: string, names: Record<string, string>): string {
+  return names[code] ? `${names[code]} (${code})` : code;
+}
+
+/** the programmes named, the first few by name and the rest counted: a course in the catalogue may be carried by many */
+export function endProgrammesWords(codes: string[] | null | undefined, names: Record<string, string> = {}, most = 6): string {
+  const all = (codes ?? []).map((p) => endNamed(p, names));
+  return all.length > most ? `${all.slice(0, most).join(", ")} and ${plural(all.length - most, "other programme")}` : listed(all);
+}
+
+/** a course as the act lists it: "RAD 416 — Clinical Posting/SIWES (4 units)" */
+export function endCourseWords(c: Pick<SiwesEndCourse, "code" | "title" | "units">): string {
+  return `${courseLabel(c.code, c.title)}${c.units != null ? ` (${plural(num(c.units), "unit")})` : ""}`;
+}
+
+/** where a course comes from, for the line under it: set on this desk (for which curricula), or one the programme carries; and whether it is
+ *  on the SIWES courses — a course set here but not on them has only its place on the desk cleared */
+export function endCourseDetail(c: Pick<SiwesEndCourse, "curricula" | "marked" | "atDesk">): string {
+  const curricula = c.curricula ?? [];
+  const where = c.atDesk ? `set here${curricula.length ? ` for ${curricula.join(", ")}` : ""}` : "a SIWES course the programme carries";
+  return c.marked === false ? `${where}; not on the SIWES courses` : where;
+}
+
+/** why a shared course is not taken unless the officer says so: every other programme that carries it named — whether or not it is on this
+ *  desk or takes part in a session, since the catalogue's marker is one for all (V777 charges every undergraduate who registers a marked
+ *  course) — and what taking it off does to their students, and to a programme it leaves with no SIWES course */
+export function endSharedWords(c: Pick<SiwesEndCourse, "code" | "sharedWith">, names: Record<string, string> = {}): string {
+  return `${shownCode(c.code)} is also carried by ${endProgrammesWords(c.sharedWith, names)}. `
+    + "Taking it off the SIWES courses stops charging their students the SIWES fee for it too. A programme it leaves with no SIWES course leaves its SIWES sessions too.";
+}
+
+/** the courses a refusal is the answer for: those it lists (`courses`), else the one it names (`course`) */
+function endRefusalCourses(r: Pick<SiwesEndRefusal, "course" | "courses">): string[] {
+  return Array.isArray(r.courses) && r.courses.length ? r.courses : r.course ? [r.course] : [];
+}
+
+/** why a shared course stays even where the officer allowed it: it is another programme's SIWES course on this desk, that programme keeps
+ *  another SIWES course, and some of its students have paid or registered — taking the course off would leave them bound to a SIWES
+ *  semester with no course. The way out: set that programme's SIWES course to its other course first (Set course, on its row), then End
+ *  SIWES again. The programme(s) are named by the answer's refusals (`programme`), by name where the desk knows it; never a code.
+ *  A refusal names a programme for the courses it lists (`courses`: every desk course of the programme the act would have cleared; an answer
+ *  without it names the first only, `course`): a programme that merely carries this course is not named for it by a refusal that is another
+ *  course's */
+export function endSharedInUseWords(c: Pick<SiwesEndCourse, "code">, refusals: SiwesEndRefusal[] | null | undefined, names: Record<string, string> = {}): string {
+  const who = [...new Set((refusals ?? []).filter((r) => r.code === "SIWES_COURSE_SHARED_IN_USE" && !!r.programme && endRefusalCourses(r).includes(c.code)).map((r) => r.programme as string))];
+  const one = who.length <= 1;
+  return `${shownCode(c.code)} is set on this desk as the SIWES course of ${who.length ? endProgrammesWords(who, names) : "another programme"}, which ${one ? "keeps" : "keep"} another SIWES course, `
+    + `and some of ${one ? "its" : "their"} students have paid or registered. It stays a SIWES course for now: `
+    + (one ? "set its SIWES course to its other SIWES course first (Set course, on its row of this desk)" : "set their SIWES courses to their other SIWES courses first (Set course, on each row of this desk)")
+    + ", then press End SIWES here again.";
+}
+
+/** why a course is not taken now: students are registered in the attachment semester it makes */
+export function endInUseWords(c: Pick<SiwesEndCourse, "code">): string {
+  return `${shownCode(c.code)} stays a SIWES course for now: students are registered in the attachment semester it makes. They finish the semester first, and then it can be taken off.`;
+}
+
+/** the sessions the programme leaves */
+export function endSessionsWords(sessions: string[] | null | undefined): string {
+  const s = sessions ?? [];
+  return s.length
+    ? `The programme leaves SIWES in ${listed(s)}. A session already closed keeps its record.`
+    : "The programme takes part in no planned or current session, so there is none to leave.";
+}
+
+/** who stands, in lines: those who paid or registered (their payment and registration stand), of them those registered on the SIWES page
+ *  and those whose course on Course Registration stands on the fee, those held on the course unpaid (no longer asked), the references that
+ *  can no longer be paid, and that the Bursary may refund a payment while no registration stands on it. The facts are over every planned
+ *  and current session, so the words follow them whether or not the programme is in a session: never "No student has paid or registered"
+ *  while a count of the facts says one has (D4). Every count is of the programme's own students and the two "of them" counts lie within
+ *  `paidOrRegistered`, so the larger of the three is `paidOrRegistered` itself and the headline never says more than the programme has: the
+ *  larger is taken only so that no student is "none" where a count says one stands. The "of them" line says each count as it is */
+export function endFactsWords(f: SiwesEndFacts | null | undefined): string[] {
+  const page = num(f?.siwesPageRegistrations);
+  const onFee = num(f?.standingOnTheFee);
+  const paid = Math.max(num(f?.paidOrRegistered), page, onFee);
+  const unpaid = num(f?.heldUnpaid);
+  const open = num(f?.openReferences);
+  const lines = [paid > 0
+    ? `${plural(paid, "student")} ${paid === 1 ? "has" : "have"} paid or registered: their payment and registration stand.`
+    : "No student has paid or registered."];
+  if (paid > 0 && (page > 0 || onFee > 0)) {
+    lines.push(`Of them, ${[page > 0 ? `${page} registered on the SIWES page` : "", onFee > 0 ? `${onFee} ${onFee === 1 ? "has" : "have"} a SIWES course registered on Course Registration` : ""].filter(Boolean).join(" and ")}.`);
+  }
+  if (unpaid > 0) lines.push(`${plural(unpaid, "student")} ${unpaid === 1 ? "holds" : "hold"} the course unpaid and will not be asked to pay.`);
+  if (open > 0) lines.push(`${plural(open, "student")} ${open === 1 ? "has" : "have"} an open SIWES payment reference that can no longer be paid.`);
+  if (paid > 0) lines.push("The Bursary may refund a payment while no registration stands on it.");
+  return lines;
+}
+
+/** an answer with nothing to end, as the note the dialog shows under its own "Nothing to end" title: the title says it once, so the
+ *  sentence does not */
+export function endNothingNote(name: string | null | undefined): string {
+  return sentence(`${name || "the programme"} takes part in no planned or current session and carries no SIWES course.`);
+}
+
+/** the same, said where there is no title over it (the notice after the act) */
+export function endNothingWords(name: string | null | undefined): string {
+  return `Nothing to end: ${name || "the programme"} takes part in no planned or current session and carries no SIWES course.`;
+}
+
+/** an answer that lists no course but is not "nothing" (E6): with a session, only the programme's place in the sessions and on this desk
+ *  ends; with none, its place on this desk is all there is — it names a course that has ended, and the act clears it */
+export function endNoCourseWords(sessions: string[] | null | undefined): string {
+  return (sessions ?? []).length
+    ? "The programme carries no SIWES course: only its place in the sessions and on this desk ends."
+    : "The programme takes part in no planned or current session and carries no SIWES course, but a SIWES course set for it on this desk names a course that has ended: End SIWES clears it.";
+}
+
+/** the officer's choices over the act's courses: those unticked (`off`), the shared ones they allowed to stop being charged for other
+ *  programmes too (`shared`), and those the answers say cannot be taken: in use (`inUse`, students registered in the attachment semester
+ *  they make) or another programme's desk course with students standing (`sharedInUse`, found only once the shared course is allowed) */
+export interface SiwesEndPicks { off: string[]; shared: string[]; inUse: string[]; sharedInUse?: string[] }
+
+export type SiwesEndState = "TAKEN" | "OFF" | "SHARED" | "SHARED_IN_USE" | "IN_USE";
+
+/** what the dialog has been told so far, kept as the reads come in: a refusal is found only under the choice that asks for it (a shared
+ *  course is judged for its use only once it is allowed), and the next read, without that choice, no longer carries it. `inUse`: the
+ *  courses students are registered in the attachment semester of; `sharedInUse`: the courses that are another programme's desk course
+ *  with students standing, with `refusals`, the answers' entries naming those programmes.
+ *  `inUse` is the attachment semester's and does not depend on what else is taken, so it is kept for the life of the dialog. `sharedInUse`
+ *  and `refusals` do: the database judges that the other programme "keeps another SIWES course" against the courses of the same call, so a
+ *  course refused read with some courses is accepted read with others. They are kept only for the officer's choice they were found
+ *  under (`choice`, endChoiceKey): within it they only grow, which is what lets the dialog settle; a new choice finds them again, from the
+ *  read that asks for every course it takes. `choice` is absent from what was found under none */
+export interface SiwesEndLearned { inUse: string[]; sharedInUse: string[]; refusals: SiwesEndRefusal[]; choice?: string }
+
+export const END_LEARNED_NONE: SiwesEndLearned = { inUse: [], sharedInUse: [], refusals: [] };
+
+/** the officer's own choice, apart from what the reads found: the courses unticked, and the shared ones allowed to stop being charged */
+export interface SiwesEndChoice { off: string[]; shared: string[] }
+
+export const END_CHOICE_NONE: SiwesEndChoice = { off: [], shared: [] };
+
+/** a course ticked (taken) or unticked */
+export function endTick(c: SiwesEndChoice, code: string, on: boolean): SiwesEndChoice {
+  return { ...c, off: on ? c.off.filter((x) => x !== code) : c.off.includes(code) ? c.off : [...c.off, code] };
+}
+
+/** a shared course allowed, or not allowed, to stop being charged for the other programmes too; allowing is taking it, so an earlier
+ *  unticking of it is undone */
+export function endAllow(c: SiwesEndChoice, code: string, on: boolean): SiwesEndChoice {
+  return { off: on ? c.off.filter((x) => x !== code) : c.off, shared: on ? (c.shared.includes(code) ? c.shared : [...c.shared, code]) : c.shared.filter((x) => x !== code) };
+}
+
+/** the choice as one string, whatever the order it was made in */
+export function endChoiceKey(c: SiwesEndChoice): string {
+  return `${JSON.stringify([...c.off].sort())}|${JSON.stringify([...c.shared].sort())}`;
+}
+
+/** the courses an answer refuses because students are registered in the attachment semester they make */
+export function endInUseCodes(...answers: (SiwesEnd | null | undefined)[]): string[] {
+  const codes = new Set<string>();
+  for (const a of answers) for (const c of a?.courses ?? []) if (c.refusal === "SIWES_COURSE_IN_USE") codes.add(c.code);
+  return [...codes];
+}
+
+/** what the answers add to what is known. The same object comes back when nothing is new, so a state set from it does not render again */
+export function endLearn(prev: SiwesEndLearned, ...answers: (SiwesEnd | null | undefined)[]): SiwesEndLearned {
+  const inUse = new Set(prev.inUse);
+  const sharedInUse = new Set(prev.sharedInUse);
+  const refusals = new Map(prev.refusals.map((r) => [`${r.course ?? ""}|${r.programme ?? ""}`, r] as const));
+  for (const a of answers) {
+    for (const c of a?.courses ?? []) {
+      if (c.refusal === "SIWES_COURSE_IN_USE") inUse.add(c.code);
+      if (c.refusal === "SIWES_COURSE_SHARED_IN_USE") sharedInUse.add(c.code);
+    }
+    for (const r of a?.refusals ?? []) if (r.code === "SIWES_COURSE_SHARED_IN_USE") refusals.set(`${r.course ?? ""}|${r.programme ?? ""}`, r);
+  }
+  if (inUse.size === prev.inUse.length && sharedInUse.size === prev.sharedInUse.length && refusals.size === prev.refusals.length) return prev;
+  return { inUse: [...inUse], sharedInUse: [...sharedInUse], refusals: [...refusals.values()], ...(prev.choice !== undefined ? { choice: prev.choice } : {}) };
+}
+
+/** what the answers to the read of the choice `choiceKey` add to what is known. What was found under another choice is dropped (the
+ *  attachment semesters' `inUse` is kept): the shared-in-use refusals answer the courses of one call, so they are found again by the read
+ *  of the new choice, which asks for every course the choice takes. Under one choice what is found only grows, so the dialog settles.
+ *  The same object comes back when nothing is new, so a state set from it does not render again */
+export function endLearnUnder(prev: SiwesEndLearned, choiceKey: string, ...answers: (SiwesEnd | null | undefined)[]): SiwesEndLearned {
+  if (prev.choice === choiceKey) return endLearn(prev, ...answers);
+  const learned = endLearn({ inUse: prev.inUse, sharedInUse: [], refusals: [], choice: choiceKey }, ...answers);
+  const same = learned.inUse.length === prev.inUse.length && learned.sharedInUse.length === 0 && learned.refusals.length === 0
+    && prev.sharedInUse.length === 0 && prev.refusals.length === 0;
+  return same ? prev : learned;
+}
+
+/** the picks of the officer's choice now: the courses unticked and the shared ones allowed, what is known to be in use, and the courses
+ *  found to be another programme's desk course with students standing — only those found under this very choice */
+export function endPicksOf(choice: SiwesEndChoice, learned: SiwesEndLearned): SiwesEndPicks {
+  return { off: choice.off, shared: choice.shared, inUse: learned.inUse, sharedInUse: learned.choice === endChoiceKey(choice) ? learned.sharedInUse : [] };
+}
+
+/** what the dialog's state asks the database: the courses it takes, whether a shared one is allowed, and the key of that read. The dialog
+ *  reads again whenever the key is not the one of the answer it shows */
+export function endAsk(courses: SiwesEndCourse[] | null | undefined, choice: SiwesEndChoice, learned: SiwesEndLearned): { picks: SiwesEndPicks; send: string[]; sharedOk: boolean; key: string } {
+  const picks = endPicksOf(choice, learned);
+  const send = endCoursesToSend(courses, picks);
+  const sharedOk = endSharedOk(courses, picks);
+  return { picks, send, sharedOk, key: endSelectionKey(send, sharedOk) };
+}
+
+/** where a course stands: in use (never taken), another programme's desk course with students standing (never taken), shared and not
+ *  allowed (not taken), unticked (not taken), or taken */
+export function endCourseState(c: Pick<SiwesEndCourse, "code" | "sharedWith" | "refusal">, picks: SiwesEndPicks): SiwesEndState {
+  if (c.refusal === "SIWES_COURSE_IN_USE" || picks.inUse.includes(c.code)) return "IN_USE";
+  if (c.refusal === "SIWES_COURSE_SHARED_IN_USE" || (picks.sharedInUse ?? []).includes(c.code)) return "SHARED_IN_USE";
+  if ((c.sharedWith ?? []).length > 0 && !picks.shared.includes(c.code)) return "SHARED";
+  return picks.off.includes(c.code) ? "OFF" : "TAKEN";
+}
+
+/** the codes of the courses the act is asked to take off */
+export function endCoursesToSend(courses: SiwesEndCourse[] | null | undefined, picks: SiwesEndPicks): string[] {
+  return (courses ?? []).filter((c) => endCourseState(c, picks) === "TAKEN").map((c) => c.code);
+}
+
+/** whether the officer has allowed a course another programme carries to stop being charged for it too: the act refuses one otherwise */
+export function endSharedOk(courses: SiwesEndCourse[] | null | undefined, picks: SiwesEndPicks): boolean {
+  return (courses ?? []).some((c) => (c.sharedWith ?? []).length > 0 && endCourseState(c, picks) === "TAKEN");
+}
+
+/** the body POST /siwes/admin/programmes/end takes: `courses` null names none (every course the programme carries); an empty list takes
+ *  none off */
+export function endBody(programmeCode: string, reason: string, apply: boolean, courses: string[] | null, sharedOk: boolean) {
+  return { programmeCode, reason: reason.trim(), apply, courses, sharedOk };
+}
+
+/** the choice a read answers, as one string: the courses asked to be taken off and whether a shared one is allowed */
+export function endSelectionKey(courses: string[], sharedOk: boolean): string {
+  return `${JSON.stringify(courses)}|${sharedOk}`;
+}
+
+/** said where no course is chosen to be taken off: the programme still leaves its sessions and its place on the desk */
+export const END_NO_COURSE = "No course is taken off the SIWES courses: the programme leaves its sessions and its place on this desk, and its courses stay SIWES courses.";
+
+/** what is said when the programme has left, or that there was nothing to end */
+export function endDoneWords(r: Partial<SiwesEnd> | null | undefined): { words: string; tone: "ok" | "info" } {
+  const name = r?.name || r?.programme || "The programme";
+  // nothing was written: said as it is, never "carries no SIWES course" of a programme whose courses all stay SIWES courses
+  if (!r?.applied) {
+    return { words: (r?.courses ?? []).length ? `Nothing was ended: ${name} takes part in no planned or current session, and its SIWES courses stay SIWES courses.` : endNothingWords(r?.name || r?.programme), tone: "info" };
+  }
+  const sessions = r.sessions ?? [];
+  // a separate course under one shown code (a split by curriculum) is named once, as the dialog's own note names it
+  const off = [...new Set((r.courses ?? []).filter((c) => !c.refusal).map((c) => shownCode(c.code)))];
+  const parts = [`${name} has left SIWES${sessions.length ? ` in ${listed(sessions)}` : ""}`];
+  if (off.length) parts.push(`${listed(off)} ${off.length === 1 ? "is no longer a SIWES course" : "are no longer SIWES courses"}`);
+  // no session to leave and no course taken: its place on the desk, set for a course that has ended, was all there was
+  else if (!sessions.length) parts.push("its SIWES course set on this desk is cleared");
+  return { words: `${parts.join("; ")}. Every payment and registration that stands is kept.`, tone: "ok" };
 }
 
 /** the sentence under the SIWES courses: each department's own course, how one comes to be listed, and which of them carry the fee —
@@ -1700,7 +2149,10 @@ export function notEligibleWords(reasons: string[] | null | undefined): string {
 }
 
 /** where a student on the desk stands: registered, paid and not registered, not paid — or, for a student of a programme taking SIWES
- *  who is not eligible and has paid nothing, why not (never "Yet to pay": they owe nothing) */
+ *  who is not eligible and has paid nothing, why not (never "Yet to pay": they owe nothing). V812: the roster's reasons are the
+ *  configuration's (registration.siwes_reasons_at), never NO_SIWES_COURSE, and after End SIWES it lists only the students registered on
+ *  the SIWES page, so no state of this list speaks of a programme that has left SIWES: the detail of a listed student does (siwesDetailNote),
+ *  and the Bursary's payment list carries the money of one who only paid */
 export function rowState(r: Pick<SiwesStudentRow, "paid" | "registered" | "eligible" | "reasons">): [string, "ok" | "warn" | "bad" | "grey"] {
   if (r.registered) return ["Registered", "ok"];
   if (r.paid) return ["Paid, not registered", "warn"];
