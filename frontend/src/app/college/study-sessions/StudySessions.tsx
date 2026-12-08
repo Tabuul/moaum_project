@@ -4,6 +4,7 @@
  *  number, programme, previous and new session, level, when, by whom, how it stood), and a student's session set by an office — any
  *  approved session on the calendar's rules, a repeated year included, or back to the University's — with the reason. */
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Problem } from "@/lib/api";
 import { reasonHeader } from "@/lib/reason";
@@ -14,6 +15,13 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { notify, notifyProblem } from "@/components/proto/Toast";
 import { day } from "@/lib/format";
 import { approvalWords, whyWords, type StudySessionPage } from "@/app/student/StudySession";
+import { memberEventWords } from "@/lib/mbbs-cohorts";
+
+/** V810: one change of the student's cohort (GET /college/cohorts/student/{id}) */
+interface CohortEvent {
+  kind: string; from_name: string | null; to_name: string | null; level_from: number | null; level_to: number | null; session_from: string | null;
+  session_to: string | null; at: string; office: string | null; reason: string | null; detail: string | null;
+}
 
 export interface StudySessionsView {
   university: string | null;
@@ -28,7 +36,7 @@ const SETTERS = ["academic", "registrar", "dregistrar", "provost", "collegesecre
 
 /** how a change stood, as an office reads it (the student's dashboard says "Your own choice") */
 function how(a: string): string {
-  return a === "NOT_REQUIRED" ? "The student's choice" : approvalWords(a);
+  return a === "NOT_REQUIRED" ? "The student's choice" : a === "COHORT" ? "Moved with the cohort" : approvalWords(a);
 }
 
 export function StudySessions({ view, search, actingOffice }: { view: StudySessionsView; search: string; actingOffice: string | null }) {
@@ -41,18 +49,27 @@ export function StudySessions({ view, search, actingOffice }: { view: StudySessi
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Problem | null>(null);
+  // V810: the student's cohorts over time (GET /college/cohorts/student/{id}); none shown where the office may not read cohorts
+  const [cohortEvents, setCohortEvents] = useState<CohortEvent[]>([]);
   const maySet = SETTERS.includes(actingOffice ?? "");
 
   async function find() {
     if (!number.trim()) return;
     setErr(null);
     setFound(null);
+    setCohortEvents([]);
     const r = await fetch(`/api/bff/api/v1/study-sessions/student?number=${encodeURIComponent(number.trim())}`, { cache: "no-store" });
     const j = await r.json().catch(() => null);
     if (!r.ok) { const p: Problem = j ?? { status: r.status, title: r.statusText }; setErr(p); notifyProblem(p); return; }
     setFound(j as StudySessionPage);
     setPick("");
     setReason("");
+    const studentId = (j as { student?: { id?: string } }).student?.id;
+    if (studentId) {
+      const c = await fetch(`/api/bff/api/v1/college/cohorts/student/${encodeURIComponent(studentId)}`, { cache: "no-store" }).catch(() => null);
+      const cj = c && c.ok ? await c.json().catch(() => null) : null;
+      if (cj && Array.isArray(cj.events)) setCohortEvents(cj.events as CohortEvent[]);
+    }
   }
 
   async function save() {
@@ -110,7 +127,14 @@ export function StudySessions({ view, search, actingOffice }: { view: StudySessi
                 ["Session now", <span key="s"><b>{found.session}</b> {found.own ? <Pil kind="info">own</Pil> : <Pil kind="grey">the University&rsquo;s</Pil>}</span>],
               ]} />
               {!found.eligible ? <Note kind="info" title="This student stands in the University's session">{found.refusal === "NOT_COLLEGE_PROGRAMME" ? "Only a programme the College runs on its own calendar (MBBS) has sessions of its own." : `Not open to this record (${found.refusal}).`}</Note> : null}
-              {found.eligible && maySet ? (
+              {/* V810: a student of an active MBBS cohort stands in the cohort's session — the cohort is moved, or the student transferred or removed */}
+              {found.cohort ? (
+                <Note kind="info" title={`In the cohort ${found.cohort.name}`}>
+                  Its session ({found.cohort.session}) is theirs — move the cohort, or transfer or remove the student.{" "}
+                  <Link className="lnk b600" href={`/college/cohorts/${found.cohort.id}`}>Open the cohort</Link>
+                </Note>
+              ) : null}
+              {found.eligible && maySet && !found.cohort ? (
                 <div className="row row--inline row--tight mt-1" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
                   <label className="sub2" htmlFor="ss-set">Set the session
                     <select id="ss-set" className="ctl" value={pick} onChange={(e) => setPick(e.target.value)} style={{ display: "block", minWidth: 280 }}>
@@ -129,6 +153,14 @@ export function StudySessions({ view, search, actingOffice }: { view: StudySessi
                 <DTable cols={["When|mid", "From", "To", "Level|mid", "How", "By"]} rows={found.history.map((h, i) => [
                   <span key={`a${i}`} className="tnum">{day(h.at)}</span>, h.from_session ?? "The University's", h.to_session ?? "The University's",
                   h.level != null ? String(h.level) : "—", <span key={`h${i}`}>{how(h.approval)}{h.reason ? <div className="sub2">{h.reason}</div> : null}</span>, h.by_name ?? "—",
+                ])} />
+              ) : null}
+              {cohortEvents.length ? (
+                <DTable title="Cohort changes" cols={["When|mid", "What", "From", "To", "Level|mid", "Session", "Why"]} rows={cohortEvents.map((e, i) => [
+                  <span key={`a${i}`} className="tnum">{day(e.at)}</span>, memberEventWords(e.kind, null, null, null), e.from_name ?? "—", e.to_name ?? "—",
+                  e.level_from != null ? `${e.level_from}${e.level_to != null && e.level_to !== e.level_from ? ` → ${e.level_to}` : ""}` : "—",
+                  `${e.session_from ?? "—"}${e.session_to && e.session_to !== e.session_from ? ` → ${e.session_to}` : ""}`,
+                  <span key={`w${i}`} className="sub2">{e.reason ?? "—"}{e.detail ? <div>{e.detail}</div> : null}</span>,
                 ])} />
               ) : null}
             </div>
@@ -159,7 +191,7 @@ export function StudySessions({ view, search, actingOffice }: { view: StudySessi
         ) : <PBody><div className="sub2">No change yet.</div></PBody>}
       </Panel>
 
-      {confirm && found ? (
+      {confirm && found && !found.cohort ? (
         <Modal title={`Set ${found.student.name}'s session?`} onClose={() => { if (!busy) setConfirm(false); }}
           foot={<div className="row row--inline row--tight row--right" style={{ gap: 8 }}>
             <Btn kind="ghost" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Btn>

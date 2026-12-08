@@ -1283,16 +1283,17 @@ class CollegeController {
             waiting.add(Map.of("kind", "coordinator", "level", r.get("level"), "text", r.get("level") + " Level has no MBBS Coordinator appointed", "href", "/people"));
         }
         // V606: the fees position of the College's own years — its own programmes' (MBBS) students from 200 Level, each student's
-        // semesters cleared read for them alone (two passes over every student of the University took six seconds on the live copy)
+        // semesters cleared read for them alone (two passes over every student of the University took six seconds on the live copy);
+        // V810: each in their own session (a cohort standing a session behind the University's is read in it, not as unpaid in the University's)
         List<Map<String, Object>> fees = jdbc.sql("""
                 SELECT st.current_level AS level, count(*) AS students,
-                       count(*) FILTER (WHERE finance.semester_cleared(st.id, :s, 1)) AS first_cleared,
-                       count(*) FILTER (WHERE finance.semester_cleared(st.id, :s, 2)) AS second_cleared,
+                       count(*) FILTER (WHERE finance.semester_cleared(st.id, people.student_current_session(st.id), 1)) AS first_cleared,   -- V810: each in their own session
+                       count(*) FILTER (WHERE finance.semester_cleared(st.id, people.student_current_session(st.id), 2)) AS second_cleared,
                        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM college.enrolment e WHERE e.student_id = st.id AND e.state IN ('OPEN','RESIT') AND e.registered_at IS NOT NULL)) AS registered
                   FROM people.student st
                  WHERE college.runs_programme(st.programme_code) AND st.status IN ('ACTIVE','PROBATION','ADMITTED') AND st.current_level BETWEEN 200 AND 600
                  GROUP BY st.current_level ORDER BY st.current_level
-                """).param("s", session).query().listOfRows();
+                """).query().listOfRows();
         List<Map<String, Object>> recent = jdbc.sql("""
                 SELECT coalesce(st.matric_no, st.admission_no) AS number, st.surname, st.other_names, d.from_level AS level, d.session, d.outcome, d.honours, d.confirmed_on, d.minute
                   FROM college.progression_decision d JOIN people.student st ON st.id = d.student_id

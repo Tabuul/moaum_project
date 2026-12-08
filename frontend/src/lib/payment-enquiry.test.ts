@@ -1,0 +1,127 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { EMPTY_FILTERS, EXPORT_HEADERS, OWED_ORDER, OWED_WORDS, STATUS_WORDS, apiQuery, appliedLines, applyPreset, cursorOf, drill, exportCells, exportRefusal,
+  gatewayWord, monthRange, owedWord, pageHref, payerName, readFilters, receivedTotal, rowsSummary, statusWord, summaryLines, withFilters, type EnquiryRow } from "./payment-enquiry.ts";
+
+/** an invented row: a College student's school fees, part refunded */
+const row: EnquiryRow = {
+  sort_key: "1765180800.123456", src: "STUDENT", payment_id: "00000000-0000-0000-0000-0000000000a1", reference: "MOAUM-FEE-000001-0001", receipt_no: "RC-1",
+  number: "MOAUM/MED/81/10001", surname: "INVENTED", other_names: "Student", faculty_code: "BAMS", faculty: "Basic Medical Sciences", dept_code: "ANA",
+  department: "Anatomy", programme_code: "C00061", programme: "MBBS", level: 300, cohort: "MBBS2023", session: "2025/2026", semester: 1, category: "SCHOOL_FEES",
+  category_label: "School fees", purpose_code: "SCHOOL_FEES", purpose_label: "School fees", purpose: "School fees 2025/2026 First Semester", amount: "70000.00",
+  refunded: "20000.00", paid_on: "2026-12-08T08:00:00Z", generated_at: "2026-12-08T07:00:00Z", confirmed_at: "2026-12-08T08:00:00Z", expires_at: null,
+  channel: "Quickteller · Bank", gateway: "paydirect", gateway_reference: "FBN|123", status: "PART_REFUNDED", received: true,
+};
+
+test("every status has its words, an expired reference reads as unpaid and never as failed money", () => {
+  for (const s of ["SUCCESSFUL", "PART_REFUNDED", "REFUNDED", "REVERSED", "PENDING", "EXPIRED", "SUPERSEDED"]) assert.ok(STATUS_WORDS[s], s);
+  assert.equal(statusWord("EXPIRED"), "Expired unpaid");
+  assert.ok(!Object.values(STATUS_WORDS).some((w) => /fail/i.test(w)));
+  for (const s of OWED_ORDER) assert.ok(OWED_WORDS[s], s);
+  assert.equal(owedWord("PENDING"), "Pending");
+  assert.equal(gatewayWord("MANUAL/BANK"), "Manual / bank");
+  assert.equal(gatewayWord("unknown"), "unknown");
+});
+
+test("the filters read from the address bar and written back, several categories and statuses as repeated parameters", () => {
+  const f = readFilters({ session: "2025/2026", category: ["SCHOOL_FEES", "GST"], status: "PENDING,EXPIRED", junk: "x", q: "  ada " });
+  assert.equal(f.category, "SCHOOL_FEES,GST");
+  assert.equal(f.q, "ada");
+  const q = new URLSearchParams(apiQuery({ ...f, preset: "today" }, { limit: 50, after: null }));
+  assert.deepEqual(q.getAll("category"), ["SCHOOL_FEES", "GST"]);
+  assert.deepEqual(q.getAll("status"), ["PENDING", "EXPIRED"]);
+  assert.equal(q.get("preset"), null);
+  assert.equal(q.get("limit"), "50");
+  assert.equal(q.has("after"), false);
+  assert.equal(pageHref("/finance/enquiry", EMPTY_FILTERS), "/finance/enquiry");
+  assert.match(pageHref("/finance/enquiry", f), /^\/finance\/enquiry\?session=2025%2F2026/);
+});
+
+test("a faculty clears the department and programme under it; dates typed make the range custom", () => {
+  const f = { ...EMPTY_FILTERS, faculty: "BAMS", dept: "ANA", programme: "C00061" };
+  assert.deepEqual([withFilters(f, { faculty: "SC" }).dept, withFilters(f, { faculty: "SC" }).programme], ["", ""]);
+  assert.equal(withFilters(f, { dept: "PHY" }).programme, "");
+  assert.equal(withFilters(f, { programme: "C00062" }).dept, "ANA");
+  assert.equal(withFilters({ ...EMPTY_FILTERS, preset: "today" }, { from: "2026-01-01" }).preset, "custom");
+});
+
+test("the date presets: today, yesterday, a week from Monday, this and the previous month, and the academic session", () => {
+  const now = new Date(2026, 11, 9, 10, 0); // Wednesday 9 December 2026
+  const p = (k: string) => applyPreset(EMPTY_FILTERS, k, "2025/2026", now);
+  assert.deepEqual([p("today").from, p("today").to], ["2026-12-09", "2026-12-09"]);
+  assert.deepEqual([p("yesterday").from, p("yesterday").to], ["2026-12-08", "2026-12-08"]);
+  assert.deepEqual([p("this_week").from, p("this_week").to], ["2026-12-07", "2026-12-09"]);
+  assert.deepEqual([p("this_month").from, p("this_month").to], ["2026-12-01", "2026-12-09"]);
+  assert.deepEqual([p("previous_month").from, p("previous_month").to], ["2026-11-01", "2026-11-30"]);
+  const s = p("this_session");
+  assert.deepEqual([s.session, s.from, s.to, s.preset], ["2025/2026", "", "", "this_session"]);
+  const january = applyPreset(EMPTY_FILTERS, "previous_month", null, new Date(2027, 0, 15));
+  assert.deepEqual([january.from, january.to], ["2026-12-01", "2026-12-31"]);
+  assert.deepEqual([p("").from, p("").preset], ["", ""]);
+});
+
+test("a click on a breakdown sets its filter; a month its first and last day", () => {
+  assert.deepEqual(drill("DEPARTMENT", "ANA"), { dept: "ANA", programme: "" });
+  assert.deepEqual(drill("CATEGORY", "GST"), { category: "GST" });
+  assert.deepEqual(drill("OTHER", "ACCEPTANCE LETTER (legacy)"), { category: "OTHER" });
+  assert.deepEqual(drill("STATUS", "PENDING"), { status: "PENDING" });
+  assert.deepEqual(drill("MONTH", "2024-02"), { from: "2024-02-01", to: "2024-02-29", preset: "custom" });
+  assert.equal(drill("LEVEL", null), null);
+  assert.equal(drill("NOPE", "x"), null);
+  assert.deepEqual(monthRange("2026-12"), { from: "2026-12-01", to: "2026-12-31" });
+  assert.equal(monthRange("2026-13"), null);
+});
+
+test("the keyset cursor is the last row's sort key and payment; an export too large is refused in words, never cut short", () => {
+  assert.equal(cursorOf(row), "1765180800.123456|00000000-0000-0000-0000-0000000000a1");
+  assert.equal(cursorOf(null), null);
+  assert.equal(exportRefusal(5000, "PDF"), null);
+  assert.match(exportRefusal(5001, "PDF") ?? "", /5,001 payments match; narrow the filters to 5,000 or fewer for a PDF/);
+  assert.equal(exportRefusal(50_000, "XLSX"), null);
+  assert.match(exportRefusal(50_001, "XLSX") ?? "", /50,000 or fewer for an Excel workbook/);
+});
+
+test("an export row carries every column the screen shows, the amounts as numbers", () => {
+  const cells = exportCells(row);
+  assert.equal(cells.length, EXPORT_HEADERS.length);
+  assert.equal(cells[EXPORT_HEADERS.indexOf("Amount (NGN)")], 70000);
+  assert.equal(cells[EXPORT_HEADERS.indexOf("Refunded (NGN)")], 20000);
+  assert.equal(typeof cells[EXPORT_HEADERS.indexOf("Amount (NGN)")], "number");
+  assert.equal(cells[EXPORT_HEADERS.indexOf("Status")], "Part refunded");
+  assert.equal(cells[EXPORT_HEADERS.indexOf("Gateway")], "PAYDirect");
+  assert.equal(payerName(row), "INVENTED, Student");
+  // an Other payment shows its own label, not "Other"
+  const other = exportCells({ ...row, purpose_code: "OTHER", purpose_label: "Other", purpose: "ACCEPTANCE LETTER (legacy)" });
+  assert.equal(other[EXPORT_HEADERS.indexOf("Purpose")], "ACCEPTANCE LETTER (legacy)");
+  assert.equal(receivedTotal([row, { ...row, amount: "5", received: false }]), 70000);
+});
+
+test("the export's heading is built from what the API applied: the College's forced faculties, the session it defaulted to, every filter", () => {
+  const lines = appliedLines({ college: true, facs: ["BAMS"], session: "2025/2026", cats: ["SCHOOL_FEES", "GST"], status: ["EXPIRED"], sex: "F", from: "2026-01-01" },
+    { faculties: { BAMS: "Basic Medical Sciences" }, categories: { SCHOOL_FEES: "School fees" } });
+  assert.deepEqual(lines[0], ["Scope", "College: Basic Medical Sciences"]);
+  assert.ok(lines.some(([k, v]) => k === "Categories" && v === "School fees, GST"));
+  assert.ok(lines.some(([k, v]) => k === "Status" && v === "Expired unpaid"));
+  assert.ok(lines.some(([k, v]) => k === "Gender" && v === "Female"));
+  assert.ok(lines.some(([k, v]) => k === "Payment date" && v === "2026-01-01 to …"));
+  const uni = appliedLines({ college: false, session: "2025/2026", sessionDefaulted: true });
+  assert.deepEqual(uni[0], ["Scope", "The University"]);
+  assert.deepEqual(uni[1], ["Session", "2025/2026 (the University's current session)"]);
+  const sum = summaryLines({ received: "75000", refunded: "25000", net: "50000", reversed: "9000", ok: 3, pending: 1, expired: 1, wallet: 0, carried: 0 }, 5);
+  assert.deepEqual(sum[0], ["Matching payments", "5 of 5 matching"]);
+  assert.deepEqual(sum[1], ["Total received", "NGN 75,000.00"]);
+});
+
+test("an export's heading sums exactly its own rows: received, refunded (never on a reversed row), reversed, and the count of each status", () => {
+  const lines = rowsSummary([
+    { amount: "70000", refunded: "20000", received: true, status: "PART_REFUNDED" },
+    { amount: "9000", refunded: "0", received: false, status: "REVERSED" },
+    { amount: "30000", refunded: "0", received: false, status: "PENDING" },
+    { amount: "20000", refunded: "0", received: false, status: "SUCCESSFUL" },
+  ]);
+  assert.deepEqual(lines[0], ["Matching payments", "4 of 4 matching"]);
+  assert.deepEqual(lines[1], ["Total received", "NGN 70,000.00"]);
+  assert.deepEqual(lines[2], ["Refunded", "NGN 20,000.00"]);
+  assert.deepEqual(lines[3], ["Reversed", "NGN 9,000.00"]);
+  assert.deepEqual(lines[5], ["Pending / expired unpaid / reversed", "1 / 0 / 1"]);
+});

@@ -108,7 +108,7 @@ public class AuditContextFilter extends OncePerRequestFilter {
             }
             if (active != null) {
                 AuditContextHolder.set(new AuditContext(actor, active, request.getHeader(REASON_HEADER),
-                        CorrelationIdFilter.of(request), request.getRemoteAddr()));
+                        CorrelationIdFilter.of(request), ng.edu.moaum.portal.shared.ClientAddress.of(request)));   // V810: the person's address, not the proxy's
             }
         }
         try {

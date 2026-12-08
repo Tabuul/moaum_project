@@ -40,7 +40,7 @@ export default async function CoordinatorPage() {
       </Note>
       <Tiles items={[
         ["Level", `${s.level}`, null, ex.code ? `${ex.code} — ${ex.name}` : "No examination"],
-        ["Cohorts running", String(running.length), null, running.map((c) => c.session).join(" · ") || "None open"],
+        ["Years running", String(running.length), null, running.map((c) => c.session).join(" · ") || "None open"],
         ["Students at the level", String(running.reduce((n, c) => n + c.open + c.resit, 0)), null, `${running.reduce((n, c) => n + c.registered, 0)} fully registered`],
         ["Awaiting the Board", String(s.cohorts.reduce((n, c) => n + c.provisional, 0)), s.cohorts.some((c) => c.provisional) ? "var(--red-ink)" : null, "Provisional decisions"],
       ]} />
@@ -65,8 +65,8 @@ export default async function CoordinatorPage() {
         )}
       </Panel>
       {s.subjects?.length ? (
-        <Panel title={`Results by subject · ${ex.code ?? ""}`} right="Each open cohort: how many have a result, how many passed, how many were barred">
-          <DTable cols={["Cohort|mid", "Subject", "Resulted|mid", "Passed|mid", "Barred|mid", "Progress"]} rows={s.subjects.map((x, i) => {
+        <Panel title={`Results by subject · ${ex.code ?? ""}`} right="Each open year: how many have a result, how many passed, how many were barred">
+          <DTable cols={["Session|mid", "Subject", "Resulted|mid", "Passed|mid", "Barred|mid", "Progress"]} rows={s.subjects.map((x, i) => {
             const pct = x.cohort ? Math.round((100 * x.resulted) / x.cohort) : 0;
             return [
               <strong className="tnum" key={"s" + i}>{x.session}</strong>,
@@ -79,9 +79,9 @@ export default async function CoordinatorPage() {
           })} />
         </Panel>
       ) : null}
-      <Panel title={`Cohorts at ${s.level} Level`} right={`The next year opens in ${s.nextSession}`}>
+      <Panel title={`Years at ${s.level} Level`} right={`The next year opens in ${s.nextSession}`}>
         {s.cohorts.length === 0 ? <PBody><div className="sub2">No student has a {s.level} Level year yet.</div></PBody> : (
-          <DTable cols={["Cohort|mid", "Students|mid", "Registered|mid", "Year|mid", "Runs", "With results|mid", "Decisions|mid", "Waiting on"]} rows={s.cohorts.map((c) => [
+          <DTable cols={["Session|mid", "Students|mid", "Registered|mid", "Year|mid", "Runs", "With results|mid", "Decisions|mid", "Waiting on"]} rows={s.cohorts.map((c) => [
             <strong className="tnum" key="s">{c.session}</strong>,
             <span className="tnum" key="n">{c.students}</span>,
             <span className="tnum" key="r">{c.registered}</span>,

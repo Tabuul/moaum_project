@@ -22,10 +22,14 @@ export interface StudySessionChange {
   at: string; from_session: string | null; to_session: string | null; level: number | null; office: string | null; approval: string;
   reason: string | null; by_name: string | null;
 }
+/** V810: the active MBBS cohort a student is in — its session is theirs */
+export interface StudySessionCohort { id: string; code: string; name: string; session: string; level: number }
 export interface StudySessionPage {
   eligible: boolean; refusal: string | null; session: string; own: boolean; university: string | null;
   student: { matric_no: string | null; name: string; current_level: number; programme: string | null; behind_max: number | null };
   options: StudySessionOption[]; history: StudySessionChange[];
+  /** V810: the student's active MBBS cohort, and the MBBS session the College runs */
+  cohort?: StudySessionCohort | null; mbbsSession?: string | null;
 }
 
 /** why a session cannot be chosen, in words */
@@ -35,13 +39,15 @@ export function whyWords(why: string | null): string {
     case "TOO_FAR_BEHIND": return "further behind the University than your programme allows";
     case "BEHIND_YOUR_REGISTRATION": return "earlier than a session you registered courses in";
     case "LEVEL_REGISTERED_ELSEWHERE": return "your present level is registered in another session";
+    case "REGISTERED_AT_ANOTHER_LEVEL": return "that session holds your registration of another level";
     default: return why ? why.replace(/_/g, " ").toLowerCase() : "";
   }
 }
 
-/** how a change stood: the student's own choice, an office's, the roll-over */
+/** how a change stood: the student's own choice, an office's, the roll-over, their cohort's (V810) */
 export function approvalWords(a: string): string {
-  return a === "NOT_REQUIRED" ? "Your own choice" : a === "SET_BY_OFFICE" ? "Set by an office" : a === "ROLL_OVER" ? "Session roll-over" : a;
+  return a === "NOT_REQUIRED" ? "Your own choice" : a === "SET_BY_OFFICE" ? "Set by an office" : a === "ROLL_OVER" ? "Session roll-over"
+    : a === "COHORT" ? "Moved with your cohort" : a;
 }
 
 export function StudySession() {
@@ -62,6 +68,7 @@ export function StudySession() {
   }, []);
 
   if (!page || !page.eligible) return null;
+  const cohort = page.cohort ?? null;
   const choosable = page.options.filter((o) => o.selectable && !o.is_own);
   const chosen = page.options.find((o) => o.session === pick) ?? null;
 
@@ -107,7 +114,11 @@ export function StudySession() {
           changes your level or anything already registered or paid.
         </div>
         {err ? <ProblemNotice problem={err} /> : null}
-        <div className="row row--inline row--tight mt-1" style={{ flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
+        {/* V810: a student of an MBBS cohort stands in the cohort's session; the College moves the cohort, never one student alone */}
+        {cohort ? (
+          <Note kind="info" title="Set by your cohort">Your session is set by your cohort, {cohort.name} ({cohort.session}). The College moves the cohort.</Note>
+        ) : null}
+        {!cohort ? <div className="row row--inline row--tight mt-1" style={{ flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
           <label className="sub2" htmlFor="ss-pick" style={{ display: "block" }}>Available academic sessions
             <select id="ss-pick" className="ctl" value={pick} onChange={(e) => setPick(e.target.value)} style={{ display: "block", minWidth: 260 }}>
               <option value="">Choose a session…</option>
@@ -119,8 +130,8 @@ export function StudySession() {
             </select>
           </label>
           <Btn kind="primary" disabled={!chosen || !chosen.selectable || chosen.is_own || busy} onClick={() => setConfirm(true)}>Update session</Btn>
-        </div>
-        {!choosable.length ? <div className="sub2 mt-1">No other session is open to you now. The College or the Academic Office sets one the rules do not allow — a repeated year, for instance.</div> : null}
+        </div> : null}
+        {!cohort && !choosable.length ? <div className="sub2 mt-1">No other session is open to you now. The College or the Academic Office sets one the rules do not allow — a repeated year, for instance.</div> : null}
       </PBody>
       {page.history.length ? (
         <DTable cols={["When|mid", "From", "To", "Level|mid", "How", "By"]} rows={page.history.map((h, i) => [
@@ -132,7 +143,7 @@ export function StudySession() {
           h.by_name ?? "—",
         ])} />
       ) : null}
-      {confirm && chosen ? (
+      {confirm && chosen && !cohort ? (
         <Modal title="Change your academic session?" onClose={() => { if (!busy) setConfirm(false); }}
           foot={<div className="row row--inline row--tight row--right" style={{ gap: 8 }}>
             <Btn kind="ghost" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Btn>

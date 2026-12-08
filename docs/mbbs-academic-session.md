@@ -76,6 +76,16 @@ to MBBS students and must not change the academic session of other programmes."
   a session of their own by session, every change, a student found by number and their session set with a reason.
 - The student door's gates (biodata, school fees) let `/api/v1/me/study-session` through: the session decides the fees the student sees.
 
+## V810: the MBBS session and cohorts
+
+The College now also keeps an MBBS session for the programme and MBBS cohorts (docs/mbbs-cohorts.md). A cohort's session is written into
+each studying member's `people.study_session` (approval `COHORT`), so every reader above follows it unchanged. A member of an active
+cohort no longer chooses a session alone, nor does one office set it alone (`STUDY_SESSION_COHORT`): the College moves the cohort, or
+transfers or removes the student. The MBBS Coordinator sets the session of a student of their own level only. The session roll-over
+moves the cohorts with their members (keeping the lag) and no longer promotes a cohort member by arithmetic; V733's own-session loop now
+counts the level allowed to the session the student moves into. The allowance behind the University (`sessions_behind_max`) is set on
+the MBBS cohorts desk.
+
 ## Not done
 
 - The two C00061 records with entry mode POSTGRADUATE (900 Level) follow the School's calendar, as before.

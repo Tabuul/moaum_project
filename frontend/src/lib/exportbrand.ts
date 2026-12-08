@@ -6,7 +6,7 @@
  * brandedPrint for any new export rather than calling buildXlsx or window.print directly.
  */
 import { buildXlsx, loadCrest } from "@/lib/xlsx";
-import { DEFAULT_INSTITUTION, formatDocDate } from "@/lib/document/institution";
+import { DEFAULT_INSTITUTION, formatDocDate, formatDocDateTime } from "@/lib/document/institution";
 import { currentInstitution } from "@/lib/document/institution-cache";
 import { getInstitution, institutionLogoUrl } from "@/lib/document/institution-client";
 import { printDocument, withSerial, type Cell as DocCell } from "@/lib/document/html";
@@ -42,7 +42,9 @@ export async function brandedXlsx(
   title: string,
   headers: string[],
   rows: Cell[][],
-  opts: { sheetName?: string; serial?: string; sub?: string; meta?: [string, string][]; noSerialColumn?: boolean } = {},
+  opts: { sheetName?: string; serial?: string; sub?: string; meta?: [string, string][]; noSerialColumn?: boolean;
+          /** V811: the letterhead carries the time of generation as well as the date */
+          dateTime?: boolean } = {},
 ): Promise<Blob> {
   const inst = typeof window === "undefined" ? currentInstitution() : await getInstitution();
   const serial = opts.serial ?? docSerial("DOC");
@@ -56,7 +58,7 @@ export async function brandedXlsx(
   return buildXlsx(h, r, sheet, {
     school: inst.name.toUpperCase(),
     title: opts.sub ? `${title} — ${opts.sub}` : title,
-    date: `Generated ${formatDocDate(new Date(), inst)} · Serial ${serial}`,
+    date: `Generated ${opts.dateTime ? formatDocDateTime(new Date(), inst) : formatDocDate(new Date(), inst)} · Serial ${serial}`,
     logo: logo ?? undefined,
     meta: opts.meta,
   });

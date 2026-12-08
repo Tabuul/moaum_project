@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1190
+\set EXPECTED 1204
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -56903,6 +56903,615 @@ BEGIN
                  AND m->>'ex_journal' = '1/4010,4090' AND (m->'ex_ledger'->>'moves')::boolean AND m->'ex_ledger'->>'from' = '4010' AND m->'ex_ledger'->>'to' = '4090'
                  AND NOT (m->'unposted_ledger'->>'posted')::boolean AND NOT (m->'unposted_ledger'->>'moves')::boolean
                  AND (m->'same_ledger'->>'posted')::boolean AND NOT (m->'same_ledger'->>'moves')::boolean AND m->'same_ledger'->>'from' = m->'same_ledger'->>'to', false), pg_temp.k809_keys(m, '^(id_|ex_|unposted)'));
+END $$;
+
+-- ── V810: the MBBS session and MBBS cohorts. A made-up calendar 9839/9840 … 9843/9844 (CURRENT), 9844/9845 PLANNED, MBBS one
+--          session behind allowed; MBBS students entered 9839/9840 and 9840/9841. Each block undoes its writes. ──
+CREATE OR REPLACE FUNCTION pg_temp.v810_setup() RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_mbbs text;
+BEGIN
+    PERFORM set_config('moaum.actor_id', gen_random_uuid()::text, true);
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    PERFORM set_config('moaum.reason', 'CHECK V810', true);
+    SELECT programme_code INTO v_mbbs FROM college.programme_rule ORDER BY programme_code LIMIT 1;
+    UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE state = 'CURRENT';
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES
+        (gen_random_uuid(), '9839/9840', DATE '9839-10-01', DATE '9840-08-31', 'CLOSED'),
+        (gen_random_uuid(), '9840/9841', DATE '9840-10-01', DATE '9841-08-31', 'CLOSED'),
+        (gen_random_uuid(), '9841/9842', DATE '9841-10-01', DATE '9842-08-31', 'CLOSED'),
+        (gen_random_uuid(), '9842/9843', DATE '9842-10-01', DATE '9843-08-31', 'CLOSED'),
+        (gen_random_uuid(), '9843/9844', DATE '9843-10-01', DATE '9844-08-31', 'PLANNED'),
+        (gen_random_uuid(), '9844/9845', DATE '9844-10-01', DATE '9845-08-31', 'PLANNED');
+    UPDATE policy.academic_session SET state = 'CURRENT', made_current_at = now(), senate_minute = 'SEN/9843/01' WHERE name = '9843/9844';
+    INSERT INTO finance.historical_setting (id, assess_from) VALUES (1, '9839/9840') ON CONFLICT (id) DO UPDATE SET assess_from = EXCLUDED.assess_from;
+    UPDATE college.programme_rule SET sessions_behind_max = 1 WHERE programme_code = v_mbbs;
+    UPDATE college.programme_session SET session = NULL, rolled_over_to = NULL, planned_session = NULL WHERE programme_code = v_mbbs;
+    RETURN v_mbbs;
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.v810_student(p_tag text, p_prog text, p_entry text, p_level int, p_status text DEFAULT 'ACTIVE') RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO people.student (id, matric_no, surname, other_names, sex, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at)
+    VALUES (v, CASE WHEN p_status = 'ADMITTED' THEN NULL ELSE 'CHECK/V810/' || p_tag END, 'CHECKV810', 'Student ' || p_tag, CASE WHEN p_tag::int % 2 = 0 THEN 'F' ELSE 'M' END,
+            p_prog, 'UTME', p_entry, 100, p_level, p_status, CASE WHEN p_status = 'ADMITTED' THEN NULL ELSE now() END);
+    RETURN v;
+END $$;
+
+/* the code of a refusal (the part before the colon), or 'ok' */
+CREATE OR REPLACE FUNCTION pg_temp.v810_try(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE p_sql;
+    RETURN 'ok';
+EXCEPTION WHEN check_violation OR serialization_failure OR foreign_key_violation THEN
+    RETURN split_part(SQLERRM, ':', 1);
+END $$;
+
+-- (1) the MBBS session moves nobody without a cohort; cohorts at one level in two sessions; assign, transfer, refusals; one member's
+--     session is the cohort's (the student does not choose it, an office does not set it alone); the history kept
+DO $$
+DECLARE v_mbbs text; v_other text; a uuid; b uuid; s1 uuid; s2 uuid; s3 uuid; s4 uuid; s5 uuid; x uuid; r jsonb; r2 jsonb; r3 jsonb;
+        nobody text; set_ack jsonb; e_choose text; e_set text; e_dup_code text; e_short text; e_inactive text; ev text; msg text; v_err text;
+        pv text; hist text; own text; v_base int;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    SELECT p.code INTO v_other FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND NOT college.runs_programme(p.code) ORDER BY p.code LIMIT 1;
+    v_base := (SELECT count(*) FROM people.student x WHERE x.programme_code = v_mbbs AND x.status IN ('ACTIVE', 'PROBATION') AND x.entry_mode NOT IN ('CCE', 'POSTGRADUATE') AND x.duplicate_of IS NULL AND college.batch_of(x.id) IS NULL);   -- the MBBS students in no cohort the suite left before this block
+    s1 := pg_temp.v810_student('0001', v_mbbs, '9839/9840', 300);
+    s2 := pg_temp.v810_student('0002', v_mbbs, '9839/9840', 300);
+    s3 := pg_temp.v810_student('0003', v_mbbs, '9840/9841', 300);
+    s4 := pg_temp.v810_student('0004', v_other, '9839/9840', 300);
+    s5 := pg_temp.v810_student('0005', v_mbbs, '9843/9844', 100);   -- entered in the University's session: cannot stand behind it
+    -- the MBBS session alone moves nobody: refused unless acknowledged
+    nobody := pg_temp.v810_try(format('SELECT college.set_programme_session(%L, %L, NULL, false, %L)', v_mbbs, '9842/9843', 'CHECK V810: MBBS one session behind'));
+    set_ack := college.set_programme_session(v_mbbs, '9842/9843', 'UNIVERSITY', true, 'CHECK V810: MBBS one session behind');
+    -- two cohorts at 300 Level: one following the MBBS session (9842/9843), one in the University's session
+    a := college.create_batch('MB-9839', 'MBBS 9839 cohort', v_mbbs, '9839/9840', NULL, 300, NULL, true, 9845, 'check', 'CHECK V810: the 9839 entrants');
+    b := college.create_batch('MB-9840', 'MBBS 9840 cohort', v_mbbs, '9840/9841', NULL, 300, 'UNIVERSITY', false, NULL, NULL, 'CHECK V810: the 9840 entrants');
+    e_dup_code := pg_temp.v810_try(format('SELECT college.create_batch(%L, %L, %L, %L, NULL, 300, NULL, true, NULL, NULL, %L)', 'mb-9839', 'Another', v_mbbs, '9839/9840', 'CHECK V810: same code'));
+    e_short := pg_temp.v810_try(format('SELECT college.create_batch(%L, %L, %L, %L, NULL, 300, NULL, true, NULL, NULL, %L)', 'MB-X', 'Another one', v_mbbs, '9839/9840', 'short'));
+    SELECT string_agg(coalesce(p.outcome, '?') || '/' || coalesce(p.why, '-') || '/' || coalesce(p.session_outcome, '-'), ',' ORDER BY p.matric_no NULLS LAST)
+      INTO pv FROM college.batch_assign_preview(a, ARRAY[s1, s2, s4, s5, gen_random_uuid()], false) p;
+    r := college.batch_assign(a, ARRAY[s1, s2, s4, s5], false, 'CHECK V810: the 9839 entrants assigned');
+    r2 := college.batch_assign(b, ARRAY[s3, s2], false, 'CHECK V810: the 9840 entrants assigned');   -- s2 is in a: refused
+    r3 := college.batch_assign(b, ARRAY[s2], true, 'CHECK V810: s2 transferred to the 9840 cohort');
+    own := coalesce(people.own_session(s1), 'U') || '/' || coalesce(people.own_session(s2), 'U') || '/' || coalesce(people.own_session(s3), 'U')
+        || '/' || people.student_current_session(s1) || '/' || people.student_current_session(s3);
+    -- the student does not choose, an office does not set one member alone
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', s1::text, true);
+    e_choose := pg_temp.v810_try(format('SELECT people.choose_study_session(%L, %L)', s1, '9843/9844'));
+    PERFORM set_config('moaum.actor_office', 'academic', true); PERFORM set_config('moaum.actor_id', gen_random_uuid()::text, true);
+    e_set := pg_temp.v810_try(format('SELECT people.set_study_session(%L, NULL, %L)', s1, 'CHECK V810: one member alone'));
+    PERFORM college.set_batch_status(b, 'INACTIVE', NULL, 'CHECK V810: the 9840 cohort paused');
+    e_inactive := pg_temp.v810_try(format('SELECT college.batch_assign(%L, ARRAY[%L]::uuid[], false, %L)', b, s3, 'CHECK V810: into an inactive cohort'));
+    SELECT string_agg(e.kind || ':' || coalesce(e.session_from, '-') || '>' || coalesce(e.session_to, '-'), ',' ORDER BY e.at) INTO hist
+      FROM college.batch_member_event e WHERE e.student_id = s2;
+    SELECT string_agg(e.approval || ':' || coalesce(e.from_session, 'U') || '>' || coalesce(e.to_session, 'U') || ':' || (e.batch_id IS NOT NULL)::text, ',' ORDER BY e.at)
+      INTO ev FROM people.study_session_event e WHERE e.student_id = s2;
+    msg := 'nobody ' || nobody || ' ack ' || (set_ack->>'session') || '/' || (set_ack->>'cohortsMoved') || '/' || ((set_ack->>'inNoCohort')::int - v_base)
+        || ' | cohorts ' || college.batch_session(a) || '/' || college.batch_session(b) || ' dup ' || e_dup_code || ' short ' || e_short
+        || ' | preview ' || pv
+        || ' | a ' || (r->>'joined') || '/' || (r->>'refused') || '/' || (r->>'sessionMoved') || '/' || (r->>'notStudying')
+        || ' b ' || (r2->>'joined') || '/' || (r2->>'refused') || ' transfer ' || (r3->>'transferred') || '/' || (r3->>'sessionMoved')
+        || ' | own ' || own || ' | choose ' || e_choose || ' set ' || e_set || ' inactive ' || e_inactive
+        || ' | s2 ' || hist || ' | ev ' || ev;
+    RAISE EXCEPTION 'the V810 (1) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V810 (1) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V810 (1): MBBS cohorts — the MBBS session alone moves nobody (refused unless acknowledged); two cohorts at 300 Level in two sessions; students assigned (another programme''s, one who entered after the cohort''s session, and an unknown id refused), one in another cohort refused until transferred, the session written and the history kept; a member does not choose a session alone nor is one set alone; an inactive cohort takes nobody',
+      coalesce(msg = 'nobody MBBS_SESSION_MOVES_NOBODY ack 9842/9843/0/4'
+                  || ' | cohorts 9842/9843/9843/9844 dup COHORT_CODE_TAKEN short COHORT_REASON'
+                  || ' | preview JOIN/-/MOVE,JOIN/-/MOVE,REFUSED/NOT_THE_PROGRAMME/-,REFUSED/BEFORE_ENTRY/-,REFUSED/NO_STUDENT/-'
+                  || ' | a 2/2/2/0 b 1/1 transfer 1/1'
+                  || ' | own 9842/9843/U/U/9842/9843/9843/9844 | choose STUDY_SESSION_COHORT set STUDY_SESSION_COHORT inactive COHORT_NOT_ACTIVE'
+                  || ' | s2 ASSIGNED:9843/9844>9843/9844,SESSION_MOVED:9843/9844>9842/9843,TRANSFERRED:9842/9843>9842/9843,SESSION_MOVED:9842/9843>9843/9844'
+                  || ' | ev COHORT:U>9842/9843:true,COHORT:9842/9843>U:true', false), msg);
+END $$;
+
+-- (2) a cohort's session moves all its studying members or none; the MBBS session moves the cohorts that follow it (two officers at
+--     once: the second refused); a College year still open elsewhere holds a member; the allowance and the planned session
+DO $$
+DECLARE v_mbbs text; a uuid; s1 uuid; s2 uuid; s3 uuid; s4 uuid; e_block text; own0 text; rm jsonb; pv jsonb; setp jsonb; e_stale text; e_allow0 text;
+        allow2 jsonb; e_plan_back text; plan jsonb; e_coord text; held jsonb; own1 text; own4 text; evs text; msg text; v_err text; v_base int;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    v_base := (SELECT count(*) FROM people.student x WHERE x.programme_code = v_mbbs AND x.status IN ('ACTIVE', 'PROBATION') AND x.entry_mode NOT IN ('CCE', 'POSTGRADUATE') AND x.duplicate_of IS NULL AND college.batch_of(x.id) IS NULL);
+    s1 := pg_temp.v810_student('0101', v_mbbs, '9839/9840', 300);
+    s2 := pg_temp.v810_student('0102', v_mbbs, '9839/9840', 300);
+    s3 := pg_temp.v810_student('0103', v_mbbs, '9843/9844', 100);
+    s4 := pg_temp.v810_student('0104', v_mbbs, '9839/9840', 300);
+    a := college.create_batch('MB2-9839', 'MBBS check two', v_mbbs, '9839/9840', NULL, 300, NULL, true, NULL, NULL, 'CHECK V810: follows the MBBS session');
+    PERFORM college.batch_assign(a, ARRAY[s1, s2, s3], false, 'CHECK V810: three students assigned');
+    -- one member entered in the University's session: the cohort cannot stand behind it while they are in it — nothing moves
+    e_block := pg_temp.v810_try(format('SELECT college.set_batch_session(%L, %L, false, NULL, %L)', a, '9842/9843', 'CHECK V810: the cohort one behind'));
+    own0 := coalesce(people.own_session(s1), 'U') || '/' || coalesce(people.own_session(s3), 'U');
+    rm := college.batch_remove(a, ARRAY[s3], 'CHECK V810: entered later, taken out');
+    pv := college.programme_session_preview(v_mbbs, '9842/9843');
+    setp := college.set_programme_session(v_mbbs, '9842/9843', 'UNIVERSITY', false, 'CHECK V810: MBBS one session behind');
+    e_stale := pg_temp.v810_try(format('SELECT college.set_programme_session(%L, %L, %L, true, %L)', v_mbbs, 'UNIVERSITY', 'UNIVERSITY', 'CHECK V810: a second officer, stale'));
+    -- a member whose College year is open in the University's session stays in it (HELD) when assigned to the cohort one behind
+    INSERT INTO college.enrolment (student_id, level, session, state) VALUES (s4, 300, '9843/9844', 'OPEN');
+    held := college.batch_assign(a, ARRAY[s4], false, 'CHECK V810: one with a year open');
+    own1 := coalesce(people.own_session(s1), 'U') || '/' || coalesce(people.own_session(s2), 'U') || '/' || college.batch_session(a);
+    own4 := coalesce(people.own_session(s4), 'U');
+    e_allow0 := pg_temp.v810_try(format('SELECT college.set_programme_allowance(%L, 0, %L)', v_mbbs, 'CHECK V810: no lag allowed'));
+    allow2 := college.set_programme_allowance(v_mbbs, 2, 'CHECK V810: two behind allowed');
+    e_plan_back := pg_temp.v810_try(format('SELECT college.plan_programme_session(%L, %L, NULL, NULL, %L)', v_mbbs, '9841/9842', 'CHECK V810: planned backwards'));
+    plan := college.plan_programme_session(v_mbbs, '9843/9844', DATE '9843-10-01', 'next year', 'CHECK V810: the next MBBS session planned');
+    PERFORM set_config('moaum.actor_office', 'mbbscoordinator', true);
+    e_coord := pg_temp.v810_try(format('SELECT college.set_programme_session(%L, NULL, NULL, true, %L)', v_mbbs, 'CHECK V810: the coordinator tries'));
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    SELECT string_agg(e.kind || ':' || coalesce(e.from_session, 'U') || '>' || coalesce(e.to_session, 'U') || ':' || e.batches_moved || '/' || e.students_moved
+                      || coalesce(':' || e.behind_from || '>' || e.behind_to, '') || coalesce(':' || e.planned_session, ''), ',' ORDER BY e.at)
+      INTO evs FROM college.programme_session_event e WHERE e.programme_code = v_mbbs;
+    msg := 'block ' || e_block || ' own ' || own0 || ' removed ' || (rm->>'removed')
+        || ' | preview ' || (pv->'cohorts'->0->>'moves') || '/' || ((pv->>'inNoCohort')::int - v_base) || '/' || (pv->>'target')
+        || ' | set ' || (setp->>'cohortsMoved') || '/' || (setp->>'studentsMoved') || ' stale ' || e_stale
+        || ' | held ' || (held->>'joined') || '/' || (held->>'held') || '/' || (held->>'sessionMoved') || ' own ' || own1 || ' s4 ' || own4
+        || ' | allow0 ' || e_allow0 || ' allow2 ' || (allow2->>'behindFrom') || '>' || (allow2->>'behindTo')
+        || ' plan ' || e_plan_back || ' ' || (plan->>'planned') || ' coordinator ' || e_coord || ' | events ' || evs;
+    RAISE EXCEPTION 'the V810 (2) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V810 (2) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V810 (2): a cohort''s session moves every studying member or none (a member who entered later stops it); the MBBS session moves the cohorts that follow it with their members, a second officer''s stale change refused; a member whose College year is open elsewhere is held there; the allowance cannot fall below the lag in use; the next session planned only ahead; the MBBS Coordinator does not set the MBBS session; every change recorded',
+      coalesce(msg = 'block COHORT_MEMBERS_CANNOT_MOVE own U/U removed 1'
+                  || ' | preview 2/2/9842/9843 | set 1/2 stale MBBS_SESSION_MOVED'
+                  || ' | held 1/1/0 own 9842/9843/9842/9843/9842/9843 s4 U'
+                  || ' | allow0 MBBS_ALLOWANCE_IN_USE allow2 1>2 plan MBBS_PLAN_NOT_AHEAD 9843/9844 coordinator MBBS_SESSION_OFFICE'
+                  || ' | events SET:U>9842/9843:1/2,ALLOWANCE:U>U:0/0:1>2,PLANNED:9842/9843>9842/9843:0/0:9843/9844', false), msg);
+END $$;
+
+-- (3) a cohort's promotion: the Board decides — a confirmed PROMOTE moves (ticked by default), no decision moves only when ticked, a
+--     confirmed REPEAT never; a member already promoted, one at another level and one not studying are left; the final year is not
+--     promoted; a cohort with students changes level only by its promotion
+DO $$
+DECLARE v_mbbs text; c uuid; f uuid; p1 uuid; p2 uuid; p3 uuid; p4 uuid; p5 uuid; p6 uuid; pv text; r jsonb; lv text; e_final text; e_level text; ev text;
+        msg text; v_err text; who uuid;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    who := college.actor();
+    p1 := pg_temp.v810_student('0201', v_mbbs, '9839/9840', 400);
+    p2 := pg_temp.v810_student('0202', v_mbbs, '9839/9840', 300);
+    p3 := pg_temp.v810_student('0203', v_mbbs, '9839/9840', 300);
+    p4 := pg_temp.v810_student('0204', v_mbbs, '9839/9840', 300);
+    p5 := pg_temp.v810_student('0205', v_mbbs, '9839/9840', 300, 'SUSPENDED');
+    p6 := pg_temp.v810_student('0206', v_mbbs, '9839/9840', 200);
+    c := college.create_batch('MB3-9839', 'MBBS check three', v_mbbs, '9839/9840', NULL, 300, 'UNIVERSITY', false, NULL, NULL, 'CHECK V810: a cohort to promote');
+    PERFORM college.batch_assign(c, ARRAY[p1, p2, p3, p4, p5, p6], false, 'CHECK V810: the cohort''s students');
+    INSERT INTO college.progression_decision (student_id, from_level, session, outcome, state, confirmed_on, confirmed_by) VALUES
+        (p1, 300, '9842/9843', 'PROMOTE', 'CONFIRMED', current_date, who),
+        (p2, 300, '9842/9843', 'REPEAT', 'CONFIRMED', current_date, who),
+        (p4, 300, '9842/9843', 'PROMOTE', 'CONFIRMED', current_date, who);
+    SELECT string_agg(split_part(p.matric_no, '/', 3) || '=' || p.outcome || CASE WHEN p.tick THEN '+' WHEN p.tickable THEN '?' ELSE '' END, ',' ORDER BY p.matric_no)
+      INTO pv FROM college.batch_promote_preview(c) p;
+    e_level := pg_temp.v810_try(format('SELECT college.update_batch(%L, %L, %L, %L, NULL, 400, NULL, NULL, NULL, %L)', c, 'MB3-9839', 'MBBS check three', '9839/9840', 'CHECK V810: the level by hand'));
+    r := college.batch_promote(c, ARRAY[p2, p3, p4], NULL, 'CHECK V810: the Board''s decisions taken');
+    SELECT string_agg(split_part(s.matric_no, '/', 3) || '=' || s.current_level, ',' ORDER BY s.matric_no) INTO lv FROM people.student s WHERE s.id IN (p1, p2, p3, p4, p5, p6);
+    SELECT string_agg(split_part(e.matric_no, '/', 3) || ':' || e.kind || ':' || e.level_from || '>' || e.level_to, ',' ORDER BY e.matric_no)
+      INTO ev FROM college.batch_member_event e WHERE e.to_batch = c AND e.kind IN ('PROMOTED', 'HELD');
+    f := college.create_batch('MB3-FINAL', 'MBBS check final', v_mbbs, '9839/9840', NULL, 600, 'UNIVERSITY', false, NULL, NULL, 'CHECK V810: a final-year cohort');
+    e_final := pg_temp.v810_try(format('SELECT college.batch_promote(%L, NULL, NULL, %L)', f, 'CHECK V810: the final year promoted?'));
+    msg := 'preview ' || pv || ' | level by hand ' || e_level
+        || ' | promoted ' || (r->>'promoted') || ' held ' || (r->>'held') || ' at ' || (r->>'atTarget') || ' out ' || (r->>'outOfStep') || ' ns ' || (r->>'notStudying')
+        || ' cohort ' || (SELECT b.level FROM college.batch b WHERE b.id = c) || ' | levels ' || lv || ' | events ' || ev || ' | final ' || e_final;
+    RAISE EXCEPTION 'the V810 (3) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V810 (3) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V810 (3): a cohort''s promotion — the Board decides: a confirmed PROMOTE moves (ticked by default), a student with no decision moves only when ticked, a confirmed REPEAT never; one already promoted, one at another level and one not studying are left; the cohort''s level moves; the final year is not promoted; a cohort with students changes level only by its promotion',
+      coalesce(msg = 'preview 0201=AT_TARGET,0202=HELD,0203=NO_DECISION?,0204=PROMOTE+,0205=NOT_STUDYING,0206=OUT_OF_STEP | level by hand COHORT_LEVEL_BY_PROMOTION'
+                  || ' | promoted 2 held 1 at 1 out 1 ns 1 cohort 400 | levels 0201=400,0202=300,0203=400,0204=400,0205=300,0206=200'
+                  || ' | events 0202:HELD:300>300,0203:PROMOTED:300>400,0204:PROMOTED:300>400 | final COHORT_FINAL_LEVEL', false), msg);
+END $$;
+
+-- (4) a cohort's registration period narrows registration — in the University's session it never opens what the University's
+--     semester closes; behind the University its own semester dates are the College's semester (its state and lectures), its
+--     registration period narrows the gate and add/drop and is the period shown; a student registering a College year outside it is
+--     refused, an office registering for them is not
+DO $$
+DECLARE v_mbbs text; g uuid; h uuid; k uuid; g1 uuid; h1 uuid; k1 uuid; enr uuid; t date := current_date;
+        g0 text; g_before text; ad_before boolean; cal_before text; g_open text; g_closed text; g_uniclosed text;
+        h_open text; h_closed text; h_cal text; h_sem int; h_ad boolean; k_student text; k_office text; msg text; v_err text;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    INSERT INTO policy.semester (id, session, number, state) VALUES (gen_random_uuid(), '9843/9844', 1, 'OPEN') ON CONFLICT DO NOTHING;
+    UPDATE policy.semester SET state = 'OPEN' WHERE session = '9843/9844' AND number = 1;
+    g1 := pg_temp.v810_student('0301', v_mbbs, '9839/9840', 300);
+    h1 := pg_temp.v810_student('0302', v_mbbs, '9839/9840', 300);
+    k1 := pg_temp.v810_student('0303', v_mbbs, '9840/9841', 200);
+    g := college.create_batch('MB4-G', 'MBBS check gate', v_mbbs, '9839/9840', NULL, 300, 'UNIVERSITY', false, NULL, NULL, 'CHECK V810: in the University session');
+    h := college.create_batch('MB4-H', 'MBBS check behind', v_mbbs, '9839/9840', NULL, 300, '9842/9843', false, NULL, NULL, 'CHECK V810: one session behind');
+    k := college.create_batch('MB4-K', 'MBBS check year', v_mbbs, '9840/9841', NULL, 200, '9842/9843', false, NULL, NULL, 'CHECK V810: a College year');
+    PERFORM college.batch_assign(g, ARRAY[g1], false, 'CHECK V810: gate student');
+    PERFORM college.batch_assign(h, ARRAY[h1], false, 'CHECK V810: behind student');
+    PERFORM college.batch_assign(k, ARRAY[k1], false, 'CHECK V810: year student');
+    -- in the University's session: open, then a period not yet open narrows it, then open, then closed; the University closing it wins
+    g0 := coalesce(registration.registration_gate(g1, '9843/9844', 1), 'OPEN');
+    PERFORM college.set_batch_semester(g, '9843/9844', 1, NULL, NULL, t + 5, t + 20, NULL, NULL, NULL, NULL, 'CHECK V810: opens in five days');
+    g_before := left(coalesce(registration.registration_gate(g1, '9843/9844', 1), 'OPEN'), 46);
+    ad_before := registration.add_drop_open(g1, '9843/9844', 1);
+    SELECT c.calendar || ':' || c.state || ':' || (c.registration_opens - t) || ':' || (c.registration_closes - t) INTO cal_before FROM registration.calendar_semester(g1, '9843/9844', 1) c;
+    PERFORM college.set_batch_semester(g, '9843/9844', 1, NULL, NULL, t - 1, t + 10, NULL, NULL, NULL, NULL, 'CHECK V810: open now');
+    g_open := coalesce(registration.registration_gate(g1, '9843/9844', 1), 'OPEN');
+    PERFORM college.set_batch_semester(g, '9843/9844', 1, NULL, NULL, t - 20, t - 2, NULL, NULL, NULL, NULL, 'CHECK V810: closed two days ago');
+    g_closed := left(coalesce(registration.registration_gate(g1, '9843/9844', 1), 'OPEN'), 46);
+    PERFORM college.set_batch_semester(g, '9843/9844', 1, NULL, NULL, t - 1, t + 10, NULL, NULL, NULL, NULL, 'CHECK V810: open again');
+    UPDATE policy.semester SET state = 'CLOSED' WHERE session = '9843/9844' AND number = 1;
+    g_uniclosed := coalesce(registration.registration_gate(g1, '9843/9844', 1), 'OPEN');
+    -- behind the University: the cohort's own semester dates, its registration period narrowing them
+    PERFORM college.set_batch_semester(h, '9842/9843', 1, t - 10, t + 30, t - 5, t + 5, NULL, NULL, NULL, NULL, 'CHECK V810: behind, open');
+    h_open := coalesce(registration.registration_gate(h1, '9842/9843', 1), 'OPEN');
+    h_sem := registration.open_semester(h1, '9842/9843');
+    PERFORM college.set_batch_semester(h, '9842/9843', 1, t - 10, t + 30, t - 9, t - 1, NULL, NULL, NULL, NULL, 'CHECK V810: behind, registration closed');
+    h_closed := left(coalesce(registration.registration_gate(h1, '9842/9843', 1), 'OPEN'), 46);
+    h_ad := registration.add_drop_open(h1, '9842/9843', 1);
+    SELECT c.calendar || ':' || c.state || ':' || (c.lectures_to - t) || ':' || (c.registration_closes - t) INTO h_cal FROM registration.calendar_semester(h1, '9842/9843', 1) c;
+    -- a College year: the student refused outside the period; an office is not held by it
+    enr := college.open_enrolment(k1, 200, '9842/9843', NULL);
+    PERFORM college.set_batch_semester(k, '9842/9843', 1, t - 10, t + 30, t - 9, t - 1, NULL, NULL, NULL, NULL, 'CHECK V810: the year''s registration closed');
+    PERFORM set_config('moaum.actor_office', 'student', true); PERFORM set_config('moaum.actor_id', k1::text, true);
+    k_student := pg_temp.v810_try(format('SELECT college.register_semester(%L, %L, 1)', k1, enr));
+    PERFORM set_config('moaum.actor_office', 'collegesecretary', true); PERFORM set_config('moaum.actor_id', gen_random_uuid()::text, true);
+    k_office := pg_temp.v810_try(format('SELECT college.register_semester(%L, %L, 1)', k1, enr));
+    msg := 'g ' || g0 || ' | before ' || g_before || ' ad ' || ad_before || ' cal ' || cal_before || ' | open ' || g_open || ' | closed ' || g_closed
+        || ' | uni closed ' || g_uniclosed || ' | h open ' || h_open || ' sem ' || h_sem || ' | h closed ' || h_closed || ' ad ' || h_ad || ' cal ' || h_cal
+        || ' | year student ' || k_student || ' office ' || (k_office <> 'COHORT_REGISTRATION_CLOSED')::text;
+    RAISE EXCEPTION 'the V810 (4) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V810 (4) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V810 (4): a cohort''s registration period narrows registration — never opening what the University''s semester closes; behind the University its own semester dates make the College''s semester and its registration period narrows the gate and add/drop (the semester itself stays open), shown as the period; a student registering a College year outside it refused, an office not',
+      coalesce(msg = 'g OPEN | before Course registration for your cohort (MBBS chec ad false cal FULL_TIME:OPEN:5:20 | open OPEN | closed Course registration for your cohort (MBBS chec'
+                  || ' | uni closed The first semester of 9843/9844 is closed for registration. | h open OPEN sem 1 | h closed Course registration for your cohort (MBBS chec ad false cal COLLEGE:OPEN:30:-1'
+                  || ' | year student COHORT_REGISTRATION_CLOSED office true', false), msg);
+END $$;
+
+-- (5) the session roll-over keeps the MBBS session's and the cohorts' lag: the MBBS session and a cohort behind move one session on
+--     with their members (a member whose College year is still open stays in it), a cohort in the University's session keeps a member
+--     whose year is open in the outgoing session in it; no member's level moves by arithmetic; pressed again, nothing moves
+DO $$
+DECLARE v_mbbs text; rr uuid; uu uuid; r1 uuid; r2 uuid; u1 uuid; u2 uuid; n1 uuid; roll jsonb; roll2 jsonb; st text; lv text; ev text; msg text; v_err text;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    r1 := pg_temp.v810_student('0401', v_mbbs, '9839/9840', 400);
+    r2 := pg_temp.v810_student('0402', v_mbbs, '9839/9840', 400);
+    u1 := pg_temp.v810_student('0403', v_mbbs, '9840/9841', 300);
+    u2 := pg_temp.v810_student('0404', v_mbbs, '9840/9841', 300);
+    n1 := pg_temp.v810_student('0405', v_mbbs, '9840/9841', 300);   -- in no cohort: the University's roll-over as before
+    rr := college.create_batch('MB5-R', 'MBBS check roll behind', v_mbbs, '9839/9840', NULL, 400, NULL, true, NULL, NULL, 'CHECK V810: follows the MBBS session');
+    uu := college.create_batch('MB5-U', 'MBBS check roll university', v_mbbs, '9840/9841', NULL, 300, 'UNIVERSITY', false, NULL, NULL, 'CHECK V810: in the University session');
+    PERFORM college.batch_assign(rr, ARRAY[r1, r2], false, 'CHECK V810: behind members');
+    PERFORM college.batch_assign(uu, ARRAY[u1, u2], false, 'CHECK V810: University members');
+    PERFORM college.set_programme_session(v_mbbs, '9842/9843', 'UNIVERSITY', false, 'CHECK V810: MBBS one session behind');
+    INSERT INTO college.enrolment (student_id, level, session, state) VALUES (r2, 400, '9842/9843', 'RESIT'), (u2, 300, '9843/9844', 'OPEN');
+    roll := people.roll_over_session('9844/9845', 'ROLLOVER', 'CHECK V810 roll-over');
+    roll2 := people.roll_over_session('9844/9845', 'ROLLOVER', 'CHECK V810 roll-over pressed again');
+    st := college.programme_session_of(v_mbbs) || '/' || college.batch_session(rr) || '/' || coalesce((SELECT b.session FROM college.batch b WHERE b.id = uu), 'U')
+       || ' | ' || coalesce(people.own_session(r1), 'U') || '/' || coalesce(people.own_session(r2), 'U') || '/' || coalesce(people.own_session(u1), 'U') || '/' || coalesce(people.own_session(u2), 'U');
+    SELECT string_agg(split_part(s.matric_no, '/', 3) || '=' || s.current_level, ',' ORDER BY s.matric_no) INTO lv FROM people.student s WHERE s.id IN (r1, r2, u1, u2, n1);
+    SELECT string_agg(split_part(e.matric_no, '/', 3) || ':' || e.approval || ':' || coalesce(e.roll_over_to, '-'), ',' ORDER BY e.matric_no)
+      INTO ev FROM people.study_session_event e WHERE e.student_id IN (r1, r2, u2) AND e.roll_over_to IS NOT NULL;
+    msg := 'roll ' || (roll->'cohorts'->>'mbbsSessionMoved') || '/' || (roll->'cohorts'->>'cohortsMoved') || '/' || (roll->'cohorts'->>'studentsMoved') || '/' || (roll->'cohorts'->>'studentsHeld')
+        || ' again ' || (roll2->'cohorts'->>'mbbsSessionMoved') || '/' || (roll2->'cohorts'->>'cohortsMoved') || '/' || (roll2->'cohorts'->>'studentsMoved')
+        || ' | ' || st || ' | levels ' || lv || ' | events ' || ev;
+    RAISE EXCEPTION 'the V810 (5) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V810 (5) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V810 (5): the session roll-over keeps the lag — the MBBS session and a cohort behind move one session on with their members (one whose College year is still open stays in it), a cohort in the University''s session keeps in the outgoing session a member whose year is open there; no member''s level moves by arithmetic (a student in no cohort is promoted as before); pressed again, nothing moves',
+      coalesce(msg = 'roll 1/1/1/2 again 0/0/0 | 9843/9844/9843/9844/U | 9843/9844/9842/9843/U/9843/9844 | levels 0401=400,0402=400,0403=300,0404=300,0405=400'
+                  || ' | events 0401:ROLL_OVER:9844/9845,0404:COHORT:9844/9845', false), msg);
+END $$;
+
+-- (6) what the screens read and who may read or act: the dashboard (members by status, sex, session; fees not stated for anyone),
+--     the student picker by cohort and level; the MBBS Coordinator held to their level, a Faculty Officer of another faculty refused;
+--     a student who leaves the programme leaves the cohort; one admitted then matriculated takes the cohort's session where the rules allow
+DO $$
+DECLARE v_mbbs text; v_other text; d uuid; e uuid; d1 uuid; d2 uuid; d3 uuid; d4 uuid; e1 uuid; e2 uuid; dash jsonb; cand text; ncand bigint; e_coord text; ncoord int;
+        e_fo text; left_ev text; sync text; msg text; v_err text;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    SELECT p.code INTO v_other FROM ref.programme p WHERE p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) AND NOT college.runs_programme(p.code) ORDER BY p.code LIMIT 1;
+    d1 := pg_temp.v810_student('0502', v_mbbs, '9840/9841', 300);
+    d2 := pg_temp.v810_student('0503', v_mbbs, '9840/9841', 300);
+    d3 := pg_temp.v810_student('0504', v_mbbs, '9840/9841', 300, 'SUSPENDED');
+    d4 := pg_temp.v810_student('0505', v_mbbs, '9840/9841', 300);
+    e1 := pg_temp.v810_student('0506', v_mbbs, '9839/9840', 300, 'ADMITTED');
+    e2 := pg_temp.v810_student('0507', v_mbbs, '9843/9844', 100, 'ADMITTED');
+    d := college.create_batch('MB6-D', 'MBBS check dashboard', v_mbbs, '9840/9841', NULL, 300, 'UNIVERSITY', false, NULL, NULL, 'CHECK V810: a dashboard');
+    e := college.create_batch('MB6-E', 'MBBS check matriculation', v_mbbs, '9839/9840', NULL, 300, '9842/9843', false, NULL, NULL, 'CHECK V810: one behind');
+    PERFORM college.batch_assign(d, ARRAY[d1, d2, d3], false, 'CHECK V810: dashboard members');
+    PERFORM college.batch_assign(e, ARRAY[e1, e2], false, 'CHECK V810: admitted members');
+    dash := college.batch_dashboard(d);
+    SELECT string_agg(split_part(c.matric_no, '/', 3), ',' ORDER BY c.matric_no), max(c.total) INTO cand, ncand
+      FROM college.batch_candidates(jsonb_build_object('cohort', 'NONE', 'level', '300', 'q', 'CHECKV810'), 50, 0) c;
+    -- the MBBS Coordinator with no level granted reads nobody and moves nobody; a Faculty Officer of another faculty keeps no cohort
+    PERFORM set_config('moaum.actor_office', 'mbbscoordinator', true);
+    SELECT count(*) INTO ncoord FROM college.batch_candidates('{}'::jsonb, 50, 0);
+    e_coord := pg_temp.v810_try(format('SELECT college.batch_assign(%L, ARRAY[%L]::uuid[], false, %L)', d, d4, 'CHECK V810: the coordinator tries'));
+    PERFORM set_config('moaum.actor_office', 'facultyofficer', true);
+    e_fo := pg_temp.v810_try(format('SELECT college.create_batch(%L, %L, %L, %L, NULL, 300, NULL, true, NULL, NULL, %L)', 'MB6-FO', 'MBBS check faculty officer', v_mbbs, '9840/9841', 'CHECK V810: the faculty officer tries'));
+    PERFORM set_config('moaum.actor_office', 'academic', true);
+    -- leaving the programme
+    UPDATE people.student SET programme_code = v_other WHERE id = d2;
+    SELECT e2x.kind || ':' || (NOT EXISTS (SELECT 1 FROM college.batch_member m WHERE m.student_id = d2))::text INTO left_ev
+      FROM college.batch_member_event e2x WHERE e2x.student_id = d2 ORDER BY e2x.at DESC LIMIT 1;
+    -- matriculation: e1 takes the cohort's session; e2 entered after it, recorded out of step
+    UPDATE people.student SET status = 'ACTIVE', matric_no = 'CHECK/V810/0506', matriculated_at = now() WHERE id = e1;
+    UPDATE people.student SET status = 'ACTIVE', matric_no = 'CHECK/V810/0507', matriculated_at = now() WHERE id = e2;
+    sync := coalesce(people.own_session(e1), 'U') || '/' || coalesce(people.own_session(e2), 'U') || '/'
+         || (SELECT string_agg(x.kind, ',' ORDER BY x.at) FROM college.batch_member_event x WHERE x.student_id = e2 AND x.kind <> 'ASSIGNED');
+    msg := 'dash ' || (dash->>'total') || '/' || (dash->>'studying') || '/' || (dash->>'inactive') || '/' || (dash->>'graduated')
+        || ' fees unset ' || ((dash->'fees'->>'notStated')::int + (dash->'fees'->>'noCharge')::int)
+        || '/' || ((dash->'fees'->>'paid')::int + (dash->'fees'->>'partPaid')::int + (dash->'fees'->>'notPaid')::int + (dash->'fees'->>'pending')::int)
+        || ' registered ' || (dash->>'registered') || '/' || (dash->>'notRegistered') || ' sex ' || (SELECT string_agg((x->>'sex') || (x->>'n'), ',' ORDER BY x->>'sex') FROM jsonb_array_elements(dash->'bySex') x)
+        || ' session ' || (dash->'bySession'->0->>'session') || '=' || (dash->'bySession'->0->>'n')
+        || ' | candidates ' || coalesce(cand, '-') || ' (' || coalesce(ncand, 0) || ') coordinator ' || ncoord || '/' || e_coord || ' faculty officer ' || e_fo
+        || ' | left ' || left_ev || ' | matriculated ' || sync;
+    RAISE EXCEPTION 'the V810 (6) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V810 (6) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V810 (6): the cohort dashboard counts members by status, sex and session (no fee charged: every studying member reads not stated or no charge, never paid or unpaid); the student picker finds the students in no cohort; the MBBS Coordinator without a level reads and moves nobody; a Faculty Officer of another faculty keeps no cohort; a student who leaves the programme leaves the cohort; one admitted then matriculated takes the cohort''s session where the rules allow, else is recorded out of step',
+      coalesce(msg = 'dash 3/2/1/0 fees unset 2/0 registered 0/2 sex F2,M1 session 9843/9844=2'
+                  || ' | candidates 0505 (1) coordinator 0/COHORT_NOT_YOUR_LEVEL faculty officer COHORT_OFFICE'
+                  || ' | left LEFT_PROGRAMME:true | matriculated 9842/9843/U/OUT_OF_STEP', false), msg);
+END $$;
+
+-- ── V811. The Finance Controller's payment enquiry: one status a payment row, shared with the Master report; money received without a
+-- carried credit, a wallet settlement or the gateway test; a College office held to its College's faculties; keyset pages that read every
+-- row once; the outstanding enquiry deciding NOT_STATED and NO_CHARGE before PAID, keeping PENDING apart and reading a student standing a
+-- session behind in their own session; the access log append-only, one row an export. The block undoes its own writes.
+CREATE OR REPLACE FUNCTION pg_temp.k811_pay(p_st uuid, p_s text, p_amt numeric, p_purpose text, p_confirm boolean DEFAULT true) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE r text;
+BEGIN
+    r := finance.new_purpose_reference(p_st, p_s, p_amt, p_purpose);
+    IF p_confirm THEN PERFORM finance.confirm_payment(r, 'BANK_BRANCH', 'teller for check V811'); END IF;
+    RETURN r;
+END $f$;
+CREATE OR REPLACE FUNCTION pg_temp.k811_student(p_n int, p_s text, p_prog text, p_level int) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE id uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at, sex)
+    VALUES (id, 'MOAUM/ADM/00/98' || (1100 + p_n), 'MOAUM/CHK/00/' || (8110 + p_n), 'CHECKV811', 'Enquiry ' || p_n, p_prog, 'UTME', p_s, 100, p_level, 'ACTIVE', now(),
+            CASE WHEN p_n % 2 = 0 THEN 'F' ELSE 'M' END);
+    RETURN id;
+END $f$;
+CREATE OR REPLACE FUNCTION pg_temp.k811_keys(m jsonb, pat text) RETURNS text LANGUAGE sql AS $f$
+    SELECT coalesce(string_agg(k || '=' || left(v::text, 160), ' | ' ORDER BY k), '') FROM jsonb_each(m) e(k, v) WHERE k ~ pat
+$f$;
+DO $$
+DECLARE S text := '2811/2812'; S0 text := '2810/2811'; cf text; pc text; pc_name text; px text; msg text;
+        o uuid := gen_random_uuid(); o2 uuid := gen_random_uuid();
+        a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid; a7 uuid; a8 uuid; d uuid; x1 uuid;
+        r1 text; r2 text; r2b text; r3 text; r4 text; r5 text; r6 text; r7 text; r8 text; r9 text; r10 text; r11 text; r12 text; r13 text; r14 text; r15 text; rx text;
+        cand uuid; acct uuid; app uuid; cand2 uuid; acct2 uuid; app2 uuid; f1 uuid := gen_random_uuid();
+        m jsonb := '{}'::jsonb; f jsonb; al record; refs text[] := '{}'; pg record; ak numeric; aid uuid; pn int; tot bigint; sorts text[] := ARRAY['date_desc', 'amount_asc'];
+        eid uuid := gen_random_uuid(); l1 uuid; l2 uuid; upd text; del text;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.reason', 'check V811', true);
+        PERFORM set_config('moaum.actor_id', o::text, true);
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (o, 'CHK-V811-1', 'CHECKV811', 'Bursar'), (o2, 'CHK-V811-2', 'CHECKV811', 'Deputy');
+        -- the University in S, the session before it closed
+        INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES
+            (gen_random_uuid(), S0, date '2810-10-01', date '2811-08-31', 'PLANNED'), (gen_random_uuid(), S, date '2811-10-01', date '2812-08-31', 'PLANNED')
+        ON CONFLICT (name) DO NOTHING;
+        INSERT INTO policy.semester (id, session, number) SELECT gen_random_uuid(), y.s, g.k FROM (VALUES (S), (S0)) y(s), generate_series(1, 2) g(k)
+         WHERE NOT EXISTS (SELECT 1 FROM policy.semester q WHERE q.session = y.s AND q.number = g.k);
+        UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE state = 'CURRENT';
+        UPDATE policy.academic_session SET state = 'CURRENT', made_current_at = now(), senate_minute = 'SEN/' || S0 || '/811' WHERE name = S0;
+        UPDATE policy.academic_session SET state = 'CLOSED', completed_at = now() WHERE name = S0;
+        UPDATE policy.academic_session SET state = 'CURRENT', made_current_at = now(), senate_minute = 'SEN/' || S || '/811' WHERE name = S;
+        -- a programme of the College, one of another faculty
+        SELECT f.code INTO cf FROM ref.faculty f WHERE f.college_code IS NOT NULL ORDER BY f.code LIMIT 1;
+        SELECT p.code, p.name INTO pc, pc_name FROM ref.programme p
+         WHERE p.faculty_code = cf AND p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false)
+           AND (SELECT count(*) FROM ref.programme q WHERE q.name = p.name) = 1 ORDER BY p.code LIMIT 1;
+        SELECT p.code INTO px FROM ref.programme p JOIN ref.faculty f ON f.code = p.faculty_code
+         WHERE f.college_code IS NULL AND p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) ORDER BY p.code LIMIT 1;
+        a1 := pg_temp.k811_student(1, S, pc, 100); a2 := pg_temp.k811_student(2, S, pc, 100); a3 := pg_temp.k811_student(3, S, pc, 100);
+        a4 := pg_temp.k811_student(4, S, pc, 100); a5 := pg_temp.k811_student(5, S, pc, 100); a6 := pg_temp.k811_student(6, S, pc, 100);
+        a7 := pg_temp.k811_student(7, S, pc, 200); a8 := pg_temp.k811_student(8, S, pc, 300); d := pg_temp.k811_student(9, S0, pc, 100);
+        x1 := pg_temp.k811_student(10, S, px, 100);
+        -- the MBBS-like student stands a session behind
+        INSERT INTO people.study_session (student_id, session, level, set_by, set_office, approval, reason) VALUES (d, S0, 100, o, 'academic', 'SET_BY_OFFICE', 'check V811');
+        INSERT INTO finance.fee_schedule (session, item, amount, level, programme_code) VALUES
+            (S, 'School fees (check V811)', 100000, 100, pc), (S, 'School fees (check V811)', 0, 300, pc), (S0, 'School fees (check V811)', 80000, 100, pc),
+            (S, 'School fees (check V811)', 50000, 100, px);
+
+        -- ═══ the payments ═══
+        r1 := pg_temp.k811_pay(a1, S, 100000, 'School fees ' || S);                                   -- SUCCESSFUL
+        r2 := pg_temp.k811_pay(a2, S, 40000, 'School fees ' || S);                                    -- PART_REFUNDED (10,000 paid back)
+        r2b := pg_temp.k811_pay(a2, S, 60000, 'School fees ' || S, false);                            -- PENDING: the balance on its way
+        r3 := pg_temp.k811_pay(a2, S, 7000, 'Other check V811 refunded');                             -- REFUNDED
+        INSERT INTO finance.refund (reference, student_id, payer, reason, amount, state, proposed_by, approved_by, approved_at, paid_at, paid_by, source_reference) VALUES
+            ('RF-CHK-811A', a2, 'Student', 'check V811', 10000, 'PAID', o, o2, now(), now(), o2, r2),
+            ('RF-CHK-811B', a2, 'Student', 'check V811', 7000, 'PAID', o, o2, now(), now(), o2, r3);
+        r4 := pg_temp.k811_pay(a3, S, 100000, 'School fees ' || S, false);                            -- PENDING
+        r5 := pg_temp.k811_pay(a3, S, 3000, 'Transcript fee check V811', false);                      -- EXPIRED
+        UPDATE finance.payment_reference SET expires_at = now() - interval '1 day' WHERE reference = r5;
+        r6 := pg_temp.k811_pay(a4, S, 100000, 'School fees ' || S, false);                            -- SUPERSEDED by r7
+        UPDATE finance.payment_reference SET generated_at = now() - interval '3 days', expires_at = now() - interval '2 days' WHERE reference = r6;
+        r7 := pg_temp.k811_pay(a4, S, 100000, 'School fees ' || S);
+        r8 := pg_temp.k811_pay(a5, S, 20000, 'School fees ' || S);                                    -- carried from an earlier session
+        UPDATE finance.payment_reference SET channel = 'CARRIED' WHERE reference = r8;
+        r9 := pg_temp.k811_pay(a5, S, 30000, 'School fees ' || S);                                    -- settled from the wallet
+        UPDATE finance.payment_reference SET channel = 'NELFUND wallet' WHERE reference = r9;
+        r10 := pg_temp.k811_pay(a5, S, 100, 'Gateway test check V811');                               -- the Bursary's gateway test
+        r11 := pg_temp.k811_pay(a5, S, 5000, 'Wallet top-up check V811');                             -- a wallet top-up: money received
+        -- PAYDirect: a reversal of the payment's own settled event; of a reference never confirmed; of a second payment on the reference; one the Bursary found stands
+        r12 := pg_temp.k811_pay(a6, S, 9000, 'Other check V811 reversed');
+        r13 := pg_temp.k811_pay(a6, S, 5000, 'Other check V811 never', false);
+        r14 := pg_temp.k811_pay(a6, S, 6000, 'Other check V811 second');
+        r15 := pg_temp.k811_pay(a6, S, 4000, 'Other check V811 stands');
+        INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, received_at) VALUES
+            ('paydirect', 'WEBHOOK', 'notification', r12, 'LOG-811-1', 9000, true, 'SETTLED', now() - interval '2 hours'),
+            ('paydirect', 'WEBHOOK', 'notification', r13, 'LOG-811-2', 5000, true, 'SETTLED', now() - interval '2 hours'),
+            ('paydirect', 'WEBHOOK', 'notification', r14, 'LOG-811-3', 6000, true, 'SETTLED', now() - interval '2 hours'),
+            ('paydirect', 'WEBHOOK', 'notification', r14, 'LOG-811-4', 6000, true, 'ALREADY_SETTLED', now() - interval '1 hour'),
+            ('paydirect', 'WEBHOOK', 'notification', r15, 'LOG-811-5', 4000, true, 'SETTLED', now() - interval '2 hours');
+        INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, received_at, resolved_at, resolved_by, resolution) VALUES
+            ('paydirect', 'WEBHOOK', 'reversal', r15, 'LOG-811-5', -4000, true, 'REVERSED', now(), now(), o, 'The payment stands: Interswitch confirmed the reversal did not go through');
+        INSERT INTO finance.paydirect_inbox (payment_log_id, is_reversal, reference, amount, payment, state) VALUES
+            ('LOG8111', true, r12, -9000, '{"IsReversal": "True"}', 'SETTLED'), ('LOG-811-2', true, r13, -5000, '{"IsReversal": "True"}', 'SETTLED'),
+            ('LOG-811-4', true, r14, -6000, '{"IsReversal": "True"}', 'SETTLED'), ('LOG-811-5', true, r15, -4000, '{"IsReversal": "True"}', 'SETTLED');
+        rx := pg_temp.k811_pay(x1, S, 50000, 'School fees ' || S);                                     -- another faculty's
+        -- an applicant to the College whose fee the Bursary reversed (V420), and one whose programme the portal does not know
+        cand := gen_random_uuid(); acct := gen_random_uuid(); app := gen_random_uuid(); cand2 := gen_random_uuid(); acct2 := gen_random_uuid(); app2 := gen_random_uuid();
+        INSERT INTO admissions.candidate (id, session, jamb_reg_no, surname, other_names, programme, entry_mode, entry_level, offer_state, sex) VALUES
+            (cand, S, '28110000001', 'CHECKV811', 'Applicant', pc_name, 'UTME', 100, 'PROPOSED', 'F'),
+            (cand2, S, '28110000002', 'CHECKV811', 'Elsewhere', 'Zz no such programme V811', 'UTME', 100, 'PROPOSED', 'M');
+        INSERT INTO admissions.applicant_account (id, session, candidate_id, jamb_key, email, phone, password_hash) VALUES
+            (acct, S, cand, '28110000001', 'zz.check811a@example.com', '08038110001', 'SET_ON_FIRST_LOGIN'),
+            (acct2, S, cand2, '28110000002', 'zz.check811b@example.com', '08038110002', 'SET_ON_FIRST_LOGIN');
+        INSERT INTO admissions.application (id, account_id, candidate_id, session, application_no) VALUES (app, acct, cand, S, 'APP/81/100001'), (app2, acct2, cand2, S, 'APP/81/100002');
+        INSERT INTO admissions.fee_reference (id, application_id, kind, reference, amount, expires_at, confirmed_at, confirmed_by, channel, receipt_no) VALUES
+            (f1, app, 'APPLICATION', 'CHK811-F1', 2000, now() + interval '1 day', now() - interval '1 day', o, 'BANK', 'RC811-F1'),
+            (gen_random_uuid(), app2, 'APPLICATION', 'CHK811-F2', 1500, now() + interval '1 day', now() - interval '1 day', o, 'BANK', 'RC811-F2');
+        INSERT INTO admissions.fee_reversal (fee_reference_id, application_id, reference, kind, amount, confirmed_at, confirmed_by, channel, receipt_no, reason, reversed_by, reversed_office)
+        SELECT r.id, r.application_id, r.reference, r.kind, r.amount, r.confirmed_at, r.confirmed_by, r.channel, r.receipt_no, 'Confirmed against the wrong applicant (check V811)', o, 'bursar'
+          FROM admissions.fee_reference r WHERE r.id = f1;
+        UPDATE admissions.fee_reference SET confirmed_at = NULL, confirmed_by = NULL, channel = NULL, receipt_no = NULL, expires_at = least(expires_at, now()) WHERE id = f1;
+
+        f := jsonb_build_object('facs', jsonb_build_array(cf), 'session', S);
+        -- (1)/(2) each row's status, and the vocabulary
+        SELECT m || jsonb_build_object('st', jsonb_object_agg(k.tag, coalesce(b.status, 'none')) , 'rcv', jsonb_object_agg(k.tag, coalesce(b.received, false)))
+          INTO m
+          FROM (VALUES ('r1', r1), ('r2', r2), ('r2b', r2b), ('r3', r3), ('r4', r4), ('r5', r5), ('r6', r6), ('r7', r7), ('r8', r8), ('r9', r9), ('r10', r10), ('r11', r11),
+                       ('r12', r12), ('r13', r13), ('r14', r14), ('r15', r15), ('f1', 'CHK811-F1'), ('f2', 'CHK811-F2'), ('rx', rx)) k(tag, ref)
+          LEFT JOIN finance.enquiry_base(f, now()) b ON b.reference = k.ref;
+        m := m || jsonb_build_object('f1_amount', (SELECT b.amount FROM finance.enquiry_base(f, now()) b WHERE b.reference = 'CHK811-F1'),
+                                     'f1_paid_on', (SELECT b.at_key = (SELECT v.confirmed_at FROM admissions.fee_reversal v WHERE v.reference = 'CHK811-F1')
+                                                      FROM finance.enquiry_base(f, now()) b WHERE b.reference = 'CHK811-F1'),
+                                     'vocab', (SELECT string_agg(DISTINCT finance.enquiry_status(c, e, 100, rf, rv, sp), ',' ORDER BY finance.enquiry_status(c, e, 100, rf, rv, sp))
+                                                 FROM unnest(ARRAY[true, false]) c, unnest(ARRAY[true, false]) e, unnest(ARRAY[0, 40, 100]::numeric[]) rf,
+                                                      unnest(ARRAY[true, false]) rv, unnest(ARRAY[true, false]) sp),
+                                     'master_vocab', (SELECT string_agg(DISTINCT finance.enquiry_master_status(x), ',' ORDER BY finance.enquiry_master_status(x))
+                                                        FROM unnest(ARRAY['REVERSED', 'REFUNDED', 'PART_REFUNDED', 'SUCCESSFUL', 'PENDING', 'EXPIRED', 'SUPERSEDED']) x));
+        -- (3) the cards
+        SELECT * INTO al FROM finance.enquiry_summary(f, now()) WHERE dim = 'ALL';
+        m := m || jsonb_build_object('n', al.n, 'ok', al.ok, 'pending', al.pending, 'expired', al.expired, 'superseded', al.superseded, 'reversed_n', al.reversed_n,
+                                     'refunded_n', al.refunded_n, 'received', al.received, 'refunded', al.refunded, 'net_refunded', al.net_refunded, 'reversed', al.reversed,
+                                     'wallet', al.wallet, 'carried', al.carried,
+                                     'payers', (SELECT string_agg(key || ':' || n, ',' ORDER BY key) FROM finance.enquiry_summary(f, now()) WHERE dim = 'PAYERS'),
+                                     'by_cat', (SELECT sum(received) FROM finance.enquiry_summary(f, now()) WHERE dim = 'CATEGORY'),
+                                     'other', (SELECT string_agg(key, ',' ORDER BY key) FROM finance.enquiry_summary(f, now()) WHERE dim = 'OTHER'));
+        -- (4) the Master report agrees, row by row
+        m := m || jsonb_build_object(
+            'mp_disagree', (SELECT count(*) FROM finance.enquiry_base(f, now()) b
+                             FULL JOIN (SELECT * FROM reporting.master_payments(S, NULL, NULL, jsonb_build_object('fac', cf))) mp ON mp.reference = b.reference
+                            WHERE mp.status IS DISTINCT FROM finance.enquiry_master_status(b.status)),
+            'mp', (SELECT string_agg(mp.reference || ':' || mp.status, ',' ORDER BY mp.reference) FROM reporting.master_payments(S, NULL, NULL, jsonb_build_object('fac', cf)) mp
+                    WHERE mp.reference IN ('CHK811-F1', r12, r13, r14, r15)));
+        -- (5) the College's faculties alone: another faculty's payment, and an applicant to no programme the portal knows, never in it
+        m := m || jsonb_build_object(
+            'scope_rows', (SELECT count(*) FROM finance.enquiry_base(f, now()) b WHERE b.faculty_code IS DISTINCT FROM cf),
+            'scope_all', (SELECT count(*) FROM finance.enquiry_base(jsonb_build_object('session', S), now()) b WHERE b.reference IN (rx, 'CHK811-F2')),
+            'payer_f2', (SELECT coalesce(p.faculty_code, 'NULL') FROM finance.enquiry_payer('chk811-f2') p),
+            'payer_rx', (SELECT p.faculty_code = (SELECT faculty_code FROM ref.programme WHERE code = px) FROM finance.enquiry_payer(rx) p),
+            'payer_r1', (SELECT p.faculty_code = cf AND p.student_id = a1 FROM finance.enquiry_payer(r1) p),
+            'detail', (SELECT (x ->> 'status') || '/' || jsonb_array_length(x -> 'refunds') || '/' || jsonb_array_length(x -> 'events') FROM finance.enquiry_detail(r2) x),
+            'detail_rev', (SELECT (x ->> 'status') || '/' || jsonb_array_length(x -> 'reversals') FROM finance.enquiry_detail(r12) x));
+        -- (6) keyset pages of 4: every row once, in two orders
+        tot := (SELECT count(*) FROM finance.enquiry_base(f, now()));
+        FOR i IN 1 .. 2 LOOP
+            refs := '{}'; ak := NULL; aid := NULL; pn := 0;
+            LOOP
+                pn := pn + 1;
+                EXIT WHEN pn > 20;
+                SELECT array_agg(x.reference ORDER BY x.sort_key DESC, x.payment_id DESC) AS page, (array_agg(x.sort_key ORDER BY x.sort_key ASC, x.payment_id ASC))[1] AS last_key,
+                       (array_agg(x.payment_id ORDER BY x.sort_key ASC, x.payment_id ASC))[1] AS last_id, count(*) AS cnt
+                  INTO pg FROM finance.enquiry_rows(f, now(), sorts[i], ak, aid, 4, ak IS NULL) x;
+                EXIT WHEN pg.cnt = 0;
+                refs := refs || pg.page;
+                ak := pg.last_key; aid := pg.last_id;
+            END LOOP;
+            m := m || jsonb_build_object('pages_' || sorts[i], (SELECT count(*) || '/' || count(DISTINCT r) FROM unnest(refs) r));
+        END LOOP;
+        m := m || jsonb_build_object('total', tot, 'match', (SELECT max(match_count) FROM finance.enquiry_rows(f, now(), 'date_desc', NULL, NULL, 4, true)));
+        -- (7) the outstanding enquiry: school fees, each student in their own session
+        SELECT m || jsonb_build_object('out', jsonb_object_agg(k.tag, coalesce(o.status || '/' || o.session || '/' || o.expected::bigint || '/' || o.paid::bigint || '/' || o.balance::bigint || '/' || o.pending, 'none')))
+          INTO m
+          FROM (VALUES ('a1', a1), ('a2', a2), ('a3', a3), ('a4', a4), ('a5', a5), ('a6', a6), ('a7', a7), ('a8', a8), ('d', d), ('x1', x1)) k(tag, id)
+          LEFT JOIN finance.outstanding_enquiry('SCHOOL_FEES', NULL, NULL, jsonb_build_object('facs', jsonb_build_array(cf), 'prog', pc)) o ON o.person_id = k.id;
+        m := m || jsonb_build_object(
+            'out_s0', (SELECT string_agg(o.surname || ' ' || o.other_names || ':' || o.status, ',') FROM finance.outstanding_enquiry('SCHOOL_FEES', S0, NULL, jsonb_build_object('prog', pc)) o),
+            'out_open_unpaid', (SELECT count(*) FROM finance.outstanding_enquiry('SCHOOL_FEES', NULL, NULL, jsonb_build_object('prog', pc)) o WHERE o.status = 'NOT_PAID' AND o.open_reference IS NOT NULL));
+        BEGIN PERFORM finance.outstanding_enquiry('TRANSCRIPT', S, NULL, '{}'); m := m || jsonb_build_object('no_obligation', 'read');
+        EXCEPTION WHEN invalid_parameter_value THEN m := m || jsonb_build_object('no_obligation', split_part(SQLERRM, ':', 1)); END;
+        -- (8) the access log: one row an export, kept as written
+        l1 := finance.log_enquiry_access('EXPORT', f, 12, NULL, eid, 'XLSX', '10.81.1.1');
+        l2 := finance.log_enquiry_access('EXPORT', f, 12, NULL, eid, 'XLSX', '10.81.1.1');
+        PERFORM finance.log_enquiry_access('DETAIL', f, 1, lower(r1), NULL, NULL, '10.81.1.2');
+        BEGIN UPDATE finance.enquiry_access SET row_count = 0 WHERE export_id = eid; upd := 'updated';
+        EXCEPTION WHEN insufficient_privilege THEN upd := split_part(SQLERRM, ':', 1); END;
+        BEGIN DELETE FROM finance.enquiry_access WHERE export_id = eid; del := 'deleted';
+        EXCEPTION WHEN insufficient_privilege THEN del := split_part(SQLERRM, ':', 1); END;
+        m := m || jsonb_build_object('log_first', l1 IS NOT NULL, 'log_second', l2 IS NULL, 'log_rows', (SELECT count(*) FROM finance.enquiry_access WHERE export_id = eid),
+                                     'log_detail', (SELECT reference || '/' || office || '/' || ip || '/' || (person_id = o) FROM finance.enquiry_access WHERE kind = 'DETAIL' AND reference = r1),
+                                     'log_upd', upd, 'log_del', del);
+        RAISE EXCEPTION 'the V811 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT;
+        IF msg <> 'the V811 check undoes its writes' THEN RAISE; END IF;
+    END;
+    PERFORM pg_temp.assert('V811 (1): a payment row''s status is one of seven words — REVERSED, REFUNDED, PART_REFUNDED, SUCCESSFUL, PENDING, EXPIRED, SUPERSEDED — and the Master report reads each in its own five (PART_REFUNDED successful, EXPIRED and SUPERSEDED failed)',
+        coalesce(m->>'vocab' = 'EXPIRED,PART_REFUNDED,PENDING,REFUNDED,REVERSED,SUCCESSFUL,SUPERSEDED' AND m->>'master_vocab' = 'FAILED,PENDING,REFUNDED,REVERSED,SUCCESSFUL', false),
+        pg_temp.k811_keys(m, 'vocab'));
+    PERFORM pg_temp.assert('V811 (2): each row reads as seeded — refunded in part and in full, pending, expired, superseded by a later paid reference; REVERSED for the applicant fee the Bursary reversed (its amount and confirmation from the reversal, never FAILED) and for a PAYDirect reversal of the payment''s own settled event; not for a reversal of a reference never confirmed, of a second payment on the reference, or one the Bursary found stands',
+        coalesce(m->'st' = jsonb_build_object('r1', 'SUCCESSFUL', 'r2', 'PART_REFUNDED', 'r2b', 'PENDING', 'r3', 'REFUNDED', 'r4', 'PENDING', 'r5', 'EXPIRED', 'r6', 'SUPERSEDED',
+                                                'r7', 'SUCCESSFUL', 'r8', 'SUCCESSFUL', 'r9', 'SUCCESSFUL', 'r10', 'SUCCESSFUL', 'r11', 'SUCCESSFUL', 'r12', 'REVERSED',
+                                                'r13', 'PENDING', 'r14', 'SUCCESSFUL', 'r15', 'SUCCESSFUL', 'f1', 'REVERSED', 'f2', 'none', 'rx', 'none')
+                 AND (m->>'f1_amount')::numeric = 2000 AND (m->>'f1_paid_on')::boolean, false),
+        pg_temp.k811_keys(m, '^(st|f1_)'));
+    PERFORM pg_temp.assert('V811 (3): money received is confirmed, not reversed, of a revenue category and new money — a CARRIED credit, a NELFUND wallet settlement and the Bursary''s gateway test are not, a wallet top-up is; the carried and the wallet amounts, the refunds (net of money received), the reversals and the payers shown apart; pending never counted, the superseded reference in no count',
+        coalesce((m->>'received')::numeric = 262000 AND (m->>'refunded')::numeric = 17000 AND (m->>'net_refunded')::numeric = 17000 AND (m->>'reversed')::numeric = 11000
+                 AND (m->>'wallet')::numeric = 30000 AND (m->>'carried')::numeric = 20000 AND (m->>'n')::int = 16 AND (m->>'ok')::int = 10 AND (m->>'pending')::int = 3
+                 AND (m->>'expired')::int = 1 AND (m->>'superseded')::int = 1 AND (m->>'reversed_n')::int = 2 AND (m->>'refunded_n')::int = 2 AND m->>'payers' = 'STUDENT:5'
+                 AND (m->>'by_cat')::numeric = 262000 AND m->>'other' LIKE '%Other check V811 refunded%'
+                 AND NOT (m->'rcv'->>'r8')::boolean AND NOT (m->'rcv'->>'r9')::boolean AND NOT (m->'rcv'->>'r10')::boolean AND (m->'rcv'->>'r11')::boolean
+                 AND NOT (m->'rcv'->>'r12')::boolean AND NOT (m->'rcv'->>'r4')::boolean, false),
+        pg_temp.k811_keys(m, '^(received|refunded|net_|reversed|wallet|carried|n|ok|pending|expired|superseded|payers|by_cat|other|rcv)$'));
+    PERFORM pg_temp.assert('V811 (4): the Master report''s transactions (reporting.master_payments, restated) and the payment enquiry agree on every row''s status — the Bursary''s reversal of an applicant fee REVERSED there too, a reversal of a reference never confirmed, of a second payment, or found to stand, no longer',
+        coalesce((m->>'mp_disagree')::int = 0 AND m->>'mp' LIKE '%CHK811-F1:REVERSED%' AND (SELECT count(*) FROM regexp_matches(m->>'mp', ':REVERSED', 'g')) = 2
+                 AND (SELECT count(*) FROM regexp_matches(m->>'mp', ':SUCCESSFUL', 'g')) = 2 AND (SELECT count(*) FROM regexp_matches(m->>'mp', ':PENDING', 'g')) = 1, false),
+        pg_temp.k811_keys(m, '^mp'));
+    PERFORM pg_temp.assert('V811 (5): a College office''s enquiry holds the College''s faculties alone — another faculty''s payment and an applicant to a programme the portal does not know are not in it (the University''s is), the payer''s faculty read before a detail (NULL for that applicant), the detail with its refunds and its reversal',
+        coalesce((m->>'scope_rows')::int = 0 AND (m->>'scope_all')::int = 2 AND m->>'payer_f2' = 'NULL' AND (m->>'payer_rx')::boolean AND (m->>'payer_r1')::boolean
+                 AND m->>'detail' = 'PART_REFUNDED/1/0' AND m->>'detail_rev' = 'REVERSED/1', false),
+        pg_temp.k811_keys(m, '^(scope|payer|detail)'));
+    PERFORM pg_temp.assert('V811 (6): keyset pages read every row of an enquiry once — newest first and by amount, ties on the same instant broken by the payment — and the first page''s count is the whole set''s',
+        coalesce(m->>'pages_date_desc' = (m->>'total') || '/' || (m->>'total') AND m->>'pages_amount_asc' = (m->>'total') || '/' || (m->>'total')
+                 AND (m->>'match')::int = (m->>'total')::int AND (m->>'total')::int = 17, false),
+        pg_temp.k811_keys(m, '^(pages|total|match)'));
+    PERFORM pg_temp.assert('V811 (7): the outstanding enquiry reads school fees as the Fee Report does, NOT_STATED (no fee line) and NO_CHARGE (a fee of 0) before PAID, a student with a reference open PENDING (never NOT_PAID), a part payment with one open PART_PAID and pending, refunds not netted, a student standing a session behind read in their own session; a category with no obligation refused',
+        coalesce(m->'out' = jsonb_build_object('a1', 'PAID/' || S || '/100000/100000/0/false', 'a2', 'PART_PAID/' || S || '/100000/40000/60000/true',
+                                                 'a3', 'PENDING/' || S || '/100000/0/100000/true', 'a4', 'PAID/' || S || '/100000/100000/0/false',
+                                                 'a5', 'PART_PAID/' || S || '/100000/50000/50000/false', 'a6', 'NOT_PAID/' || S || '/100000/0/100000/false',
+                                                 'a7', 'NOT_STATED/' || S || '/0/0/0/false', 'a8', 'NO_CHARGE/' || S || '/0/0/0/false',
+                                                 'd', 'NOT_PAID/' || S0 || '/80000/0/80000/false', 'x1', 'none')
+                 AND m->>'out_s0' = 'CHECKV811 Enquiry 9:NOT_PAID' AND (m->>'out_open_unpaid')::int = 0 AND m->>'no_obligation' = 'ENQUIRY_NO_OBLIGATION', false),
+        pg_temp.k811_keys(m, '^(out|no_)'));
+    PERFORM pg_temp.assert('V811 (8): the enquiry''s access log records the person, office, reference and address; an export once (its second record ignored); and it is kept as written (no update, no delete)',
+        coalesce((m->>'log_first')::boolean AND (m->>'log_second')::boolean AND (m->>'log_rows')::int = 1 AND m->>'log_detail' LIKE '%/bursar/10.81.1.2/true'
+                 AND m->>'log_upd' = 'ENQUIRY_ACCESS_KEPT' AND m->>'log_del' = 'ENQUIRY_ACCESS_KEPT', false),
+        pg_temp.k811_keys(m, '^log'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

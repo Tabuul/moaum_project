@@ -486,6 +486,8 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/legacywallet", "icon": "swap", "label": "Old E-Wallet Balances" },
           { "id": "t/siwespayments", "icon": "card", "label": "SIWES Fee Payments" },
           { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" },
+          { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
+          { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
           { "id": "t/auditpayroll", "icon": "chart", "label": "Payroll Variance", "badge": "6" },
           { "id": "t/auditassets", "icon": "box", "label": "Assets Register", "badge": "!" }
         ]
@@ -552,6 +554,8 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/legacywallet", "icon": "swap", "label": "Old E-Wallet Balances" },
           { "id": "t/siwespayments", "icon": "card", "label": "SIWES Fee Payments" },
           { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" },
+          { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
+          { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
           { "id": "t/auditpayroll", "icon": "chart", "label": "Payroll Variance", "badge": "6" },
           { "id": "t/auditassets", "icon": "box", "label": "Assets Register", "badge": "!" }
         ]
@@ -682,6 +686,7 @@ export const MENUS: Record<string, Menu> = {
         "items": [
           { "id": "t/deferments", "icon": "cal", "label": "Deferments" },
           { "id": "t/studysessions", "icon": "cal", "label": "MBBS Academic Sessions" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts" },
           { "id": "t/matriculation", "icon": "cap", "label": "Matriculation", "badge": "!" },
           { "id": "t/matriculation-manage", "icon": "check", "label": "Matriculation Management" },
           { "id": "t/matriculation-config", "icon": "doc", "label": "Matriculation Number Format" },
@@ -853,6 +858,8 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/hanging", "icon": "alert", "label": "Hanging Payments", "badge": "7" },
           { "id": "t/exception", "icon": "alert", "label": "Payment Investigation", "badge": "!" },
           { "id": "t/payments", "icon": "card", "label": "Payments Query" },
+          { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
+          { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
           { "id": "t/refunds", "icon": "swap", "label": "Refunds & Credits" },
           { "id": "t/overpaid", "icon": "swap", "label": "Overpaid School Fees" },
           { "id": "t/paymentswaps", "icon": "swap", "label": "School Fees Payment Swaps" },
@@ -924,6 +931,8 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/feereport", "icon": "chart", "label": "School Fees Report" },
           { "id": "t/spillover", "icon": "chart", "label": "Spillover Students" },
           { "id": "t/payments", "icon": "card", "label": "Payments Query" },
+          { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
+          { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
           { "id": "t/studentpaymenthistory", "icon": "card", "label": "Payment History" },
           { "id": "t/siwespayments", "icon": "card", "label": "SIWES Fee Payments" },
           { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" }
@@ -1374,6 +1383,7 @@ export const MENUS: Record<string, Menu> = {
         "name": "Students",
         "items": [
           { "id": "t/deferments", "icon": "cal", "label": "Deferments" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts" },
           { "id": "t/matriculation", "icon": "cap", "label": "Matriculation" },
           { "id": "t/matriculation-manage", "icon": "check", "label": "Matriculation Management" },
           { "id": "t/matriculation-config", "icon": "doc", "label": "Matriculation Number Format" },
@@ -1550,7 +1560,9 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/siwesreg", "icon": "cal", "label": "SIWES Registration" },
           { "id": "t/summerfees", "icon": "card", "label": "Summer Semester Fees" },
           { "id": "t/siwespayments", "icon": "card", "label": "SIWES Fee Payments" },
-          { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" }
+          { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" },
+          { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
+          { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" }
         ]
       },
       {
@@ -1558,6 +1570,7 @@ export const MENUS: Record<string, Menu> = {
         "items": [
           { "id": "t/clearancemanage", "icon": "shield", "label": "Clearance Management" },
           { "id": "t/deferments", "icon": "cal", "label": "Deferments" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts" },
           { "id": "t/programmechanges", "icon": "swap", "label": "Programme Changes" },
           { "id": "t/offers", "icon": "cal", "label": "Offers & Waiting List" },
           { "id": "t/records", "icon": "chart", "label": "Records & Queries" },
@@ -1703,6 +1716,7 @@ export const MENUS: Record<string, Menu> = {
         "name": "Students",
         "items": [
           { "id": "t/deferments", "icon": "cal", "label": "Deferments" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts" },
           { "id": "t/matriculation", "icon": "cap", "label": "Matriculation" },
           { "id": "t/matriculation-manage", "icon": "check", "label": "Matriculation Management" },
           { "id": "t/matriculation-config", "icon": "doc", "label": "Matriculation Number Format" },
@@ -2912,6 +2926,7 @@ export const MENUS: Record<string, Menu> = {
         "items": [
           { "id": "t/deferments", "icon": "cal", "label": "Deferments" },
           { "id": "t/studysessions", "icon": "cal", "label": "MBBS Academic Sessions" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts" },
           { "id": "t/postings", "icon": "calendar", "label": "Postings" },
           { "id": "t/supervision", "icon": "check", "label": "Logbooks" }
         ]
@@ -2955,6 +2970,7 @@ export const MENUS: Record<string, Menu> = {
         "items": [
           { "id": "t/deferments", "icon": "cal", "label": "Deferments" },
           { "id": "t/studysessions", "icon": "cal", "label": "MBBS Academic Sessions" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts" },
           { "id": "t/postings", "icon": "calendar", "label": "Postings" },
           { "id": "t/supervision", "icon": "check", "label": "Logbooks" }
         ]
@@ -2993,6 +3009,7 @@ export const MENUS: Record<string, Menu> = {
         "name": "Students",
         "items": [
           { "id": "t/studysessions", "icon": "cal", "label": "MBBS Academic Sessions" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts" },
           { "id": "t/postings", "icon": "calendar", "label": "Postings" },
           { "id": "t/supervision", "icon": "check", "label": "Logbooks" }
         ]
@@ -3027,6 +3044,8 @@ export const MENUS: Record<string, Menu> = {
         "items": [
           { "id": "t/collegepayments", "icon": "card", "label": "Student Payment Report" },
           { "id": "t/payments", "icon": "card", "label": "Payments Query" },
+          { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
+          { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
           { "id": "t/feereport", "icon": "chart", "label": "School Fees Report" },
           { "id": "t/spillover", "icon": "chart", "label": "Spillover Students" },
           { "id": "t/studentpaymenthistory", "icon": "doc", "label": "Payment History" },
@@ -3036,6 +3055,7 @@ export const MENUS: Record<string, Menu> = {
         "name": "Academic",
         "items": [
           { "id": "t/college", "icon": "flask", "label": "College Overview" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts" },
           { "id": "t/collegecalendar", "icon": "calendar", "label": "College Calendar" }
         ]
       },

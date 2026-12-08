@@ -80,6 +80,13 @@ class StudySessionController {
         out.put("own", s.get("own") != null);
         out.put("university", s.get("university"));
         out.put("options", eligible ? jdbc.sql("SELECT * FROM people.study_session_options(:s) ORDER BY starts_on DESC").param("s", student).query().listOfRows() : List.of());
+        // V810: a student of an active MBBS cohort stands in the cohort's session — the cohort, not the student or one office, moves it
+        out.put("cohort", jdbc.sql("""
+                SELECT b.id, b.code, b.name, coalesce(b.session, policy.university_current_session()) AS session, b.level
+                  FROM college.batch_member m JOIN college.batch b ON b.id = m.batch_id AND b.status = 'ACTIVE' WHERE m.student_id = :s
+                """).param("s", student).query().listOfRows().stream().findFirst().orElse(null));
+        out.put("mbbsSession", s.get("behind_max") == null ? null
+                : jdbc.sql("SELECT college.programme_session_of(:p)").param("p", s.get("programme_code")).query(String.class).optional().orElse(null));
         out.put("history", history(student));
         return out;
     }
