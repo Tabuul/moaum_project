@@ -642,6 +642,11 @@ class PaymentsIT {
             assertThat(((Number) ((Map) desk.get("needs")).get("UNKNOWN_REFERENCE")).intValue()).isGreaterThanOrEqualTo(1);
             assertThat(((Number) ((Map) desk.get("needs")).get("total")).intValue()).isEqualTo(((List) desk.get("needsRows")).size());
             assertThat((List<Map>) desk.get("needsRows")).anyMatch(r -> unknown.toString().equals(String.valueOf(r.get("event_id"))));
+            // V813: whether the payment stands is the Bursary's decision on a reversal only
+            ResponseEntity<Map> notReversal = it.call(bursar, HttpMethod.POST, "/api/v1/payments/events/" + unknown + "/resolve",
+                    Map.of("resolution", "IT: paid to another institution", "paymentStands", true));
+            assertThat(notReversal.getStatusCode().value()).isEqualTo(422);
+            assertThat(String.valueOf(notReversal.getBody())).contains("GATEWAY_STANDS_NOT_REVERSAL");
             assertThat(it.call(bursar, HttpMethod.POST, "/api/v1/payments/events/" + unknown + "/resolve", Map.of("resolution", "IT: paid to another institution")).getStatusCode().value()).isEqualTo(200);
             assertThat((List<Map>) it.get(bursar, "/api/v1/payments/bursary/transactions?kind=needs").getBody().get("rows"))
                     .noneMatch(r -> unknown.toString().equals(String.valueOf(r.get("event_id"))));

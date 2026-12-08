@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1240
+\set EXPECTED 1244
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -57429,7 +57429,7 @@ BEGIN
             'detail', (SELECT (x ->> 'status') || '/' || jsonb_array_length(x -> 'refunds') || '/' || jsonb_array_length(x -> 'events') FROM finance.enquiry_detail(r2) x),
             'detail_rev', (SELECT (x ->> 'status') || '/' || jsonb_array_length(x -> 'reversals') FROM finance.enquiry_detail(r12) x));
         -- (6) keyset pages of 4: every row once, in two orders
-        tot := (SELECT count(*) FROM finance.enquiry_base(f, now()));
+        tot := (SELECT count(*) FROM finance.enquiry_base(f, now()) WHERE status <> 'SUPERSEDED');   -- V813: the rows leave a superseded reference out, as the cards do
         FOR i IN 1 .. 2 LOOP
             refs := '{}'; ak := NULL; aid := NULL; pn := 0;
             LOOP
@@ -57498,7 +57498,7 @@ BEGIN
         pg_temp.k811_keys(m, '^(scope|payer|detail)'));
     PERFORM pg_temp.assert('V811 (6): keyset pages read every row of an enquiry once — newest first and by amount, ties on the same instant broken by the payment — and the first page''s count is the whole set''s',
         coalesce(m->>'pages_date_desc' = (m->>'total') || '/' || (m->>'total') AND m->>'pages_amount_asc' = (m->>'total') || '/' || (m->>'total')
-                 AND (m->>'match')::int = (m->>'total')::int AND (m->>'total')::int = 17, false),
+                 AND (m->>'match')::int = (m->>'total')::int AND (m->>'total')::int = 16, false),
         pg_temp.k811_keys(m, '^(pages|total|match)'));
     PERFORM pg_temp.assert('V811 (7): the outstanding enquiry reads school fees as the Fee Report does, NOT_STATED (no fee line) and NO_CHARGE (a fee of 0) before PAID, a student with a reference open PENDING (never NOT_PAID), a part payment with one open PART_PAID and pending, refunds not netted, a student standing a session behind read in their own session; a category with no obligation refused',
         coalesce(m->'out' = jsonb_build_object('a1', 'PAID/' || S || '/100000/100000/0/false', 'a2', 'PART_PAID/' || S || '/100000/40000/60000/true',
@@ -57982,6 +57982,222 @@ BEGIN
       coalesce(m_strand = 'SIWES_COURSE_SHARED_IN_USE | preview ZZR 474=SIWES_COURSE_SHARED_IN_USE | who C97818:["ZZR 474"] | marked true | its desk ZZR 474 | set first, then true marked false | its desk ZZR 479 | its rows 1 | its payment false/ok/false/false', false), coalesce(m_strand, 'null'));
   PERFORM pg_temp.assert('V812: SIWES — a desk row that names an ended course is not "nothing to end": the preview says so, and the applied act clears it',
       coalesce(m_ended = 'nothing false courses 0 | applied true desk after 0', false), coalesce(m_ended, 'null'));
+END $$;
+
+-- ── V813: the review of V810 and V811. (1) the cohorts: an inactive cohort's session moves with the roll-over and, made active again,
+--          sends nobody back; a member in step moves with the cohort, one behind it one session on, one ahead untouched; a provisional
+--          REPEAT holds in a promotion; a cohort calendar row's dates replace the College Calendar's one by one; a status act completed.
+--          (2) the enquiry: a resolution denying that the payment stands keeps the reversal; an old-portal E-Wallet fee is received only
+--          beyond the top-ups imported before it; refunds naming no payment and the funders' credits shown apart. Each undoes its writes. ──
+DO $$
+DECLARE v_mbbs text; a uuid; bb uuid; p uuid; c uuid; a1 uuid; b1 uuid; b2 uuid; b3 uuid; p1 uuid; c1 uuid; t date := current_date; roll jsonb;
+        re jsonb; st text; prov text; cal text; gate text; osem int; act text; msg text; v_err text;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    UPDATE college.programme_rule SET sessions_behind_max = 2 WHERE programme_code = v_mbbs;
+    a1 := pg_temp.v810_student('0601', v_mbbs, '9839/9840', 400);
+    b1 := pg_temp.v810_student('0602', v_mbbs, '9839/9840', 400);
+    b2 := pg_temp.v810_student('0603', v_mbbs, '9839/9840', 400);
+    b3 := pg_temp.v810_student('0604', v_mbbs, '9839/9840', 400);
+    PERFORM college.set_programme_session(v_mbbs, '9842/9843', 'UNIVERSITY', true, 'CHECK V813: MBBS one session behind');
+    a := college.create_batch('MB12-A', 'MBBS check twelve resting', v_mbbs, '9839/9840', NULL, 400, NULL, true, NULL, NULL, 'CHECK V813: follows the MBBS session');
+    bb := college.create_batch('MB12-B', 'MBBS check twelve steps', v_mbbs, '9839/9840', NULL, 400, '9842/9843', false, NULL, NULL, 'CHECK V813: one behind');
+    PERFORM college.batch_assign(a, ARRAY[a1], false, 'CHECK V813: the resting cohort''s member');
+    PERFORM college.batch_assign(bb, ARRAY[b1, b2, b3], false, 'CHECK V813: in step, behind and ahead');
+    UPDATE people.study_session SET session = '9841/9842' WHERE student_id = b2;   -- held back by an earlier act
+    DELETE FROM people.study_session WHERE student_id = b3;                        -- ahead of the cohort (the University's)
+    PERFORM college.set_batch_status(a, 'INACTIVE', NULL, 'CHECK V813: the cohort rests over the roll-over');
+    roll := people.roll_over_session('9844/9845', 'ROLLOVER', 'CHECK V813 roll-over');
+    re := college.set_batch_status(a, 'ACTIVE', NULL, 'CHECK V813: the cohort back at work');
+    st := college.batch_session(a) || '/' || coalesce(people.own_session(a1), 'U') || '/' || (re->'members'->>'moved')
+       || ' | ' || college.batch_session(bb) || '/' || coalesce(people.own_session(b1), 'U') || '/' || coalesce(people.own_session(b2), 'U') || '/' || coalesce(people.own_session(b3), 'U');
+    SELECT (a2.after ->> 'status') INTO act FROM college.batch_act a2 WHERE a2.batch_id = a AND a2.kind = 'STATUS' ORDER BY a2.at DESC LIMIT 1;
+    -- a provisional REPEAT holds (the students made after the roll-over, which would have promoted them)
+    p1 := pg_temp.v810_student('0605', v_mbbs, '9839/9840', 300);
+    c1 := pg_temp.v810_student('0606', v_mbbs, '9839/9840', 300);
+    p := college.create_batch('MB12-P', 'MBBS check twelve provisional', v_mbbs, '9839/9840', NULL, 300, 'UNIVERSITY', false, NULL, NULL, 'CHECK V813: a promotion');
+    PERFORM college.batch_assign(p, ARRAY[p1], false, 'CHECK V813: a member the Board may hold');
+    INSERT INTO college.progression_decision (student_id, from_level, session, outcome, state) VALUES (p1, 300, '9843/9844', 'REPEAT', 'PROVISIONAL');
+    SELECT x.outcome || '/' || x.tickable INTO prov FROM college.batch_promote_preview(p) x WHERE x.student_id = p1;
+    -- the calendar: the College closed semester 1 and opened semester 2; the cohort dated semester 1's start alone
+    c := college.create_batch('MB12-C', 'MBBS check twelve calendar', v_mbbs, '9839/9840', NULL, 300, '9842/9843', false, NULL, NULL, 'CHECK V813: a calendar');
+    PERFORM college.batch_assign(c, ARRAY[c1], false, 'CHECK V813: a member behind the University');
+    INSERT INTO college.semester (session, level, ordinal, length_weeks, starts_on, ends_on) VALUES
+        ('9842/9843', 300, 1, 15, t - 100, t - 10), ('9842/9843', 300, 2, 15, t - 5, t + 50);
+    PERFORM college.set_batch_semester(c, '9842/9843', 1, t - 90, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'CHECK V813: the cohort''s start alone');
+    SELECT x.calendar || ':' || x.state || ':' || (x.lectures_to - t) INTO cal FROM registration.calendar_semester(c1, '9842/9843', 1) x;
+    gate := (coalesce(registration.registration_gate(c1, '9842/9843', 1), 'OPEN') LIKE '%closed on%')::text;
+    osem := registration.open_semester(c1, '9842/9843');
+    msg := 'resting ' || st || ' act ' || coalesce(act, '-') || ' | moved ' || (roll->'cohorts'->>'cohortsMoved') || '/' || (roll->'cohorts'->>'behindMovedOn')
+        || ' | provisional ' || prov || ' | calendar ' || cal || ' gate ' || gate || ' sem ' || osem;
+    RAISE EXCEPTION 'the V813 (1) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V813 (1) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V813 (1): a resting cohort''s session moves with the roll-over and, made active again, sends nobody back; a member in step moves with the cohort, one behind it one session on, one ahead untouched; a provisional REPEAT holds in a promotion; a cohort''s start date alone leaves the College''s closing date standing, and the semester begun is read per semester; a status act completed',
+      coalesce(msg = 'resting 9843/9844/9843/9844/0 | 9843/9844/9843/9844/9842/9843/U act ACTIVE | moved 2/1 | provisional HELD/false'
+                  || ' | calendar COLLEGE:CLOSED:-10 gate true sem 2', false), msg);
+END $$;
+
+DO $$
+DECLARE v_mbbs text; cf text; w uuid; r text; lg text := 'LOG812' || substr(md5(random()::text), 1, 6); f jsonb; ok1 boolean; ok2 boolean; ok3 boolean;
+        al record; s text := '9843/9844'; msg text; v_err text;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    SELECT faculty_code INTO cf FROM ref.programme WHERE code = v_mbbs;
+    w := pg_temp.v810_student('0701', v_mbbs, '9839/9840', 300);
+    -- a PAYDirect reversal of a confirmed payment, resolved first in words that deny the payment stands, then that it stands
+    INSERT INTO finance.payment_reference (id, student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no)
+    VALUES (gen_random_uuid(), w, s, 'CHK812-RV', 'School fees ' || s, 9000, now() - interval '3 days', now() + interval '1 day', now() - interval '2 days',
+            gen_random_uuid(), 'Quickteller · Bank', 'RC-CHK812-RV');
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome)
+    VALUES ('paydirect', 'WEBHOOK', 'notification', 'CHK812-RV', lg, 9000, true, 'SETTLED');
+    INSERT INTO finance.paydirect_inbox (payment_log_id, is_reversal, reference, amount, payment, state) VALUES (lg, true, 'CHK812-RV', -9000, '{"IsReversal": "True"}'::jsonb, 'SETTLED');
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, resolved_at, resolution)
+    VALUES ('paydirect', 'WEBHOOK', 'notification', 'CHK812-RV', lg, -9000, true, 'REVERSED', now(), 'Confirmed with Interswitch: the payment does not stand; to pay again');
+    ok1 := EXISTS (SELECT 1 FROM finance.enquiry_reversals(ARRAY['CHK812-RV']));
+    UPDATE finance.gateway_event SET resolution = 'Confirmed with Interswitch: the payment stands' WHERE gateway_ref = lg AND outcome = 'REVERSED';
+    ok2 := NOT EXISTS (SELECT 1 FROM finance.enquiry_reversals(ARRAY['CHK812-RV']));
+    DELETE FROM finance.gateway_event WHERE gateway_ref = lg; DELETE FROM finance.paydirect_inbox WHERE payment_log_id = lg;
+    DELETE FROM finance.payment_reference WHERE reference = 'CHK812-RV';
+    -- the old portal's wallet: a top-up of 10,000, then a fee of 15,000 paid from the wallet — received 15,000, not 25,000; 10,000 the wallet's
+    INSERT INTO finance.payment_reference (id, student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, note, receipt_no) VALUES
+        (gen_random_uuid(), w, s, 'CHK812-WT', 'E-WALLET TOP-UP (legacy)', 10000, now() - interval '20 days', now() - interval '19 days', now() - interval '20 days', gen_random_uuid(), 'Legacy', 'Legacy import · Bank', 'RC-CHK812-WT'),
+        (gen_random_uuid(), w, s, 'CHK812-WF', 'School fees (legacy)', 15000, now() - interval '10 days', now() - interval '9 days', now() - interval '10 days', gen_random_uuid(), 'Legacy', 'Legacy import · E-Wallet', 'RC-CHK812-WF');
+    -- a refund naming no payment (an overpayment no single payment covers), and NELFUND's credit into the wallet
+    INSERT INTO finance.refund (id, reference, student_id, payer, reason, amount, bank_name, account_name, state, proposed_by, proposed_at, approved_by, approved_at, paid_at, paid_by, paid_reference, paid_on)
+    VALUES (gen_random_uuid(), 'RF-CHK812', w, 'Check V813', 'overpaid school fees', 3000, 'Check Bank', 'Check V813', 'PAID', gen_random_uuid(), now() - interval '5 days',
+            gen_random_uuid(), now() - interval '4 days', now() - interval '3 days', gen_random_uuid(), 'TRF-CHK812', current_date - 3);
+    INSERT INTO finance.wallet_entry (id, student_id, session, kind, amount, reference, note, at, source_code)
+    VALUES (gen_random_uuid(), w, s, 'CREDIT', 7000, 'NEL-CHK812', 'NELFUND remittance (check)', now() - interval '6 days', 'NELFUND');
+    f := jsonb_build_object('facs', jsonb_build_array(cf), 'number', 'CHECK/V810/0701');
+    SELECT * INTO al FROM finance.enquiry_summary(f, now()) x WHERE x.dim = 'ALL';
+    ok3 := (SELECT x.wallet_covered FROM finance.enquiry_base(f, now()) x WHERE x.reference = 'CHK812-WF') = 10000;
+    msg := 'stand-denied ' || ok1 || ' stands ' || ok2 || ' | received ' || al.received::bigint || ' wallet ' || al.wallet::bigint || ' covered ' || ok3
+        || ' | untied ' || al.untied_refunds::bigint || ' funders ' || al.funders::bigint;
+    RAISE EXCEPTION 'the V813 (2) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V813 (2) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V813 (2): a Bursary resolution that denies the payment stands keeps the reversal, one that says it stands lifts it; an old-portal E-Wallet fee is received only beyond the top-ups imported before it (its covered part the wallet''s); a refund naming no payment and the funders'' credit into the wallet shown apart',
+      coalesce(msg = 'stand-denied true stands true | received 15000 wallet 10000 covered true | untied 3000 funders 7000', false), msg);
+END $$;
+
+-- ── V813 (3), (4): the review of the fixes. (3) an archived cohort's session moves with the roll-over too, so making it active again
+--          sends nobody back; a roll-over's act counts the members behind the cohort it moved; the matriculation writers take the
+--          cohorts' lock before any student's row and the trigger never waits for it. (4) a PAYDirect reversal stands or not by the
+--          Bursary's recorded decision (the phrase "the payment stands" only where none is recorded); the old wallet's cover read as V736
+--          reads the wallet (a payment beyond what was held takes nothing of a later top-up), the same for the students named or all;
+--          an export's rows carry it; a superseded reference found by name. Each undoes its writes. ──
+DO $$
+DECLARE v_mbbs text; x uuid; y uuid; x1 uuid; y1 uuid; y2 uuid; roll jsonb; re jsonb; cnt jsonb; locks int; trg boolean; msg text; v_err text;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    UPDATE college.programme_rule SET sessions_behind_max = 2 WHERE programme_code = v_mbbs;
+    x1 := pg_temp.v810_student('0801', v_mbbs, '9839/9840', 400);
+    y1 := pg_temp.v810_student('0802', v_mbbs, '9839/9840', 400);
+    y2 := pg_temp.v810_student('0803', v_mbbs, '9839/9840', 400);
+    x := college.create_batch('MB13-X', 'MBBS check thirteen archived', v_mbbs, '9839/9840', NULL, 400, '9842/9843', false, NULL, NULL, 'CHECK V813: archived over the roll-over');
+    y := college.create_batch('MB13-Y', 'MBBS check thirteen counts', v_mbbs, '9839/9840', NULL, 400, '9842/9843', false, NULL, NULL, 'CHECK V813: the roll-over act counts');
+    PERFORM college.batch_assign(x, ARRAY[x1], false, 'CHECK V813: the archived cohort''s member');
+    PERFORM college.batch_assign(y, ARRAY[y1, y2], false, 'CHECK V813: one in step, one behind');
+    UPDATE people.study_session SET session = '9841/9842' WHERE student_id = y2;   -- held back by an earlier act
+    PERFORM college.set_batch_status(x, 'ARCHIVED', NULL, 'CHECK V813: the cohort archived over the roll-over');
+    roll := people.roll_over_session('9844/9845', 'ROLLOVER', 'CHECK V813 roll-over (3)');
+    re := college.set_batch_status(x, 'ACTIVE', NULL, 'CHECK V813: the archived cohort back at work');
+    SELECT a2.counts INTO cnt FROM college.batch_act a2 WHERE a2.batch_id = y AND a2.kind = 'ROLL_OVER' ORDER BY a2.at DESC LIMIT 1;
+    SELECT count(*) INTO locks
+      FROM unnest(ARRAY['people.matric_batch_issue(uuid,uuid,text)', 'people.matriculate(text)', 'people.matriculate_student(uuid)',
+                        'people.choose_study_session(uuid,text)', 'people.set_study_session(uuid,text,text)']) f
+      CROSS JOIN LATERAL (SELECT pg_get_functiondef(f::regprocedure) AS d) q
+      -- the lock before the first row the function writes or locks (an UPDATE, INSERT or DELETE, a FOR … row lock, a session applied)
+      CROSS JOIN LATERAL (SELECT position(coalesce(substring(q.d FROM '(?i)(UPDATE\s+[a-z_]+\.[a-z_]+\s|INSERT\s+INTO\s|DELETE\s+FROM\s|FOR\s+(NO\s+KEY\s+)?UPDATE|FOR\s+(KEY\s+)?SHARE|study_session_apply)'), E'\x01') IN q.d) AS w) r
+     WHERE position('college.batch_lock' IN q.d) > 0 AND (r.w = 0 OR position('college.batch_lock' IN q.d) < r.w)
+       -- and a matriculation writer takes it first of all, as every cohort act does
+       AND (f NOT LIKE 'people.matric%' OR position(E'\nBEGIN\n    PERFORM college.batch_lock();' IN replace(q.d, E'\r', '')) > 0);
+    trg := (SELECT position('pg_try_advisory_xact_lock' IN d) > 0 AND position('FOR SHARE' IN d) = 0
+              FROM (SELECT pg_get_functiondef('college.batch_member_matriculated()'::regprocedure) AS d) q);
+    msg := 'archived ' || college.batch_session(x) || '/' || coalesce(people.own_session(x1), 'U') || '/' || (re->'members'->>'moved')
+        || ' | behind ' || (roll->'cohorts'->>'behindMovedOn') || ' ' || coalesce(people.own_session(y2), 'U') || ' counts ' || (cnt = '{"held": 0, "moved": 1, "behindMoved": 1}'::jsonb)
+        || ' | locks ' || locks || ' trigger ' || trg;
+    RAISE EXCEPTION 'the V813 (3) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V813 (3) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V813 (3): an archived cohort''s session moves with the roll-over, so made active again it sends nobody back; the roll-over''s act counts the member behind the cohort it moved; the matriculation writers and a student''s own choice take the cohorts'' lock before any student''s row, and the matriculation trigger never waits for it',
+      coalesce(msg = 'archived 9843/9844/9843/9844/0 | behind 1 9842/9843 counts true | locks 5 trigger true', false), msg);
+END $$;
+
+DO $$
+DECLARE v_mbbs text; w uuid; w2 uuid; lg text := 'LOG813' || substr(md5(random()::text), 1, 6); ev uuid; s text := '9843/9844'; d text := '';
+        al record; fn jsonb; fa jsonb; cov text; ex text; sup text; msg text; v_err text;
+BEGIN
+  BEGIN
+    v_mbbs := pg_temp.v810_setup();
+    w := pg_temp.v810_student('0901', v_mbbs, '9839/9840', 300);
+    -- a PAYDirect reversal of a confirmed payment: the Bursary's recorded decision decides it
+    INSERT INTO finance.payment_reference (id, student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no)
+    VALUES (gen_random_uuid(), w, s, 'CHK813-RV', 'School fees ' || s, 9000, now() - interval '3 days', now() + interval '1 day', now() - interval '2 days',
+            gen_random_uuid(), 'Quickteller · Bank', 'RC-CHK813-RV');
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome)
+    VALUES ('paydirect', 'WEBHOOK', 'notification', 'CHK813-RV', lg, 9000, true, 'SETTLED');
+    INSERT INTO finance.paydirect_inbox (payment_log_id, is_reversal, reference, amount, payment, state) VALUES (lg, true, 'CHK813-RV', -9000, '{"IsReversal": "True"}'::jsonb, 'SETTLED');
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome)
+    VALUES ('paydirect', 'WEBHOOK', 'notification', 'CHK813-RV', lg, -9000, true, 'REVERSED') RETURNING id INTO ev;
+    PERFORM finance.resolve_gateway_event(ev, 'Checked with Interswitch: the reversal was not genuine', true);
+    d := d || 'stands:' || NOT EXISTS (SELECT 1 FROM finance.enquiry_reversals(ARRAY['CHK813-RV']));
+    UPDATE finance.gateway_event SET payment_stands = false, resolution = 'Checked: the payment stands' WHERE id = ev;   -- the decision, not the words
+    d := d || ' reversed:' || EXISTS (SELECT 1 FROM finance.enquiry_reversals(ARRAY['CHK813-RV']));
+    -- a resolution with no decision recorded (before V813): the phrase "the payment stands" alone lifts the reversal
+    UPDATE finance.gateway_event SET payment_stands = NULL, resolution = 'Not a genuine reversal, the payment stands' WHERE id = ev;
+    d := d || ' phrase:' || NOT EXISTS (SELECT 1 FROM finance.enquiry_reversals(ARRAY['CHK813-RV']));
+    UPDATE finance.gateway_event SET resolution = 'Confirmed with Interswitch; the reversal stands' WHERE id = ev;
+    d := d || ' reversal-stands:' || EXISTS (SELECT 1 FROM finance.enquiry_reversals(ARRAY['CHK813-RV']));
+    UPDATE finance.gateway_event SET resolution = 'The payment won''t stand' WHERE id = ev;
+    d := d || ' wont:' || EXISTS (SELECT 1 FROM finance.enquiry_reversals(ARRAY['CHK813-RV']));
+    BEGIN
+        PERFORM finance.resolve_gateway_event((SELECT e.id FROM finance.gateway_event e WHERE e.gateway_ref = lg AND e.outcome = 'SETTLED'), 'Checked', true);
+        d := d || ' settled:accepted';
+    EXCEPTION WHEN check_violation THEN d := d || ' settled:' || split_part(SQLERRM, ':', 1);
+    END;
+    -- the old portal's wallet: 4,000 paid from it before any top-up on file, a top-up of 10,000, then 15,000 paid from it — the first
+    -- payment came from top-ups the export does not show and takes nothing of the later top-up: 10,000 of the 15,000 is the wallet's
+    w2 := pg_temp.v810_student('0902', v_mbbs, '9839/9840', 300);
+    INSERT INTO finance.payment_reference (id, student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, note, receipt_no) VALUES
+        (gen_random_uuid(), w2, s, 'CHK813-W1', 'School fees (legacy)', 4000, now(), now() + interval '1 day', now() - interval '30 days', gen_random_uuid(), 'Legacy', 'Legacy import · E-Wallet', 'RC-CHK813-W1'),
+        (gen_random_uuid(), w2, s, 'CHK813-WT', 'E-WALLET TOP-UP (legacy)', 10000, now(), now() + interval '1 day', now() - interval '20 days', gen_random_uuid(), 'Legacy', 'Legacy import · Bank', 'RC-CHK813-WT'),
+        (gen_random_uuid(), w2, s, 'CHK813-W2', 'School fees (legacy)', 15000, now(), now() + interval '1 day', now() - interval '10 days', gen_random_uuid(), 'Legacy', 'Legacy import · E-Wallet', 'RC-CHK813-W2');
+    fn := jsonb_build_object('number', 'CHECK/V810/0902');   -- names the student: the cover read for them alone
+    fa := jsonb_build_object('session', s);                  -- names nobody: the cover read for every student
+    cov := (SELECT string_agg(x.reference || ':' || x.wallet_covered::bigint, ',' ORDER BY x.reference) FROM finance.enquiry_base(fn, now()) x WHERE x.reference LIKE 'CHK813-W%')
+        || ' = ' || (SELECT string_agg(x.reference || ':' || x.wallet_covered::bigint, ',' ORDER BY x.reference) FROM finance.enquiry_base(fa, now()) x WHERE x.reference LIKE 'CHK813-W%');
+    SELECT * INTO al FROM finance.enquiry_summary(fn, now()) x WHERE x.dim = 'ALL';
+    ex := (SELECT max(x.match_total)::bigint || '/' || sum(CASE WHEN x.received THEN x.amount - x.wallet_covered ELSE 0 END)::bigint
+             FROM finance.enquiry_rows(fn, now(), 'date_desc', NULL, NULL, 50, true) x);
+    -- a reference superseded by a later paid one: out of the rows, found by its name and its detail opened
+    INSERT INTO finance.payment_reference (id, student_id, session, reference, purpose, amount, generated_at, expires_at) VALUES
+        (gen_random_uuid(), w2, s, 'CHK813-OLD', 'School fees ' || s, 9000, now() - interval '3 days', now() - interval '2 days');
+    INSERT INTO finance.payment_reference (id, student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no) VALUES
+        (gen_random_uuid(), w2, s, 'CHK813-NEW', 'School fees ' || s, 9000, now() - interval '1 day', now() + interval '1 day', now() - interval '1 day', gen_random_uuid(), 'Quickteller · Bank', 'RC-CHK813-NEW');
+    sup := (SELECT string_agg(x.status, ',') FROM finance.enquiry_rows(jsonb_build_object('ref', 'CHK813-OLD'), now(), 'date_desc', NULL, NULL, 5, false) x)
+        || '/' || coalesce((SELECT x ->> 'status' FROM finance.enquiry_detail('CHK813-OLD') x), 'none')
+        || '/' || (SELECT count(*) FROM finance.enquiry_rows(fn, now(), 'date_desc', NULL, NULL, 50, false) x WHERE x.reference = 'CHK813-OLD');
+    msg := 'decision ' || d || ' | cover ' || cov || ' | received ' || al.received::bigint || ' wallet ' || al.wallet::bigint || ' | export ' || ex || ' | superseded ' || sup;
+    RAISE EXCEPTION 'the V813 (4) check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    IF v_err <> 'the V813 (4) check undoes its writes' THEN RAISE; END IF;
+  END;
+  PERFORM pg_temp.assert('V813 (4): a PAYDirect reversal stands or not by the Bursary''s recorded decision, the phrase "the payment stands" deciding only where none is recorded (never "the reversal stands" or "won''t stand"), and only a reversal takes one; the old wallet''s cover read as V736 reads the wallet, the same for the student named or every student; an export''s rows total what the cards do; a superseded reference found by its name and opened, out of the rows otherwise',
+      coalesce(msg = 'decision stands:true reversed:true phrase:true reversal-stands:true wont:true settled:GATEWAY_STANDS_NOT_REVERSAL'
+                  || ' | cover CHK813-W1:0,CHK813-W2:10000,CHK813-WT:0 = CHK813-W1:0,CHK813-W2:10000,CHK813-WT:0 | received 19000 wallet 10000'
+                  || ' | export 19000/19000 | superseded SUPERSEDED/SUPERSEDED/0', false), msg);
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

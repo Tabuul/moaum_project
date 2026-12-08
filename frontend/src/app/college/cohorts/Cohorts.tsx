@@ -98,7 +98,7 @@ export function Cohorts({ view, status, dashboard, dashboardProblem, actingOffic
             <>
               <DashboardTiles d={dashboard} href={figureHref} />
               <div className="mt-2">
-                <DashboardCharts d={dashboard} onLevel={(l) => setFilter({ level: String(l) }, true)} onSession={(s) => setFilter({ session: s }, true)}
+                <DashboardCharts d={dashboard} onLevel={(l) => setFilter({ level: String(l) }, true)} onSession={(s) => setFilter({ session: s, show: "studying" }, true)}
                   onSex={(x) => setFilter({ sex: x }, true)} cohortHref={(id) => `/college/cohorts/${id}`} />
               </div>
             </>

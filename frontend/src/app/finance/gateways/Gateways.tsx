@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import type { Problem } from "@/lib/api";
 import { reasonHeader } from "@/lib/reason";
 import { notify , notifyProblem } from "@/components/proto/Toast";
-import { EXCEPTIONS, OUTCOME, when, type GatewayConfig, type PaydirectDesk, type PaymentsDesk } from "@/lib/bursary";
+import { EXCEPTIONS, OUTCOME, askPaymentStands, asksIfPaymentStands, resolutionBody, standsWords, when, type GatewayConfig, type PaydirectDesk, type PaymentsDesk } from "@/lib/bursary";
 import { Btn, KvGrid, Note, Panel, PBody, Pil, Tiles } from "@/components/proto/ui";
 import { DTable } from "@/components/proto/DTable";
 import { Field, money } from "@/components/proto/blocks";
@@ -260,7 +260,7 @@ export function Gateways({ d, config, quickteller, paid, actingOffice }: { d: Pa
             <span className="tnum sub2" key="r">{e.reference ?? "—"}{e.gateway_ref ? <div className="sub2">{e.gateway_ref}</div> : null}</span>,
             <span className="tnum" key="a">{e.amount == null ? "—" : money(Number(e.amount))}</span>,
             e.signature_ok ? <Pil kind="ok" key="s">Valid</Pil> : <Pil kind="bad" key="s">Invalid</Pil>,
-            <span key="o"><Pil kind={OUTCOME[e.outcome]?.[1] ?? "grey"}>{OUTCOME[e.outcome]?.[0] ?? e.outcome}</Pil>{e.resolved_at ? <div className="sub2">Resolved: {e.resolution} · {e.resolved_by_name ?? ""}</div> : EXCEPTIONS.includes(e.outcome) && may ? <div><Btn kind="ghost" disabled={busy} onClick={async () => { const why = window.prompt("How was it resolved? It goes on the record."); if (why && await send(`/events/${e.id}/resolve`, { resolution: why }, `Gateway event resolved: ${why}`)) setSaid("Resolved"); }}>Resolve</Btn></div> : null}</span>,
+            <span key="o"><Pil kind={OUTCOME[e.outcome]?.[1] ?? "grey"}>{OUTCOME[e.outcome]?.[0] ?? e.outcome}</Pil>{e.resolved_at ? <div className="sub2">Resolved: {e.resolution}{standsWords(e.payment_stands) ? ` · ${standsWords(e.payment_stands)}` : ""} · {e.resolved_by_name ?? ""}</div> : EXCEPTIONS.includes(e.outcome) && may ? <div><Btn kind="ghost" disabled={busy} onClick={async () => { const why = window.prompt("How was it resolved? It goes on the record."); if (!why) return; let stands: boolean | undefined; if (asksIfPaymentStands(e.outcome, e.gateway)) { const d = askPaymentStands((q) => window.prompt(q)); if (d === null) return; stands = d; } if (await send(`/events/${e.id}/resolve`, resolutionBody(why, stands), `Gateway event resolved: ${why}`)) setSaid("Resolved"); }}>Resolve</Btn></div> : null}</span>,
           ])} texts={d.events.map((e) => `${e.gateway} ${e.reference ?? ""} ${e.outcome}`)} />
         ) : <PBody><div className="sub2">No event yet.</div></PBody>}
       </Panel>

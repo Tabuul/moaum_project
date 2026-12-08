@@ -230,6 +230,7 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/resultexceptions", "icon": "shield", "label": "Result Exceptions" },
           { "id": "t/chain", "icon": "doc", "label": "Approval Chain" },
           { "id": "t/graduation", "icon": "cap", "label": "Graduation List" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts", "when": "mbbscohorts" },
           { "id": "t/sheet", "icon": "doc", "label": "Score Entry" },
           { "id": "t/bulk", "icon": "box", "label": "Upload Results (bulk)" },
           { "id": "t/scores", "icon": "doc", "label": "My Score Sheets" },
@@ -1234,6 +1235,7 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/records", "icon": "chart", "label": "Records & Queries" },
           { "id": "t/siwesreg", "icon": "cal", "label": "SIWES Registration" },
           { "id": "t/students", "icon": "cap", "label": "Students" },
+          { "id": "t/mbbscohorts", "icon": "cap", "label": "MBBS Cohorts", "when": "mbbscohorts" },
           { "id": "t/contactupload", "icon": "upload", "label": "Student Contacts Upload" },
           { "id": "t/matriculation-manage", "icon": "check", "label": "Matriculation Management" },
           { "id": "t/matlist", "icon": "cap", "label": "Registered Students", "badge": "!" }

@@ -104,6 +104,16 @@ class IamController {
                 // the bell is a convenience: a count that cannot be read never fails the sign-in
             }
             me.put("waiting", queues);
+            /* V813: an item a menu shows only to the person it is for — MBBS Cohorts on a Dean's and a Faculty Officer's menu, for the
+             * faculty that runs the programme alone (any other is refused by the page) */
+            String acting = AuditContextHolder.current().map(c -> c.actorOffice()).orElse(null);
+            if ("dean".equals(acting) || "facultyofficer".equals(acting)) {
+                try {
+                    if (waiting.reachesMbbsCohorts()) me.put("flags", List.of("mbbscohorts"));
+                } catch (RuntimeException notRead) {
+                    // a convenience: the item is left off, never the sign-in failed
+                }
+            }
         }
         /* V430: "how do we reach you" — asked on the first screen while the portal holds no usable e-mail or phone for the
          * person (a student's own contact, a staff member's record), unless they put it off in the last seven days */

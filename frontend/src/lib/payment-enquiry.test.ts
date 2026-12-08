@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EMPTY_FILTERS, EXPORT_HEADERS, OWED_ORDER, OWED_WORDS, STATUS_WORDS, apiQuery, appliedLines, applyPreset, cursorOf, drill, exportCells, exportRefusal,
-  gatewayWord, monthRange, owedWord, pageHref, payerName, readFilters, receivedTotal, rowsSummary, statusWord, summaryLines, withFilters, type EnquiryRow } from "./payment-enquiry.ts";
+  gatewayWord, monthRange, outstandingHref, owedWord, pageHref, payerName, readFilters, receivedTotal, rowsSummary, statusWord, summaryLines, withFilters, type EnquiryRow } from "./payment-enquiry.ts";
 
 /** an invented row: a College student's school fees, part refunded */
 const row: EnquiryRow = {
@@ -35,6 +35,26 @@ test("the filters read from the address bar and written back, several categories
   assert.equal(q.has("after"), false);
   assert.equal(pageHref("/finance/enquiry", EMPTY_FILTERS), "/finance/enquiry");
   assert.match(pageHref("/finance/enquiry", f), /^\/finance\/enquiry\?session=2025%2F2026/);
+});
+
+test("a long list of categories is kept whole, never cut inside a code; the yet-to-pay link carries every filter the outstanding list reads", () => {
+  const many = Array.from({ length: 70 }, (_, i) => `CATEGORY_NUMBER_${i}`);
+  const f = readFilters({ category: many, status: many.slice(0, 3).join(",") });
+  const kept = f.category.split(",");
+  assert.equal(kept.length, 60);
+  assert.ok(kept.every((c, i) => c === `CATEGORY_NUMBER_${i}`));
+  assert.equal(f.status.split(",").length, 3);
+  const g = { ...EMPTY_FILTERS, faculty: "F1", dept: "D1", programme: "C00061", level: "300", cohort: "c1", adm: "2023", sex: "F", sstatus: "ACTIVE", q: "ada",
+    channel: "BANK", from: "2026-01-01" };
+  const u = new URL(outstandingHref("/finance/enquiry", g, "SCHOOL_FEES", "2025/2026"), "http://x");
+  assert.equal(u.pathname, "/finance/enquiry/outstanding");
+  assert.equal(u.searchParams.get("category"), "SCHOOL_FEES");
+  assert.equal(u.searchParams.get("session"), "2025/2026");
+  for (const [k, v] of [["faculty", "F1"], ["dept", "D1"], ["programme", "C00061"], ["level", "300"], ["cohort", "c1"], ["adm", "2023"], ["sex", "F"],
+    ["sstatus", "ACTIVE"], ["q", "ada"]] as const) assert.equal(u.searchParams.get(k), v);
+  assert.equal(u.searchParams.has("channel"), false);
+  assert.equal(u.searchParams.has("from"), false);
+  assert.equal(new URL(outstandingHref("/finance/enquiry", EMPTY_FILTERS, "GST", null), "http://x").searchParams.has("session"), false);
 });
 
 test("a faculty clears the department and programme under it; dates typed make the range custom", () => {
@@ -124,4 +144,19 @@ test("an export's heading sums exactly its own rows: received, refunded (never o
   assert.deepEqual(lines[2], ["Refunded", "NGN 20,000.00"]);
   assert.deepEqual(lines[3], ["Reversed", "NGN 9,000.00"]);
   assert.deepEqual(lines[5], ["Pending / expired unpaid / reversed", "1 / 0 / 1"]);
+  assert.deepEqual(lines[6], ["Paid from the old portal's wallet (not received)", "NGN 0.00"]);
+});
+
+test("V813: an old-portal E-Wallet fee's covered part is wallet money in an export, as on the cards: received net of it, shown apart", () => {
+  const rows = [
+    { amount: "10000", refunded: "0", received: true, status: "SUCCESSFUL", wallet_covered: "0" },
+    { amount: "15000", refunded: "0", received: true, status: "SUCCESSFUL", wallet_covered: "10000" },
+    { amount: "4000", refunded: "0", received: false, status: "PENDING", wallet_covered: "0" },
+  ];
+  assert.equal(receivedTotal(rows), 15000);
+  const lines = rowsSummary(rows);
+  assert.deepEqual(lines[1], ["Total received", "NGN 15,000.00"]);
+  assert.deepEqual(lines[6], ["Paid from the old portal's wallet (not received)", "NGN 10,000.00"]);
+  // a row from an API before V813 carries no covered part and counts whole
+  assert.equal(receivedTotal([{ amount: "70000", received: true }]), 70000);
 });

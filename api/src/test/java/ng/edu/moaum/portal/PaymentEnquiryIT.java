@@ -261,6 +261,14 @@ class PaymentEnquiryIT {
         assertThat(inCohort).containsKeys(partRefunded, pending, expired, refunded, reversed).doesNotContainKey(secondRef).doesNotContainKey(otherRef);
         assertThat(statuses(body(at(controller, "/api/v1/finance/enquiry/payments?session=" + enc(SESSION) + "&name=" + dName)))).containsKey(secondRef);
 
+        // ── a later page continues the person's own recorded first page (V813): without its query id, or with another's, refused ──
+        Map<String, Object> page1 = body(at(controller, "/api/v1/finance/enquiry/payments?session=" + enc(SESSION) + "&name=" + cName + "&limit=2"));
+        String later = "/api/v1/finance/enquiry/payments?session=" + enc(SESSION) + "&name=" + cName + "&limit=2&asOf=" + enc(String.valueOf(page1.get("asOf")))
+                + "&after=" + enc(String.valueOf(page1.get("next")));
+        assertThat(String.valueOf(at(controller, later).getBody())).contains("ENQUIRY_PAGE");
+        assertThat(String.valueOf(at(bursar, later + "&queryId=" + page1.get("queryId")).getBody())).contains("ENQUIRY_PAGE");
+        assertThat(((List<?>) body(at(controller, later + "&queryId=" + page1.get("queryId"))).get("rows"))).hasSize(2);
+
         // ── an export: its pages read exactly the rows the first page counted, recorded once with the address ──
         String q = "/api/v1/finance/enquiry/payments?session=" + enc(SESSION) + "&name=" + cName + "&limit=2";
         Map<String, Object> first = body(it.callWith(controller, HttpMethod.GET, q.replace(enc(SESSION), SESSION) + "&export=XLSX", null, Map.of("X-Forwarded-For", "203.0.113.82")));
@@ -291,7 +299,7 @@ class PaymentEnquiryIT {
         // ── the access log: one QUERY for the first page of a query (none for its later pages or an export's), one DETAIL a detail, with the address ──
         long queries = jdbc.sql("SELECT count(*) FROM finance.enquiry_access WHERE kind = 'QUERY' AND person_id = :p AND filters ->> 'name' = :n AND (filters ->> 'limit') IS NULL")
                 .param("p", controllerId).param("n", cName).query(Long.class).single();
-        assertThat(queries).isEqualTo(1);
+        assertThat(queries).isEqualTo(2);   // the first query and the paging check's first page; never a later page
         Map<String, Object> det = jdbc.sql("SELECT count(*) AS n, max(ip) AS ip, max(office) AS office FROM finance.enquiry_access WHERE kind = 'DETAIL' AND person_id = :p AND reference = :r")
                 .param("p", controllerId).param("r", partRefunded).query().singleRow();
         assertThat(((Number) det.get("n")).longValue()).isEqualTo(1);

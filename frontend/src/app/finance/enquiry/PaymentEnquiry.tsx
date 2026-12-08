@@ -18,7 +18,7 @@ import { useJson } from "@/lib/use-json";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import {
   EMPTY_FILTERS, EXPORT_HEADERS, PRESETS, STATUS_KIND, STATUS_WORDS, apiQuery, appliedLines, applyPreset, drill, exportCells, gatewayWord, lagosDateTime,
-  pageHref, payerName, receivedTotal, rowsSummary, statusWord, withFilters, type EnquiryFilters, type EnquiryRow,
+  outstandingHref, pageHref, payerName, receivedTotal, rowsSummary, statusWord, withFilters, type EnquiryFilters, type EnquiryRow,
 } from "@/lib/payment-enquiry";
 
 interface Code { code: string; name: string; faculty_code?: string; dept_code?: string }
@@ -32,7 +32,7 @@ export interface EnquiryOptions {
 }
 export interface PaymentsPage {
   rows: EnquiryRow[]; matchCount: number | null; matchTotal: number | string | null; next: string | null; asOf: string; sort: string; limit: number;
-  applied: Record<string, unknown>; exportId?: string;
+  applied: Record<string, unknown>; exportId?: string; queryId?: string;
 }
 export interface Breakdown {
   dim: string; key: string | null; label: string | null; n: number; ok: number; pending: number; expired: number; superseded: number; reversed_n: number; refunded_n: number;
@@ -85,7 +85,9 @@ export function PaymentEnquiry({ filters, options, page, summary, officer }: { f
   const [draft, setDraft] = useState<EnquiryFilters>(filters);
   const set = (patch: Partial<EnquiryFilters>) => setDraft((d) => withFilters(d, patch));
   const apply = (f: EnquiryFilters) => go(pageHref(BASE, f));
-  const pick = (dim: string, key: string | null) => { const p = drill(dim, key); if (p) apply(withFilters(filters, p)); };
+  // a figure counted under the University's current session (chosen by default) keeps it when clicked: the list then matches the bar
+  const defaulted = page.applied.sessionDefaulted && !filters.session ? { session: String(page.applied.session) } : {};
+  const pick = (dim: string, key: string | null) => { const p = drill(dim, key); if (p) apply(withFilters(filters, { ...defaulted, ...p })); };
   const o = options;
   const names = {
     faculties: Object.fromEntries(o.faculties.map((x) => [x.code, x.name])), departments: Object.fromEntries(o.departments.map((x) => [x.code, x.name])),
@@ -125,7 +127,7 @@ export function PaymentEnquiry({ filters, options, page, summary, officer }: { f
               <Field id="pe-to" label="To"><input id="pe-to" type="date" className="ctl" value={draft.to} onChange={(e) => set({ to: e.target.value })} /></Field>
             </div>
             <Field id="pe-ses" label="Session">
-              <SearchSelect id="pe-ses" value={draft.session} allLabel={o.college ? "All sessions" : "The current session"} placeholder="Search a session…"
+              <SearchSelect id="pe-ses" value={draft.session} allLabel={o.college || draft.from || draft.to ? "All sessions" : "The current session"} placeholder="Search a session…"
                 options={o.sessions.map((s) => ({ value: s, label: s }))} onChange={(v) => set({ session: v })} />
             </Field>
             <Field id="pe-sem" label="Semester">
@@ -218,15 +220,16 @@ export function PaymentEnquiry({ filters, options, page, summary, officer }: { f
         ["Successful", n(c.ok).toLocaleString(), null, "confirmed, not reversed", pageHref(BASE, withFilters(filters, { status: "SUCCESSFUL,PART_REFUNDED,REFUNDED" }))],
         ["Pending", n(c.pending).toLocaleString(), n(c.pending) ? "var(--amber-ink)" : null, "references not yet paid — not money", pageHref(BASE, withFilters(filters, { status: "PENDING" }))],
         ["Expired unpaid", n(c.expired).toLocaleString(), null, "gateway failures are in each payment's detail", pageHref(BASE, withFilters(filters, { status: "EXPIRED" }))],
-        ["Refunded", naira(c.refunded), null, `${n(c.refunded_n).toLocaleString()} payments refunded in part or in full`, pageHref(BASE, withFilters(filters, { status: "REFUNDED,PART_REFUNDED" }))],
+        ["Refunded", naira(c.refunded), null, `${n(c.refunded_n).toLocaleString()} payments refunded in part or in full${n(c.untied_refunds) ? `; ${naira(c.untied_refunds)} more refunded naming no payment (taken off net)` : ""}`, pageHref(BASE, withFilters(filters, { status: "REFUNDED,PART_REFUNDED" }))],
         ["Reversed", naira(c.reversed), n(c.reversed) ? "var(--red-ink)" : null, `${n(c.reversed_n).toLocaleString()} payments`, pageHref(BASE, withFilters(filters, { status: "REVERSED" }))],
         ["Students who paid", n(c.students_paid).toLocaleString(), null, `and ${n(c.applicants_paid).toLocaleString()} applicants who paid`],
         ["Students yet to pay", yet.available ? n(yet.owing).toLocaleString() : "—", yet.available && n(yet.owing) ? "var(--red-ink)" : null,
           yet.available ? `${n(yet.not_paid)} not paid, ${n(yet.part_paid)} part paid; ${n(yet.pending)} pending apart` : yet.reason,
-          yet.available ? `${BASE}/outstanding?category=${yet.category}${yet.session ? `&session=${encodeURIComponent(yet.session)}` : ""}` : undefined],
+          yet.available ? outstandingHref(BASE, filters, String(yet.category), yet.session ? String(yet.session) : null) : undefined],
       ]} />
       <p className="sub2" style={{ margin: "var(--s-2) 0" }}>
-        Settled from the wallet: {naira(c.wallet)} · carried from an earlier session: {naira(c.carried)} — neither is counted as received. {scopeWords}.
+        Settled from the wallet: {naira(c.wallet)} (an old-portal E-Wallet fee as far as its imported top-ups cover it) · carried from an earlier session: {naira(c.carried)} — neither is counted as received.
+        {n(c.funders) ? ` Credited by funders (NELFUND, sponsors) into students' wallets: ${naira(c.funders)}.` : ""} {scopeWords}.
         {page.applied.sessionDefaulted ? ` No session or dates were chosen, so the University's current session (${String(page.applied.session)}) is read.` : ""}
       </p>
 
@@ -288,7 +291,7 @@ function Results({ filters, first, names, officer, scopeWords }: { filters: Enqu
     if (pages[at + 1]) { setAt(at + 1); return; }
     if (!page.next) return;
     setBusy(true);
-    const r = await read<PaymentsPage>(`/finance/enquiry/payments?${apiQuery(filters, { limit: first.limit, asOf: first.asOf, after: page.next })}`);
+    const r = await read<PaymentsPage>(`/finance/enquiry/payments?${apiQuery(filters, { limit: first.limit, asOf: first.asOf, after: page.next, queryId: first.queryId })}`);
     setBusy(false);
     if (!r.ok) { notifyProblem(r.problem); return; }
     setPages([...pages, r.data]);

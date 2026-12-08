@@ -127,6 +127,9 @@ test("an act's before, after and counts read as words", () => {
   assert.equal(describeJson({ asked: 3, joined: 2, refused: 1, refusedList: [], blockedWhy: {} }), "Asked: 3 · Joined: 2 · Refused: 1");
   assert.equal(describeJson({ moved: 4, blocked: 1, blockedWhy: { BEFORE_ENTRY: 1 } }), "Moved: 4 · Blocked: 1 · Why: 1 before their entry session");
   assert.equal(changeLine({ name: "A", level: 100, code: "X" }, { name: "B", level: 100, code: "X" }), "Name: A → B");
+  // V813: a roll-over's act — the members behind the cohort it moved in words, and the status it did not change left out
+  assert.equal(describeJson({ held: 0, moved: 1, behindMoved: 1 }), "Held: 0 · Moved: 1 · Moved on from behind the cohort: 1");
+  assert.equal(changeLine({ session: "9842/9843", status: "ARCHIVED" }, { session: "9843/9844", status: "ARCHIVED" }), "Session: 9842/9843 → 9843/9844");
   assert.equal(changeLine(null, { session: "2024/2025" }), "Session: 2024/2025");
   assert.equal(changeLine({ level: 200 }, null), "Level: 200");
   assert.equal(describeJson(null), "");

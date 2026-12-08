@@ -24,7 +24,9 @@ import ng.edu.moaum.portal.student.StudentReach;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -59,9 +61,13 @@ class PaymentEnquiryController {
     private final StudentReach reach;
     private final GstPopulationKeeper gst;
     private final ObjectMapper json;
+    /** the reads of a request, read-only, in a transaction of their own — the use is recorded after it, never inside it (V813) */
+    private final TransactionTemplate reads;
 
     PaymentEnquiryController(JdbcClient jdbc, EnquiryFilters filters, EnquiryAccessLog log, OfficeScope scope, StudentReach reach,
-                             GstPopulationKeeper gst, ObjectMapper json) {
+                             GstPopulationKeeper gst, ObjectMapper json, PlatformTransactionManager transactions) {
+        this.reads = new TransactionTemplate(transactions);
+        this.reads.setReadOnly(true);
         this.jdbc = jdbc;
         this.filters = filters;
         this.log = log;
@@ -109,14 +115,36 @@ class PaymentEnquiryController {
         }
     }
 
-    /** an export's later page carries the export id its first page was given — the person's own */
-    private void ownExport(UUID export) {
-        boolean mine = Boolean.TRUE.equals(jdbc.sql("""
-                SELECT EXISTS (SELECT 1 FROM finance.enquiry_access WHERE export_id = :e
+    /** a use recorded after the read (finance.enquiry_access): what kind, the filters as bounded, the rows, the payment, the export */
+    record Use(String kind, Map<String, Object> filters, long rows, String reference, UUID export, String format) { }
+
+    /** what a read answers, and the use to record once it is done */
+    record Read(Map<String, Object> out, Use use) { }
+
+    /** the reads of a request, in one read-only transaction of their own; the use is recorded after it ends (one connection at a time) */
+    private Map<String, Object> answered(Read r, HttpServletRequest request, String idKey) {
+        if (r.use() != null) {
+            UUID id = log.record(r.use().kind(), r.use().filters(), r.use().rows(), r.use().reference(), r.use().export(), r.use().format(),
+                    ClientAddress.of(request));
+            if (idKey != null && id != null) {
+                r.out().put(idKey, id);
+            }
+        }
+        return r.out();
+    }
+
+    /** the use a later page continues: the person's own first page of the same kind, filters, time and order (V813: the review of
+     *  V811 — a later page that named nothing was never recorded) */
+    private void continues(String kind, UUID id, boolean byExport, Map<String, Object> logged) {
+        boolean ok = id != null && Boolean.TRUE.equals(jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM finance.enquiry_access
+                                WHERE (CASE WHEN :x THEN export_id ELSE id END) = :i AND kind = :k AND filters = CAST(:f AS jsonb)
                                   AND person_id = nullif(current_setting('moaum.actor_id', true), '')::uuid)
-                """).param("e", export).query(Boolean.class).single());
-        if (!mine) {
-            throw new DomainRuleViolation("ENQUIRY_EXPORT_UNKNOWN", "That export was not begun by you; begin it again.");
+                """).param("x", byExport).param("i", id).param("k", kind).param("f", json.writeValueAsString(logged)).query(Boolean.class).single());
+        if (!ok) {
+            throw new DomainRuleViolation(byExport ? "ENQUIRY_EXPORT_UNKNOWN" : "ENQUIRY_PAGE",
+                    byExport ? "That export was not begun by you with these filters; begin it again."
+                             : "A later page continues the first page of the same enquiry; search again.");
         }
     }
 
@@ -183,14 +211,19 @@ class PaymentEnquiryController {
 
     @GetMapping("/api/v1/finance/enquiry/payments")
     @PreAuthorize(READERS)
-    @Transactional(readOnly = true)
     Map<String, Object> payments(@RequestParam MultiValueMap<String, String> params, @RequestParam(required = false) String sort,
                                  @RequestParam(required = false) String after, @RequestParam(required = false) String asOf,
                                  @RequestParam(required = false) Integer limit, @RequestParam(required = false) String export,
-                                 @RequestParam(required = false) UUID exportId, HttpServletRequest request) {
+                                 @RequestParam(required = false) UUID exportId, @RequestParam(required = false) UUID queryId,
+                                 HttpServletRequest request) {
+        Read r = reads.execute(t -> paymentsRead(params, sort, after, asOf, limit, export, exportId, queryId));
+        return answered(r, request, r.use() != null && "QUERY".equals(r.use().kind()) ? "queryId" : null);
+    }
+
+    private Read paymentsRead(MultiValueMap<String, String> params, String sort, String after, String asOf, Integer limit, String export,
+                              UUID exportId, UUID queryId) {
         EnquiryFilters.Applied a = filters.build(params, true);
         String fmt = format(export);
-        boolean exporting = fmt != null || exportId != null;
         String s = sort == null || sort.isBlank() ? "date_desc" : sort.trim().toLowerCase(Locale.ROOT);
         if (!List.of("date_desc", "date_asc", "amount_desc", "amount_asc").contains(s)) {
             throw new DomainRuleViolation("ENQUIRY_SORT", "The results are sorted by date or by amount.");
@@ -209,13 +242,22 @@ class PaymentEnquiryController {
                 throw new DomainRuleViolation("ENQUIRY_PAGE", "A later page carries the time of the first.");
             }
         }
-        if (exportId != null) {
-            if (afterId == null) throw new DomainRuleViolation("ENQUIRY_PAGE", "An export's later page carries the last row read.");
-            ownExport(exportId);
+        if (exportId != null && afterId == null) {
+            throw new DomainRuleViolation("ENQUIRY_PAGE", "An export's later page carries the last row read.");
         }
         boolean first = afterId == null;
-        int lim = Math.max(1, Math.min(limit == null ? (exporting ? 1000 : 50) : limit, exporting ? 5000 : 200));
         String at = asOf(asOf);
+        // what is recorded and what a later page must match: the filters as bounded, the time and the order
+        Map<String, Object> logged = new LinkedHashMap<>(a.describe());
+        logged.put("asOf", at);
+        logged.put("sort", s);
+        if (!first) {
+            if (exportId != null) continues("EXPORT", exportId, true, logged);
+            else continues("QUERY", queryId, false, logged);
+        }
+        // an export's pages may be large; a query's never
+        boolean exporting = (first && fmt != null) || exportId != null;
+        int lim = Math.max(1, Math.min(limit == null ? (exporting ? 1000 : 50) : limit, exporting ? 5000 : 200));
         List<Map<String, Object>> rows = jdbc.sql("""
                 SELECT x.* FROM finance.enquiry_rows(CAST(:f AS jsonb), CAST(:at AS timestamptz), :s, CAST(:ak AS numeric), CAST(:aid AS uuid), :lim, :cnt) x
                 """).param("f", f(a)).param("at", at).param("s", s).param("ak", afterKey, Types.NUMERIC).param("aid", afterId, Types.OTHER)
@@ -231,11 +273,6 @@ class PaymentEnquiryController {
             r.remove("match_total");
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        UUID exportStarted = null;
-        if (first && fmt != null) {
-            refuseTooLarge(match, fmt);
-            exportStarted = UUID.randomUUID();
-        }
         out.put("rows", rows);
         out.put("matchCount", match);
         out.put("matchTotal", total);
@@ -245,25 +282,43 @@ class PaymentEnquiryController {
         out.put("sort", s);
         out.put("limit", lim);
         out.put("applied", a.describe());
-        // recorded once: a query on its first page, an export on its first page with the rows it holds
-        if (exportStarted != null) {
-            log.record("EXPORT", a.describe(), match, null, exportStarted, fmt, ClientAddress.of(request));
-            out.put("exportId", exportStarted);
-        } else if (first && exportId == null) {
-            log.record("QUERY", a.describe(), match, null, null, null, ClientAddress.of(request));
+        // recorded once: a query on its first page, an export on its first page with the rows it holds; a later page continues one
+        Use use = null;
+        if (first && fmt != null) {
+            refuseTooLarge(match, fmt);
+            UUID started = UUID.randomUUID();
+            out.put("exportId", started);
+            use = new Use("EXPORT", logged, match, null, started, fmt);
+        } else if (first) {
+            use = new Use("QUERY", logged, match, null, null, null);
         }
-        if (exportId != null) {
-            out.put("exportId", exportId);
-        }
-        return out;
+        if (exportId != null) out.put("exportId", exportId);
+        if (!first && queryId != null) out.put("queryId", queryId);
+        return new Read(out, use);
     }
 
     /* ── the cards and the charts ── */
 
     @GetMapping("/api/v1/finance/enquiry/summary")
     @PreAuthorize(READERS)
-    @Transactional(readOnly = true)
     Map<String, Object> summary(@RequestParam MultiValueMap<String, String> params, @RequestParam(required = false) String asOf, HttpServletRequest request) {
+        // the GST population kept up to date before the read (it writes, in a transaction of its own), as the GST desk does
+        String[] gstSession = reads.execute(t -> {
+            EnquiryFilters.Applied a = filters.build(params, true);
+            List<String> cats = a.list("cats");
+            if (cats.size() != 1 || !List.of("GST", "EPS").contains(cats.getFirst())) return null;
+            String session = a.text("session") != null ? a.text("session")
+                    : jdbc.sql("SELECT policy.university_current_session()").query(String.class).optional().orElse(null);
+            return new String[] {session, a.filters().get("semester") instanceof Integer i ? String.valueOf(i) : null};
+        });
+        if (gstSession != null) {
+            gst.ensure(gstSession[0], gstSession[1] == null ? null : Integer.valueOf(gstSession[1]), false);
+        }
+        Read r = reads.execute(t -> summaryRead(params, asOf));
+        return answered(r, request, null);
+    }
+
+    private Read summaryRead(MultiValueMap<String, String> params, String asOf) {
         EnquiryFilters.Applied a = filters.build(params, true);
         String at = asOf(asOf);
         List<Map<String, Object>> rows = jdbc.sql("""
@@ -292,11 +347,13 @@ class PaymentEnquiryController {
         }
         if (cards.isEmpty()) {
             for (String k : List.of("n", "ok", "pending", "expired", "superseded", "reversed_n", "refunded_n")) cards.put(k, 0L);
-            for (String k : List.of("received", "refunded", "net_refunded", "reversed", "wallet", "carried")) cards.put(k, BigDecimal.ZERO);
+            for (String k : List.of("received", "refunded", "net_refunded", "reversed", "wallet", "carried", "untied_refunds", "funders")) cards.put(k, BigDecimal.ZERO);
         }
         BigDecimal received = new BigDecimal(String.valueOf(cards.get("received")));
         BigDecimal netRefunded = new BigDecimal(String.valueOf(cards.get("net_refunded")));
-        cards.put("net", received.subtract(netRefunded));
+        // V813: refunds paid that name no source payment leave the money received too
+        BigDecimal untied = new BigDecimal(String.valueOf(cards.getOrDefault("untied_refunds", BigDecimal.ZERO)));
+        cards.put("net", received.subtract(netRefunded).subtract(untied));
         cards.put("students_paid", payers.get("STUDENT"));
         cards.put("applicants_paid", payers.get("APPLICANT"));
         Map<String, Object> out = new LinkedHashMap<>();
@@ -305,11 +362,11 @@ class PaymentEnquiryController {
         out.put("yetToPay", yetToPay(a));
         out.put("asOf", at);
         out.put("applied", a.describe());
-        log.record("SUMMARY", a.describe(), ((Number) cards.get("n")).longValue(), null, null, null, ClientAddress.of(request));
-        return out;
+        return new Read(out, new Use("SUMMARY", a.describe(), ((Number) cards.get("n")).longValue(), null, null, null));
     }
 
-    /** "students yet to pay" can be counted only against an obligation: one category that keeps one, read by the outstanding enquiry */
+    /** "students yet to pay" can be counted only against an obligation: one category that keeps one, read by the outstanding enquiry
+     *  (the GST population is kept up to date before the read by the caller) */
     private Map<String, Object> yetToPay(EnquiryFilters.Applied a) {
         List<String> cats = a.list("cats");
         Map<String, Object> y = new LinkedHashMap<>();
@@ -325,9 +382,6 @@ class PaymentEnquiryController {
         Integer semester = a.filters().get("semester") instanceof Integer i ? i : null;
         if (!"SCHOOL_FEES".equals(category) && session == null) {
             session = jdbc.sql("SELECT policy.university_current_session()").query(String.class).optional().orElse(null);
-        }
-        if ("GST".equals(category) || "EPS".equals(category)) {
-            gst.ensure(session, semester, false);
         }
         Map<String, Object> c = jdbc.sql("""
                 SELECT count(*) FILTER (WHERE o.status = 'NOT_PAID') AS not_paid, count(*) FILTER (WHERE o.status = 'PART_PAID') AS part_paid,
@@ -346,8 +400,12 @@ class PaymentEnquiryController {
 
     @GetMapping("/api/v1/finance/enquiry/payments/{reference}")
     @PreAuthorize(READERS)
-    @Transactional(readOnly = true)
     Map<String, Object> detail(@PathVariable String reference, HttpServletRequest request) {
+        Read r = reads.execute(t -> detailRead(reference));
+        return answered(r, request, null);
+    }
+
+    private Read detailRead(String reference) {
         String ref = reference == null ? "" : reference.trim().toUpperCase(Locale.ROOT);
         if (ref.isEmpty() || ref.length() > 80) {
             throw new NotFound("payment", reference);
@@ -377,20 +435,36 @@ class PaymentEnquiryController {
             applied.put("facs", scope.actingCollegeFaculties());
         }
         out.put("applied", applied);
-        log.record("DETAIL", applied, 1, ref, null, null, ClientAddress.of(request));
-        return out;
+        return new Read(out, new Use("DETAIL", applied, 1, ref, null, null));
     }
 
     /* ── what is owed against what is paid ── */
 
     @GetMapping("/api/v1/finance/enquiry/outstanding")
     @PreAuthorize(READERS)
-    @Transactional(readOnly = true)
     Map<String, Object> outstanding(@RequestParam MultiValueMap<String, String> params, @RequestParam(required = false) String category,
                                     @RequestParam(required = false) String state, @RequestParam(defaultValue = "1") int page,
                                     @RequestParam(required = false) Integer size, @RequestParam(required = false) String export,
                                     @RequestParam(required = false) UUID exportId, HttpServletRequest request) {
         String c = category == null ? "" : category.trim().toUpperCase(Locale.ROOT);
+        // the GST population kept up to date before the read (it writes, in a transaction of its own), as the GST desk does
+        Object keptAt = null;
+        if ("GST".equals(c) || "EPS".equals(c)) {
+            String[] gs = reads.execute(t -> {
+                EnquiryFilters.Applied a = filters.build(params, false);
+                String session = a.text("session") != null ? a.text("session")
+                        : jdbc.sql("SELECT policy.university_current_session()").query(String.class).optional().orElse(null);
+                return new String[] {session, a.filters().get("semester") instanceof Integer i ? String.valueOf(i) : null};
+            });
+            keptAt = gst.ensure(gs[0], gs[1] == null ? null : Integer.valueOf(gs[1]), false);
+        }
+        Object kept = keptAt;
+        Read r = reads.execute(t -> outstandingRead(params, c, state, page, size, export, exportId, kept));
+        return answered(r, request, null);
+    }
+
+    private Read outstandingRead(MultiValueMap<String, String> params, String c, String state, int page, Integer size, String export, UUID exportId,
+                                 Object keptAt) {
         List<Map<String, Object>> paymentsOnly = jdbc.sql("""
                 SELECT code, label FROM finance.payment_category WHERE active AND revenue AND NOT (code = ANY (CAST(:o AS text[]))) ORDER BY ord, code
                 """).param("o", EnquiryFilters.OBLIGATIONS.toArray(String[]::new), Types.ARRAY).query().listOfRows();
@@ -405,18 +479,19 @@ class PaymentEnquiryController {
         }
         EnquiryFilters.Applied a = filters.build(params, false);
         String fmt = format(export);
-        boolean exporting = fmt != null || exportId != null;
-        if (exportId != null) ownExport(exportId);
-        int sz = Math.max(1, Math.min(size == null ? (exporting ? 1000 : 50) : size, exporting ? 5000 : 200));
         int pg = Math.max(1, page);
+        Map<String, Object> logged = new LinkedHashMap<>(a.describe());
+        logged.put("category", c);
+        logged.put("state", st);
+        if (exportId != null) {
+            continues("EXPORT", exportId, true, logged);   // V813: an export's later page continues the person's own export of these filters
+        }
+        boolean exporting = (fmt != null && exportId == null && pg == 1) || exportId != null;
+        int sz = Math.max(1, Math.min(size == null ? (exporting ? 1000 : 50) : size, exporting ? 5000 : 200));
         String session = a.text("session");
         Integer semester = a.filters().get("semester") instanceof Integer i ? i : null;
         if (!"SCHOOL_FEES".equals(c) && session == null) {
             session = jdbc.sql("SELECT policy.university_current_session()").query(String.class).optional().orElse(null);
-        }
-        Object keptAt = null;
-        if ("GST".equals(c) || "EPS".equals(c)) {
-            keptAt = gst.ensure(session, semester, false);
         }
         Map<String, Object> r = jdbc.sql("""
                 WITH o AS MATERIALIZED (SELECT * FROM finance.outstanding_enquiry(:c, :s, :m, CAST(:f AS jsonb)))
@@ -457,19 +532,20 @@ class PaymentEnquiryController {
         out.put("refundsNetted", "TRANSFER".equals(c) || "GST".equals(c) || "EPS".equals(c));
         out.put("paymentsOnly", paymentsOnly);
         out.put("applied", a.describe());
-        Map<String, Object> logged = new LinkedHashMap<>(a.describe());
-        logged.put("category", c);
-        logged.put("state", st);
+        Use use = null;
         if (exportStarted != null) {
-            log.record("EXPORT", logged, match, null, exportStarted, fmt, ClientAddress.of(request));
             out.put("exportId", exportStarted);
-        } else if (exportId == null && pg == 1) {
-            log.record("OUTSTANDING", logged, match, null, null, null, ClientAddress.of(request));
+            use = new Use("EXPORT", logged, match, null, exportStarted, fmt);
+        } else if (exportId == null) {
+            // V813: every page of the list is recorded (its page with it) — a later page read alone is recorded too
+            Map<String, Object> seen = new LinkedHashMap<>(logged);
+            seen.put("page", pg);
+            use = new Use("OUTSTANDING", seen, match, null, null, null);
         }
         if (exportId != null) {
             out.put("exportId", exportId);
         }
-        return out;
+        return new Read(out, use);
     }
 
     /* ── Internal Audit: who queried, viewed and exported payments ── */

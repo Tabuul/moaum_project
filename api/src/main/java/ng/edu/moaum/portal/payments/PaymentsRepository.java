@@ -512,7 +512,7 @@ class PaymentsRepository {
     List<Map<String, Object>> events(int limit) {
         return jdbc.sql("""
                 SELECT e.id, e.gateway, e.source, e.event, e.reference, e.gateway_ref, e.amount, e.status, e.signature_ok, e.outcome, e.received_at,
-                       e.resolved_at, e.resolution, p.surname || ', ' || p.given_names AS resolved_by_name, e.times, e.last_at
+                       e.resolved_at, e.resolution, e.payment_stands, p.surname || ', ' || p.given_names AS resolved_by_name, e.times, e.last_at
                   FROM finance.gateway_event e LEFT JOIN iam.person p ON p.id = e.resolved_by
                  WHERE e.source <> 'VALIDATE'
                  ORDER BY e.received_at DESC LIMIT :n
@@ -622,8 +622,10 @@ class PaymentsRepository {
                 """).param("n", limit).query().listOfRows();
     }
 
-    void resolve(UUID event, String resolution) {
-        jdbc.sql("SELECT finance.resolve_gateway_event(:e, :r)").param("e", event).param("r", resolution).query().singleRow();
+    /** V813: with the Bursary's decision on a reversal whether the payment stands (NULL: none) */
+    void resolve(UUID event, String resolution, Boolean paymentStands) {
+        jdbc.sql("SELECT finance.resolve_gateway_event(:e, :r, CAST(:s AS boolean))").param("e", event).param("r", resolution)
+                .param("s", paymentStands, java.sql.Types.BOOLEAN).query().singleRow();
     }
 
     Optional<UUID> studentByNumber(String number) {

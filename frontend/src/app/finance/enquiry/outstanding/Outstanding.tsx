@@ -132,7 +132,7 @@ export function Outstanding({ filters, options, d, officer }: { filters: Record<
             </Field>
             <Field id="po-sem" label="Semester">
               <select id="po-sem" className="ctl" value={draft.semester ?? ""} onChange={(e) => set({ semester: e.target.value })}>
-                <option value="">The whole session</option><option value="1">First</option><option value="2">Second</option>
+                <option value="">The whole session</option><option value="1">First</option><option value="2">Second</option><option value="3">Summer</option>
               </select>
             </Field>
             <Field id="po-q" label="Search"><input id="po-q" className="ctl" value={draft.q ?? ""} onChange={(e) => set({ q: e.target.value })} placeholder="Name or number" /></Field>

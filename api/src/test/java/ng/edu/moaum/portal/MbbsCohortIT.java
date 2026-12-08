@@ -121,11 +121,25 @@ class MbbsCohortIT {
                     .getBody().get("cohort");
             String idB = String.valueOf(cohortB.get("id"));
             assertThat(cohortB).containsEntry("session", latest).containsEntry("own_session", false);
+            // ── an edit sends back the version it read, at the database's own precision; a stale one is refused (V813) ──
+            String version = String.valueOf(((Map<String, Object>) it.get(provost, "/api/v1/college/cohorts/" + idB).getBody().get("cohort")).get("updated_at"));
+            ResponseEntity<Map> edited = it.call(provost, HttpMethod.PUT, "/api/v1/college/cohorts/" + idB, body("code", codeB, "name", "MBBS IT cohort B " + n,
+                    "entrySession", before, "level", 300, "description", "Kept with the University", "expectedUpdatedAt", version, "reason", "The cohort's description written"));
+            assertThat(edited.getStatusCode().value()).as(String.valueOf(edited.getBody())).isEqualTo(200);
+            ResponseEntity<Map> stale2 = it.call(provost, HttpMethod.POST, "/api/v1/college/cohorts/" + idB + "/status",
+                    body("status", "INACTIVE", "expectedUpdatedAt", version, "reason", "An officer with the page read before the edit"));
+            assertThat(String.valueOf(stale2.getBody())).contains("COHORT_CHANGED");
             assertThat(it.call(ItSupport.token("bursar"), HttpMethod.POST, "/api/v1/college/cohorts", body("code", "ITZ" + n, "name", "Not the Bursar's",
                     "entrySession", before, "level", 300, "reason", "The Bursar may read, not keep")).getStatusCode().value()).isEqualTo(403);
             ResponseEntity<Map> otherDean = it.get(it.officer("dean", "faculty", "SC"), "/api/v1/college/cohorts");
             assertThat(otherDean.getStatusCode().value()).isEqualTo(422);
             assertThat(String.valueOf(otherDean.getBody())).contains("COHORT_OFFICE");
+            // V813: MBBS Cohorts is on a Dean's and a Faculty Officer's menu for the faculty that runs the programme alone
+            String mbbsFaculty = jdbc.sql("SELECT faculty_code FROM ref.programme WHERE code = :p").param("p", mbbs).query(String.class).single();
+            assertThat(it.get(it.officer("dean", "faculty", "SC"), "/api/v1/iam/me").getBody()).doesNotContainKey("flags");
+            assertThat(String.valueOf(it.get(it.officer("dean", "faculty", mbbsFaculty), "/api/v1/iam/me").getBody().get("flags"))).contains("mbbscohorts");
+            assertThat(String.valueOf(it.get(it.officer("facultyofficer", "faculty", mbbsFaculty), "/api/v1/iam/me").getBody().get("flags"))).contains("mbbscohorts");
+            assertThat(it.get(ItSupport.token("bursar"), "/api/v1/iam/me").getBody()).doesNotContainKey("flags");
 
             // ── the students found by filters, previewed and assigned; another programme's refused ──
             Map<String, Object> found = it.get(provost, u -> u.path("/api/v1/college/cohorts/candidates").queryParam("cohort", "NONE")

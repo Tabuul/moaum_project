@@ -113,7 +113,8 @@ class MbbsCohortController {
                   JOIN college.programme_session ps ON ps.programme_code = r.programme_code
                   LEFT JOIN ref.programme pr ON pr.code = r.programme_code
                  WHERE r.programme_code = :p
-                """).param("p", p).query().singleRow());
+                """).param("p", p).query().listOfRows().stream().findFirst()
+                .orElseThrow(() -> new DomainRuleViolation("COHORT_NOT_COLLEGE_PROGRAMME", "The College keeps no session of its own for " + p + "; only for the programmes it runs on its own calendar (MBBS).")));
         out.put("options", jdbc.sql("SELECT * FROM college.session_options(:p, NULL) ORDER BY starts_on DESC").param("p", p).query().listOfRows());
         out.put("events", jdbc.sql("""
                 SELECT e.id, e.kind, e.from_session, e.to_session, e.planned_session, e.planned_from, e.behind_from, e.behind_to, e.batches_moved,
@@ -171,7 +172,9 @@ class MbbsCohortController {
                    b.entry_session, b.admission_year, coalesce(b.session, policy.university_current_session()) AS session, b.session IS NOT NULL AS own_session,
                    b.follows_programme AS follows_mbbs_session, b.level, b.expected_graduation_year,
                    b.admission_year + greatest(coalesce(finance.final_level(b.programme_code), 600) / 100, 1) AS projected_graduation_year,
-                   b.description, b.status, b.created_at, b.created_office, b.updated_at, b.updated_office, b.rolled_over_to,
+                   b.description, b.status, b.created_at, b.created_office, b.updated_office, b.rolled_over_to,
+                   -- the version a screen sends back (expectedUpdatedAt) at the database's own precision: a JSON timestamp would cut it to milliseconds
+                   to_char(b.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
                    (SELECT trim(coalesce(pe.given_names, '') || ' ' || pe.surname) FROM iam.person pe WHERE pe.id = b.created_by) AS created_by_name,
                    (SELECT count(*) FROM college.batch_member m WHERE m.batch_id = b.id) AS members,
                    (SELECT count(*) FROM college.batch_member m JOIN people.student s ON s.id = m.student_id WHERE m.batch_id = b.id AND s.status IN ('ACTIVE', 'PROBATION')) AS studying,
@@ -211,6 +214,7 @@ class MbbsCohortController {
         return jdbc.sql("""
                 SELECT b.id, b.code, b.name, b.level, b.status, coalesce(b.session, policy.university_current_session()) AS session
                   FROM college.batch b WHERE college.batch_access(b.programme_code) IS NOT NULL
+                   AND (college.acting_level() IS NULL OR b.level = college.acting_level())   -- the MBBS Coordinator: their level's cohorts
                  ORDER BY CASE b.status WHEN 'ACTIVE' THEN 1 WHEN 'INACTIVE' THEN 2 ELSE 3 END, b.level, b.name
                 """).query().listOfRows();
     }
@@ -299,7 +303,12 @@ class MbbsCohortController {
     Map<String, Object> members(@PathVariable String id, @RequestParam(required = false) String show, @RequestParam(required = false) Integer level,
                                 @RequestParam(required = false) String session, @RequestParam(required = false) String sex,
                                 @RequestParam(required = false) String status, @RequestParam(required = false) String q) {
-        UUID batch = "all".equalsIgnoreCase(id) ? null : UUID.fromString(id);
+        UUID batch;
+        try {
+            batch = "all".equalsIgnoreCase(id) ? null : UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            throw new NotFound("cohort", id);
+        }
         if (batch != null) readable(batch);
         else readCheck(programme(null));
         String f = blank(show) == null ? "all" : show.trim();
@@ -487,7 +496,14 @@ class MbbsCohortController {
     @PreAuthorize(READERS)
     @Transactional(readOnly = true)
     Map<String, Object> studentHistory(@PathVariable UUID student) {
-        readCheck(programme(null));
+        Map<String, Object> st = jdbc.sql("SELECT s.programme_code, s.current_level FROM people.student s WHERE s.id = :s").param("s", student)
+                .query().listOfRows().stream().findFirst().orElseThrow(() -> new NotFound("student", student));
+        readCheck(String.valueOf(st.get("programme_code")));
+        Integer mine = jdbc.sql("SELECT college.acting_level()").query(Integer.class).optional().orElse(null);
+        if (mine != null && !mine.equals(((Number) st.get("current_level")).intValue())) {
+            throw new DomainRuleViolation("COLLEGE_NOT_YOUR_LEVEL", "The MBBS Coordinator reads the students of their own level; this student is at " + st.get("current_level") + " Level.",
+                    new DomainRuleViolation.Remedy("Work at the level your coordinatorship names.", "College Secretary"));
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("current", jdbc.sql("""
                 SELECT b.id, b.code, b.name, b.status, coalesce(b.session, policy.university_current_session()) AS session, b.level, m.joined_at

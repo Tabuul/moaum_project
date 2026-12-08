@@ -47,13 +47,13 @@ One function decides it for the enquiry and for the Master report (`finance.enqu
 
 | Status | Words on screen | Rule |
 |---|---|---|
-| `REVERSED` | Reversed | (a) an applicant fee the Bursary reversed (V420, `admissions.fee_reversal`: the amount and the confirmation reversed are the reversal's), or (b) a confirmed payment whose PAYDirect reversal (`finance.paydirect_inbox.is_reversal`) carries the Payment Log Id of the **SETTLED** gateway event of that very payment (`finance.log_id_key`) — a reversal of a reference never confirmed reverses nothing, and a reversal of a second payment on the same reference (an `ALREADY_SETTLED` event) does not reverse the first. If the Bursary resolves the reversal's gateway event with words saying the payment stands (for example *"The payment stands: Interswitch confirmed the reversal did not go through"*), the payment is not read as reversed. `finance.enquiry_reversals` decides it. |
+| `REVERSED` | Reversed | (a) an applicant fee the Bursary reversed (V420, `admissions.fee_reversal`: the amount and the confirmation reversed are the reversal's), or (b) a confirmed payment whose PAYDirect reversal (`finance.paydirect_inbox.is_reversal`) carries the Payment Log Id of the **SETTLED** gateway event of that very payment (`finance.log_id_key`) — a reversal of a reference never confirmed reverses nothing, and a reversal of a second payment on the same reference (an `ALREADY_SETTLED` event) does not reverse the first. If the Bursary resolves the reversal's gateway event deciding that the payment stands, the payment is not read as reversed. V813: the decision is recorded as the event is resolved (*Payment gateways* or *Hanging payments* → Resolve on a PAYDirect reversal asks "Does the payment stand?" — STANDS or REVERSED; `finance.gateway_event.payment_stands`), never read from the words; a resolution recorded before V813 (none on the live-shaped copy) is read by the phrase *"the payment stands"* alone. `finance.enquiry_reversals` decides it. |
 | `REFUNDED` | Refunded | confirmed, and the refunds **paid** against it (`finance.refund.source_reference`, state `PAID`) reach its amount |
 | `PART_REFUNDED` | Part refunded | confirmed, refunds paid but below its amount (counts as successful) |
 | `SUCCESSFUL` | Successful | confirmed, not archived |
 | `PENDING` | Pending | not confirmed, its reference not expired — a reference, not money |
 | `EXPIRED` | Expired unpaid | not confirmed, expired — never "failed money" |
-| `SUPERSEDED` | Superseded | an expired reference the payer replaced by a later confirmed reference of the same purpose and session; shown, left out of every count |
+| `SUPERSEDED` | Superseded | an expired reference the payer replaced by a later confirmed reference of the same purpose and session; left out of every count and (V813) of the results unless the Status filter asks for it or the reference is asked for by name (a payment's detail, a search by its reference) |
 
 Gateway failures (`finance.gateway_event` outcomes `NOT_SUCCESSFUL`, `GATEWAY_ERROR` and the rest) appear in the payment's detail, never
 as an amount on a card.
@@ -66,16 +66,17 @@ portal), `MANUAL/BANK` (a hand or bank confirmation), `WALLET`, `CARRIED`. The f
 
 | Card | Definition |
 |---|---|
-| Total received | Σ amount of rows that are money received (`finance.enquiry_received`): confirmed and not reversed (successful, part refunded or refunded), of a category whose `revenue` is true (never the Bursary's `GATEWAY_TEST`), and channel neither `CARRIED` (an overpayment carried from an earlier session, V781 — no new money) nor `NELFUND wallet` (money already received as a wallet top-up, spent, V795). A wallet top-up is money received. |
-| Net received | Total received − the refunds paid against those rows (each up to the row's amount) |
+| Total received | Σ amount of rows that are money received (`finance.enquiry_received`): confirmed and not reversed (successful, part refunded or refunded), of a category whose `revenue` is true (never the Bursary's `GATEWAY_TEST`), and channel neither `CARRIED` (an overpayment carried from an earlier session, V781 — no new money) nor `NELFUND wallet` (money already received as a wallet top-up, spent, V795). A wallet top-up is money received. V813: a fee the old portal's E-Wallet paid (an imported `Legacy` row whose note gives the method E-Wallet) is received only beyond what the wallet held on file before it, read as the old wallet desk reads it (V736: in date order, a day's top-ups before that day's payments, a top-up whose day is not known first, and a payment beyond what the wallet held taking nothing of a later top-up) (`finance.enquiry_legacy_wallet_covered`); the covered part is wallet money. |
+| Net received | Total received − the refunds paid against those rows (each up to the row's amount) − (V813) the refunds paid that name no source payment |
 | Successful | count of confirmed rows not reversed |
 | Pending | count of pending rows |
 | Expired unpaid | count of expired rows (superseded ones left out) |
-| Refunded | Σ least(refunds paid, amount) over rows that are not reversed |
+| Refunded | Σ least(refunds paid, amount) over rows that are not reversed; V813: the refunds paid that name no source payment (an overpayment no single payment covers, V781), for the students in scope and the dates or session asked, are shown on the card apart |
 | Reversed | Σ amount over reversed rows |
 | Students who paid | distinct students with money received; applicants who paid are counted apart |
 | Students yet to pay | only when **one** category that keeps an obligation is chosen: that category's NOT_PAID + PART_PAID payers in scope (pending apart), linked to Outstanding payments. Otherwise the card says why it cannot be counted. |
-| Settled from the wallet · carried from an earlier session | Σ amount of confirmed rows of those channels — shown, never added to received |
+| Settled from the wallet · carried from an earlier session | Σ amount of confirmed rows of those channels, and (V813) the covered part of the old portal's E-Wallet fees — shown, never added to received |
+| Credited by funders (V813) | Σ of the funders' credits (NELFUND, a sponsor: a funding source of nature LOAN or GRANT) into the wallets of the students in scope — the fees they settle read no money received, so the money is shown here |
 
 Every breakdown — by month (Lagos), department, programme, level, category, MBBS cohort (the cohort the student is in now,
 `college.batch_member`), status (successful and failed) and session — is worked out in the same pass (`finance.enquiry_summary`), and a
@@ -116,9 +117,13 @@ serial, the export log of V523):
 - the first page of an export asks `export=XLSX` or `export=PDF`; the API counts the matching rows first and **refuses** an Excel above
   50,000 rows or a PDF above 5,000 (`ENQUIRY_EXPORT_TOO_LARGE`: "N payments match; narrow the filters to … or fewer") — never a part;
 - it returns an export id; the later pages carry it, the first page's `asOf` and the last row read, so the export holds exactly the rows
-  the first page counted (the screen checks the count and saves nothing if it differs);
+  the first page counted (the screen checks the count and saves nothing if it differs). V813: a later page must continue the person's
+  own recorded first page — the export id for an export, the `queryId` the first page of a query returns for its later pages — with the
+  same filters, time and order, or it is refused (`ENQUIRY_PAGE`, `ENQUIRY_EXPORT_UNKNOWN`); only an export's pages may hold 5,000 rows;
 - amounts are numbers; the workbook has one sheet with the applied filters, the figures of exactly the exported rows, the as-of time and
-  "N of N matching" above the frozen, filterable table, its letterhead dated with the time;
+  "N of N matching" above the frozen, filterable table, its letterhead dated with the time. V813: each row carries the part of an
+  old-portal E-Wallet fee the wallet covers (`wallet_covered`), so the export's "Total received" is the cards' and the heading shows
+  "Paid from the old portal's wallet (not received)";
 - the PDF carries the heading, the College's faculties (or the University), the filters, the generation date and time, the figures, the
   table, a total row of money received, and *Prepared by* the signed-in officer.
 
@@ -126,9 +131,11 @@ serial, the export log of V523):
 
 `finance.enquiry_access` (append-only; no update, delete or truncate; audit-exempt as itself the record of reads) records each use, in a
 transaction of its own after the read: the person, the office, the kind — `QUERY` (the first page of a query), `SUMMARY` (its figures),
-`OUTSTANDING`, `DETAIL` (a payment opened), `EXPORT` (one row an export, written as its first page is read, with the rows it holds) —
-the filters as bounded, the rows, the reference, the export id and format, and the address the request came from (`ClientAddress`). A
-use that cannot be recorded is not answered. Internal Audit, the Deputy Director of Audit and super read it
+`OUTSTANDING` (V813: every page of the list, its page number with it), `DETAIL` (a payment opened), `EXPORT` (one row an export, written as
+its first page is read, with the rows it holds) —
+the filters as bounded (with the time and order of a query), the rows, the reference, the export id and format, and the address the
+request came from (`ClientAddress`). A use that cannot be recorded is not answered. V813: the reads run in a read-only transaction of
+their own and the use is recorded after it, so a request never holds two connections; the GST population is brought up to date before. Internal Audit, the Deputy Director of Audit and super read it
 (`GET /api/v1/audit/enquiry-access`).
 
 ## API
@@ -159,5 +166,5 @@ base is an SQL function inlined into its callers; the heavier functions are on `
   categories do not recognise ("ACCEPTANCE LETTER (legacy)", "ADMISSION CHECKING (legacy)" and the like). The enquiry shows Other broken
   down by those labels. Giving them a category is the Bursar's decision on the Analytics categories screen (*Financial analytics →
   Categories*: a pattern on the category) — it changes Financial Analytics and the Master report too, so V811 seeds none. Recommended.
-- **A PAYDirect reversal found not to stand.** The Bursary resolves the reversal's gateway event with words saying the payment stands
-  ("the payment stands …"); there is no other record of that decision.
+- **A PAYDirect reversal found not to stand.** V813: the Bursary records the decision as it resolves the reversal (STANDS or REVERSED);
+  a resolution recorded before V813 is read by the phrase "the payment stands" alone. Nothing to decide.

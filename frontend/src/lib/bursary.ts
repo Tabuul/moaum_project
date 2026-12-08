@@ -46,6 +46,8 @@ export interface PaydirectInbox { waiting: number; failed: number; settled_today
 export interface GatewayEvent {
   id: string; gateway: string; source: string; event: string | null; reference: string | null; gateway_ref: string | null; amount: number | null; status: string | null;
   signature_ok: boolean; outcome: string; received_at: string; resolved_at: string | null; resolution: string | null; resolved_by_name: string | null;
+  /** V813: on a reversal, the Bursary's decision — whether the payment stands */
+  payment_stands?: boolean | null;
   /** V413: the sweep's same answer for the reference, counted on this row */
   times?: number; last_at?: string | null;
 }
@@ -118,6 +120,38 @@ export const OUTCOME: Record<string, [string, "ok" | "info" | "bad" | "grey"]> =
 };
 /** the events the Bursary resolves by hand, with a reason on the record */
 export const EXCEPTIONS = ["UNKNOWN_REFERENCE", "SHORT_PAID", "BAD_SIGNATURE", "NO_CREDENTIALS", "GATEWAY_ERROR", "REVERSED"];
+
+/** V813: a PAYDirect reversal is resolved with the Bursary's decision whether the payment stands — recorded as it is, never read from
+ *  the words of the resolution (the payment enquiry and the Master report count the payment as received only when it stands) */
+export function asksIfPaymentStands(outcome: string | null | undefined, gateway: string | null | undefined): boolean {
+  return outcome === "REVERSED" && gateway === "paydirect";
+}
+export const PAYMENT_STANDS_ASK =
+  "Does the payment stand? Type STANDS (or YES) if the reversal was not genuine and the payment stands (it counts as money received), "
+  + "or REVERSED (or NO) if the reversal stands (the payment does not count).";
+/** the officer's answer: true (stands), false (the reversal stands), or null — not an answer */
+export function paymentStandsAnswer(answer: string | null | undefined): boolean | null {
+  const a = (answer ?? "").trim().toUpperCase().replace(/[.!]+$/, "");
+  return a === "STANDS" || a === "YES" || a === "Y" ? true : a === "REVERSED" || a === "NO" || a === "N" ? false : null;
+}
+/** asks until the officer answers or cancels (null: cancelled, nothing is sent) — an unclear answer is asked again, saying so */
+export function askPaymentStands(ask: (question: string) => string | null): boolean | null {
+  for (let i = 0; i < 10; i++) {
+    const a = ask(i === 0 ? PAYMENT_STANDS_ASK : `"STANDS" or "REVERSED", please. ${PAYMENT_STANDS_ASK}`);
+    if (a === null) return null;
+    const d = paymentStandsAnswer(a);
+    if (d !== null) return d;
+  }
+  return null;
+}
+/** V813: the Bursary's recorded decision on a reversal, in words beside its resolution */
+export function standsWords(stands: boolean | null | undefined): string {
+  return stands === true ? "the payment stands" : stands === false ? "the reversal stands" : "";
+}
+/** what a resolution sends: the reason on the record and, on a reversal, the decision */
+export function resolutionBody(resolution: string, stands?: boolean): { resolution: string; paymentStands?: boolean } {
+  return stands === undefined ? { resolution } : { resolution, paymentStands: stands };
+}
 export function when(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);

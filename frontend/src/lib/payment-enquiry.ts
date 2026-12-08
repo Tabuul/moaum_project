@@ -26,7 +26,10 @@ export function readFilters(p: Record<string, string | string[] | undefined>): E
   for (const k of FILTER_KEYS) {
     const v = p[k];
     const s = typeof v === "string" ? v : Array.isArray(v) ? v.join(",") : "";
-    f[k] = s.trim().slice(0, 120);
+    // a list of codes is kept whole, up to the API's own cap (a cut mid-code would read another category or be refused)
+    f[k] = k === "category" || k === "status"
+      ? s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 60).join(",")
+      : s.trim().slice(0, 120);
   }
   return f;
 }
@@ -44,6 +47,15 @@ export function apiQuery(f: EnquiryFilters, extra: Record<string, string | numbe
   }
   for (const [k, v] of Object.entries(extra)) if (v != null && v !== "") q.set(k, String(v));
   return q.toString();
+}
+
+/** the Outstanding payments address for "students yet to pay": the category and session it was counted for, and every filter the
+ *  outstanding enquiry reads, so the list counts what the card counted */
+export function outstandingHref(base: string, f: EnquiryFilters, category: string, session: string | null | undefined): string {
+  const q = new URLSearchParams({ category });
+  if (session) q.set("session", session);
+  for (const k of ["semester", "faculty", "dept", "programme", "level", "cohort", "adm", "sex", "sstatus", "q"] as const) if (f[k]) q.set(k, f[k]);
+  return `${base}/outstanding?${q.toString()}`;
 }
 
 /** the address of the screen for a set of filters */
@@ -167,6 +179,8 @@ export interface EnquiryRow {
   purpose_code: string; purpose_label: string | null; purpose: string | null; amount: number | string; refunded: number | string;
   paid_on: string; generated_at: string; confirmed_at: string | null; expires_at: string | null; channel: string | null; gateway: string | null;
   gateway_reference: string | null; status: string; received: boolean;
+  /** V813: the part of an old-portal E-Wallet fee the wallet's imported top-ups cover — wallet money, not received */
+  wallet_covered?: string | number | null;
 }
 
 export function payerName(r: Pick<EnquiryRow, "surname" | "other_names">): string {
@@ -247,18 +261,24 @@ export function summaryLines(cards: Record<string, unknown>, match: number): [st
   ];
 }
 
-/** the total of the exported rows' money received (a row counts when the API says it is received) */
-export function receivedTotal(rows: Pick<EnquiryRow, "amount" | "received">[]): number {
-  return rows.reduce((a, r) => a + (r.received ? Number(r.amount) : 0), 0);
+/** the money a row received: its amount when the API says it is received, less (V813) the part the old wallet's top-ups cover */
+function receivedOf(r: Pick<EnquiryRow, "amount" | "received" | "wallet_covered">): number {
+  return r.received ? Number(r.amount) - Number(r.wallet_covered ?? 0) : 0;
+}
+
+/** the total of the exported rows' money received (a row counts when the API says it is received) — the cards' "Total received" */
+export function receivedTotal(rows: Pick<EnquiryRow, "amount" | "received" | "wallet_covered">[]): number {
+  return rows.reduce((a, r) => a + receivedOf(r), 0);
 }
 
 /** the figures of exactly the rows an export holds — what its heading prints, so the file and its summary never disagree */
-export function rowsSummary(rows: Pick<EnquiryRow, "amount" | "refunded" | "received" | "status">[]): [string, string][] {
-  let received = 0, refunded = 0, reversed = 0;
+export function rowsSummary(rows: Pick<EnquiryRow, "amount" | "refunded" | "received" | "status" | "wallet_covered">[]): [string, string][] {
+  let received = 0, refunded = 0, reversed = 0, wallet = 0;
   const count: Record<string, number> = {};
   for (const r of rows) {
     const amount = Number(r.amount);
-    if (r.received) received += amount;
+    received += receivedOf(r);
+    if (r.received) wallet += Number(r.wallet_covered ?? 0);
     if (r.status !== "REVERSED") refunded += Math.min(Number(r.refunded), amount);
     if (r.status === "REVERSED") reversed += amount;
     count[r.status] = (count[r.status] ?? 0) + 1;
@@ -271,5 +291,6 @@ export function rowsSummary(rows: Pick<EnquiryRow, "amount" | "refunded" | "rece
     ["Reversed", naira(reversed)],
     ["Successful / part refunded / refunded", `${c("SUCCESSFUL")} / ${c("PART_REFUNDED")} / ${c("REFUNDED")}`],
     ["Pending / expired unpaid / reversed", `${c("PENDING")} / ${c("EXPIRED")} / ${c("REVERSED")}`],
+    ["Paid from the old portal's wallet (not received)", naira(wallet)],
   ];
 }

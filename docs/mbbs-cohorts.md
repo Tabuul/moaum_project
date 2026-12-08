@@ -70,7 +70,8 @@ follow with no reader changed.
 - **The MBBS Coordinator** sets a session only for a student of their own level (`STUDY_SESSION_NOT_YOUR_LEVEL`).
 - **Who has no session row.** A member who is not studying (ADMITTED, graduated, deferred …) keeps none. When an admitted member
   matriculates, they take the cohort's session where the rules allow, else it is recorded `OUT_OF_STEP`; a matriculation run is never
-  stopped by a cohort.
+  stopped by a cohort. V813: the matriculation writers (a batch issued, a run, one student) take the cohorts' lock before any student's
+  row, as every cohort act does, so a matriculation and a cohort act never wait on each other in a circle.
 - **Leaving the programme.** A change of programme or entry mode off the College's calendar ends the membership (`LEFT_PROGRAMME`).
 
 ### Choosing and assigning students
@@ -99,6 +100,7 @@ The preview reads each member's Board decision for the cohort's level (at 100 Le
 - The cohort's level moves up by one, and the ticked members' levels move with it. A department hold's cap is read back and reported.
 - The session is not moved by a promotion: the cohort's session moves by its own act or by the roll-over.
 - A cohort in its final year is not promoted (`COHORT_FINAL_LEVEL`); the Board's decisions graduate it.
+- V813: a provisional decision of the Board to hold (REPEAT, RESIT, WITHDRAW, APPEAL, pending) holds as a confirmed one does.
 - **Changed in V810:** the session roll-over no longer promotes a member of an active cohort by arithmetic. It could promote a student
   twice after the Board's PROMOTE, or promote one the Board told to repeat. A student in no cohort is promoted as before. V733's
   own-session loop now counts the level allowed to the session the student moves into, not the University's target.
@@ -112,13 +114,19 @@ When the University rolls over (ICT's act, `people.roll_over_session`):
 - A member whose College year is still open stays in that session.
 - A cohort in the University's session needs nothing, but a member whose College year is still open in the outgoing session is kept in
   it.
+- V813: only a member in step with the cohort moves with it, never one ahead of it; a member behind the cohort (kept back by an earlier
+  roll-over, a resit, a repeated year) moves one session on from their own, as V733 moves every student in a session of their own.
+- V813: an inactive or archived cohort's session moves on too (its members, free of it, move by V733's loop), and a cohort that
+  follows the MBBS session takes it as it is made active again — making a cohort active never sends its members back.
+- V813: the roll-over's act on a cohort counts every member it moved (`moved`, `held`, and `behindMoved` for those behind the cohort).
 - The roll-over's result carries what it did (`cohorts`).
 
 ### A cohort's calendar and its registration period
 
 `college.batch_semester`: for a session and semester, the cohort's semester dates, its course-registration period, its examination
-period and its result-processing period. A semester left blank reads the College Calendar (`college.semester`) of the cohort's session
-and level.
+period and its result-processing period. Each date the cohort states takes the place of the College Calendar's (`college.semester`) of
+the cohort's session and level; a date it leaves blank reads the College Calendar's (V813: a start date alone never reopens a semester the
+College closed, and the semester begun is read semester by semester).
 
 - **Behind the University**, the cohort's semester dates are the College's semester for its students: the semester's state, lectures
   and add/drop.
@@ -147,7 +155,7 @@ Every figure opens the member list behind it; the list exports to Excel and PDF.
 | Provost, College Secretary, Academic Office, Registry (registrar, dregistrar), super | everything: the MBBS session, its allowance and plan, cohorts, their students, session, promotion, calendar |
 | Faculty Officer of the programme's own faculty (BAMS) | cohorts, their students, session, promotion, calendar (not the MBBS session) |
 | MBBS Coordinator | read the cohorts of their level; assign, transfer and remove students of their level to and from cohorts of their level |
-| Dean of the programme's faculty, VC, DVC, Records, ICT, admin, the Finance Controller, Bursar, Students Account Officer, Internal Audit | read |
+| Dean of the programme's faculty, VC, DVC, Records, ICT, admin, the Finance Controller, Bursar, Students Account Officer, Internal Audit | read (the *MBBS Cohorts* menu item: the College desk, the Academic Office, the Registry, super, the MBBS Coordinator, the Finance Controller, and the Faculty Officer and the Dean of the programme's faculty alone — V813: shown to them only, `/me` `flags`; the others reach a cohort from the payment enquiry's cohort filter or a link) |
 | Internal Audit, super | every act (`GET /api/v1/audit/cohort-changes`, the audit screen's tab) |
 
 - **Held in the database.** The College offices are not held to the College by OfficeScope, so the database holds every act

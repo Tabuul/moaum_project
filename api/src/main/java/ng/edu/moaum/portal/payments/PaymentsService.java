@@ -1881,11 +1881,11 @@ public class PaymentsService {
         return repo.hangingSetting();
     }
 
-    public Map<String, Object> resolveEvent(UUID id, String resolution) {
+    public Map<String, Object> resolveEvent(UUID id, String resolution, Boolean paymentStands) {
         // resolving stamps gateway_event (on the spine) with resolved_by; it must run
         // inside an attributed transaction, or the write is refused as unattributed.
         AuditContextHolder.with(AuditContextHolder.required(),
-                () -> tx.execute(st -> { repo.resolve(id, resolution); return null; }));
+                () -> tx.execute(st -> { repo.resolve(id, resolution, paymentStands); return null; }));
         return Map.of("id", id, "resolved", true);
     }
 

@@ -34,7 +34,11 @@ export function CohortChanges({ rows, filters }: { rows: AuditChange[]; filters:
 
   async function excel() {
     const head = ["When", "Area", "What", "Subject", "Change", "Counts", "Reason", "By", "Office"];
-    const meta: [string, string][] = [["From", filters.from || "the first act"], ["To", filters.to || "today"], ["Area", area === "COHORT" ? "Cohorts" : area === "MBBS_SESSION" ? "The MBBS session" : "Both"]];
+    const capped = rows.length >= 2000;   // the API returns the newest 2,000 acts of the dates asked
+    const oldest = rows.length ? when(rows[rows.length - 1].at) : "";
+    const meta: [string, string][] = [["From", capped ? oldest : filters.from || "the first act"], ["To", filters.to || "today"],
+      ["Area", area === "COHORT" ? "Cohorts" : area === "MBBS_SESSION" ? "The MBBS session" : "Both"],
+      ...(capped ? [["Held", "The newest 2,000 acts only; narrow the dates for older ones"] as [string, string]] : [])];
     downloadBlob(await brandedXlsx("Cohort and MBBS session changes", head, shown.map((r) => [when(r.at), r.area === "COHORT" ? "Cohort" : "MBBS session", kindWords(r), subject(r),
       changeLine(r.before, r.after), describeJson(r.counts), r.reason ?? "", r.by_name ?? "", r.office ? officeLabel(r.office) : ""]),
       { sheetName: "Cohort changes", serial: docSerial("MBA"), meta }), `cohort-and-mbbs-session-changes-${new Date().toISOString().slice(0, 10)}.xlsx`);

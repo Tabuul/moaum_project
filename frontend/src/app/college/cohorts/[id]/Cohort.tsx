@@ -100,7 +100,7 @@ export function Cohort({ page }: { page: CohortPage }) {
         <>
           <DashboardTiles d={d} href={href} />
           <div className="mt-2">
-            <DashboardCharts d={d} onLevel={(l) => setFilter({ level: String(l) }, true)} onSession={(s) => setFilter({ session: s }, true)} onSex={(x) => setFilter({ sex: x }, true)} />
+            <DashboardCharts d={d} onLevel={(l) => setFilter({ level: String(l) }, true)} onSession={(s) => setFilter({ session: s, show: "studying" }, true)} onSex={(x) => setFilter({ sex: x }, true)} />
           </div>
         </>
       ) : null}

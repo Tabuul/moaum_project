@@ -465,6 +465,7 @@ const KEY_WORDS: Record<string, string> = {
   name: "Name", programme: "Programme", entrySession: "Entry session", admissionYear: "Admission year", expectedGraduationYear: "Expected graduation",
   description: "Description", behind: "Allowance", planned: "Planned", asked: "Asked", joined: "Joined", transferred: "Transferred", already: "Already",
   refused: "Refused", sessionMoved: "Sessions moved", held: "Held", notStudying: "Not studying", removed: "Removed", moved: "Moved", blocked: "Blocked",
+  behindMoved: "Moved on from behind the cohort",
   blockedWhy: "Why", promoted: "Promoted", heldByHold: "Held by a department hold", atTarget: "At the next level", outOfStep: "Out of step",
   cohorts: "Cohorts", students: "Students", members: "Members", ordinal: "Semester", starts_on: "Starts", ends_on: "Ends", registration_opens: "Registration opens",
   registration_closes: "Registration closes", exams_from: "Examinations from", exams_to: "Examinations to", results_from: "Results from",

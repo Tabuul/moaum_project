@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The counts the menu carries beside its items: what is actually waiting in
@@ -67,6 +68,15 @@ class WaitingRepository {
         count(out, "t/approvals", row.get("approvals"));
         count(out, "t/users", row.get("users"));
         return out;
+    }
+
+    /** V813: whether the acting office reaches any MBBS cohort (college.batch_access, read in a transaction so the office is the one
+     *  acting): a Dean's or a Faculty Officer's menu carries MBBS Cohorts only for the faculty that runs the programme */
+    @Transactional(readOnly = true)
+    public boolean reachesMbbsCohorts() {
+        return Boolean.TRUE.equals(jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM college.programme_rule r WHERE college.batch_access(r.programme_code) IS NOT NULL)
+                """).query(Boolean.class).single());
     }
 
     /** V425: the bell — the person's (or student's) unread portal notices, on the menu item that opens them */

@@ -11,7 +11,7 @@ import { useRouter } from "next/navigation";
 import type { Problem } from "@/lib/api";
 import { reasonHeader } from "@/lib/reason";
 import { notify, notifyProblem } from "@/components/proto/Toast";
-import { DESK_HOW, OUTCOME, when, type DeskFigure, type DeskRow, type HangingSetting, type PaymentsDesk } from "@/lib/bursary";
+import { DESK_HOW, OUTCOME, askPaymentStands, asksIfPaymentStands, resolutionBody, when, type DeskFigure, type DeskRow, type HangingSetting, type PaymentsDesk } from "@/lib/bursary";
 import { brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import { ASK_HEADERS, CHANNEL_LABEL, CLAIM_STATE, askRows, paidDay, type AskRow, type ClaimChannel } from "@/lib/paydirect-claim";
 import { Btn, LinkBtn, Note, Panel, PBody, Pil, Tiles, Two } from "@/components/proto/ui";
@@ -217,7 +217,7 @@ export function Hanging({ d, actingOffice, shown = null }: { d: PaymentsDesk; ac
             <Two key={`r${i}`} a={<span className="tnum">{r.reference ?? "—"}</span>} b={r.gateway === "paydirect" ? "Pay on Quickteller" : r.gateway} />,
             <span className="tnum" key="a">{r.amount == null ? "—" : money(Number(r.amount))}{r.due != null && r.amount != null && Number(r.due) !== Number(r.amount) ? <div className="sub2">asks {money(Number(r.due))}</div> : null}</span>,
             <span key="o"><Pil kind={DESK_HOW[r.how]?.[1] ?? "grey"}>{DESK_HOW[r.how]?.[0] ?? r.how}</Pil>{r.why ? <div className="sub2">{r.why}</div> : null}</span>,
-            may && r.event_id ? <Btn key="x" kind="ghost" disabled={busy !== null} onClick={async () => { const why = window.prompt("How was it resolved? It goes on the record."); if (!why) return; const res = await fetch(`/api/bff/api/v1/payments/events/${r.event_id}/resolve`, { method: "POST", headers: { "Content-Type": "application/json", "X-Reason": reasonHeader(`Gateway event resolved: ${why}`) }, body: JSON.stringify({ resolution: why }) }); if (res.ok) { setSaid("Resolved"); notify("Gateway event resolved"); router.refresh(); } }}>Resolve</Btn>
+            may && r.event_id ? <Btn key="x" kind="ghost" disabled={busy !== null} onClick={async () => { const why = window.prompt("How was it resolved? It goes on the record."); if (!why) return; let stands: boolean | undefined; if (asksIfPaymentStands(r.how, r.gateway)) { const d = askPaymentStands((q) => window.prompt(q)); if (d === null) return; stands = d; } const res = await fetch(`/api/bff/api/v1/payments/events/${r.event_id}/resolve`, { method: "POST", headers: { "Content-Type": "application/json", "X-Reason": reasonHeader(`Gateway event resolved: ${why}`) }, body: JSON.stringify(resolutionBody(why, stands)) }); if (res.ok) { setSaid("Resolved"); notify("Gateway event resolved"); router.refresh(); } }}>Resolve</Btn>
               : r.how.startsWith("RECEIPT_") ? <span key="x" className="sub2">See the receipts above</span>
               : r.how === "NOT_SETTLED" ? <span key="x" className="sub2">The sweep retries it; import the collections report to settle it</span>
               : <span className="sub2" key="x">—</span>,

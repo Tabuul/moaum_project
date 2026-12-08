@@ -195,7 +195,9 @@ class PaymentsController {
     public record TestCheckout(@NotBlank String number, java.math.BigDecimal amount, String gateway) {
     }
 
-    public record Resolution(@NotBlank String resolution) {
+    /** V813: on a PAYDirect reversal, paymentStands is the Bursary's decision — true: the reversal was not genuine and the payment
+     *  stands (money received); false: the reversal stands; absent: not decided (finance.gateway_event.payment_stands) */
+    public record Resolution(@NotBlank String resolution, Boolean paymentStands) {
     }
 
     /** the offices that read and recheck any payer's reference (V520: the Students Account Officer, who works the hanging payments
@@ -315,7 +317,7 @@ class PaymentsController {
     @PostMapping("/events/{id}/resolve")
     @PreAuthorize(HANGING_DESK)
     Map<String, Object> resolve(@PathVariable UUID id, @Valid @RequestBody Resolution body) {
-        return payments.resolveEvent(id, body.resolution());
+        return payments.resolveEvent(id, body.resolution(), body.paymentStands());
     }
 
     /* ── V039: keys set from the dashboard, encrypted, never read back ── */
