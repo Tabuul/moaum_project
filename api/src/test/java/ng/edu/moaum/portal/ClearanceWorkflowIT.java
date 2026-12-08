@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -23,10 +24,11 @@ import org.springframework.transaction.PlatformTransactionManager;
  * Fresh and final clearance as workflows on the one clearance engine (V415), end to end through the API: a student
  * not eligible is started only past the check by the Registrar with a reason; each office decides only its own stage,
  * only for students in its faculty or department, only in its turn and only against the record (the Bursary is refused
- * while the session's fees are not stated); a hold names what to do; the student sees their own clearance — never an
- * office's internal note, never another student's — uploads what is asked, and downloads the certificate once every
- * office has cleared; the certificate is checked by its QR code; the hostel stage is not applicable without a hostel;
- * a support agent reads only within a posting; final clearance never changes the student's status. Needs DATABASE_URL.
+ * while the session's fees are not stated, and while they are stated and owed); a hold names what to do; the student sees
+ * their own clearance — never an office's internal note, never another student's — uploads what is asked, and downloads
+ * the certificate once every office has cleared; the certificate is checked by its QR code; the hostel stage is not
+ * applicable without a hostel; a support agent reads only within a posting; final clearance never changes the student's
+ * status. Needs DATABASE_URL.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "moaum.auth.hmac-secret=" + TestTokens.SECRET)
 @EnabledIfEnvironmentVariable(named = "DATABASE_URL", matches = ".+")
@@ -73,6 +75,24 @@ class ClearanceWorkflowIT {
         return TestTokens.token(p, List.of(office));
     }
 
+    /**
+     * A school-fee line of 100,000 at the 100 Level for a programme, in the class's own session S. Whether the Bursary reads S as
+     * "fees not stated" or as stated and owed is decided by the fee schedule of the whole database, not by the student alone: a
+     * session before the schedule's first line is taken as stated (finance.schedule_from(), the old portal's fees), so on a database
+     * whose only lines are for later sessions nothing blocks the Bursary. The first test therefore states the lines it needs and
+     * takes them away ({@link #takeFeeLinesAway()}, as FeeLineLeakGuard requires).
+     */
+    private void feeLine(String programme) {
+        it.db(() -> jdbc.sql("INSERT INTO finance.fee_schedule (session, item, amount, level, programme_code) VALUES (:s, 'School fees', 100000, 100, :p)")
+                .param("s", S).param("p", programme).update());
+    }
+
+    /** S is this class's own session: no other class states fees for it, and a planned session with fees stated is the session a
+     *  later test's student reads by default */
+    private void takeFeeLinesAway() {
+        it.db(() -> jdbc.sql("DELETE FROM finance.fee_schedule WHERE session = :s").param("s", S).update());
+    }
+
     private UUID student(String programme, String status, int level, String other, boolean contact) {
         UUID id = UUID.randomUUID();
         // numbers no student holds: a blind draw met the admission number another class had made from the same session year
@@ -115,6 +135,7 @@ class ClearanceWorkflowIT {
     void setUp() {
         it = new ItSupport(port, jdbc, transactions);
         it.session(S, 2137);
+        takeFeeLinesAway();   // lines an earlier run was killed with would reach the student before the first test states its own
         registrar = officer("ZZ-CLR-REG", "registrar", null, null);
         bursar = officer("ZZ-CLR-BUR", "bursar", null, null);
         hodOwn = officer("ZZ-CLR-HOD1", "hod", "department", "MTC");
@@ -128,6 +149,11 @@ class ClearanceWorkflowIT {
         finalist = student("C00023", "ACTIVE", 400, "Finalist", false);
         it.db(() -> jdbc.sql("INSERT INTO hostel.application (id, student_id, session, applied_at, state) VALUES (gen_random_uuid(), :s, :sess, now(), 'APPLIED')")
                 .param("s", hostel).param("sess", S).update());
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (it != null) takeFeeLinesAway();
     }
 
     @Test
@@ -148,7 +174,17 @@ class ClearanceWorkflowIT {
         Map<String, Object> desk = it.get(bursar, C + "/desk?workflow=FRESH&session=" + S + "&q=ZZCLEARANCE&size=200").getBody();
         assertThat(desk.get("unit")).isEqualTo("BURSARY");
         assertThat(l(desk.get("rows"))).extracting(r -> r.get("process_id")).contains(p.toString());
-        assertThat(decide(bursar, p, "BURSARY", Map.of("state", "CLEARED")).getBody().get("code")).isEqualTo("CLR_OUTSTANDING");
+        // refused while the session's fees are not stated for the student, and while they are stated and owed: each reading is made
+        // by stating the lines it needs (feeLine) and the lines are taken away at once
+        feeLine("C00001");   // a line for another programme: S is no longer before the schedule's first line, and no line reaches this student
+        ResponseEntity<Map> notStated = decide(bursar, p, "BURSARY", Map.of("state", "CLEARED"));
+        assertThat(notStated.getBody().get("code")).as(String.valueOf(notStated.getBody())).isEqualTo("CLR_OUTSTANDING");
+        assertThat(String.valueOf(notStated.getBody())).contains("The " + S + " fees are not stated");
+        feeLine("C00023");   // a line that reaches the student, who has paid nothing: 100,000 is owed
+        ResponseEntity<Map> owed = decide(bursar, p, "BURSARY", Map.of("state", "CLEARED"));
+        assertThat(owed.getBody().get("code")).as(String.valueOf(owed.getBody())).isEqualTo("CLR_OUTSTANDING");
+        assertThat(String.valueOf(owed.getBody())).contains("Outstanding fees: ").contains("100,000 for " + S);
+        takeFeeLinesAway();   // the rest of this test reads no fee
         assertThat(status(decide(bursar, p, "BURSARY", Map.of("state", "CLEARED", "item", "trust me", "override", true)))).isEqualTo(403);
         assertThat(decide(bursar, p, "BURSARY", Map.of("state", "NOT_CLEARED")).getBody().get("code")).isEqualTo("CLR_REASON");
         assertThat(status(decide(registrar, p, "BURSARY", Map.of("state", "CLEARED", "item", "Paid on the old ledger, seen by the Bursar", "override", true)))).isEqualTo(200);
