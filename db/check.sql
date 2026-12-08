@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1204
+\set EXPECTED 1208
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -57512,6 +57512,111 @@ BEGIN
         coalesce((m->>'log_first')::boolean AND (m->>'log_second')::boolean AND (m->>'log_rows')::int = 1 AND m->>'log_detail' LIKE '%/bursar/10.81.1.2/true'
                  AND m->>'log_upd' = 'ENQUIRY_ACCESS_KEPT' AND m->>'log_del' = 'ENQUIRY_ACCESS_KEPT', false),
         pg_temp.k811_keys(m, '^log'));
+END $$;
+
+-- ── V814. JUPEB: a student uploaded from the old portal uploads their own passport photograph and documents, as an applicant of this portal
+--    does, and the JUPEB Office verifies them: any document kind the record asks for, while what is on file is not VERIFIED (a verified one —
+--    the old-portal passports the Office loaded included — only after the Office asks for a replacement); a student of this portal and a
+--    withdrawn student are as they were ──
+DO $$
+DECLARE who uuid := gen_random_uuid(); ses text := jupeb.current_session(); app uuid; port uuid; acc uuid; wd uuid; done_old uuid; defer uuid;
+        m1 text; m2 text; m3 text; m4 text; v_all boolean; v_n int;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', who::text, true);
+        PERFORM set_config('moaum.actor_office', 'jupeb', true);
+        INSERT INTO iam.person (id, surname, given_names) VALUES (who, 'CHECKJUPEB813', 'Officer');
+        PERFORM set_config('moaum.jupeb_quiet', 'on', true);
+        PERFORM jupeb.import_old_portal_students(jsonb_build_array(
+            jsonb_build_object('row', 2, 'appNo', 'S0CHECK813001', 'firstName', 'Ada', 'surname', 'Checkthirteen', 'sex', 'Female', 'phone', '08011112813',
+                               'dob', '1/2/2006', 'state', 'Benue', 'email', 'zz.check813.a@example.com', 'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345'),
+            jsonb_build_object('row', 3, 'appNo', 'S0CHECK813002', 'firstName', 'Ben', 'surname', 'Checkthirteen', 'sex', 'Male', 'phone', '08011113813',
+                               'dob', '1/3/2006', 'state', 'Benue', 'email', 'zz.check813.b@example.com', 'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345'),
+            jsonb_build_object('row', 4, 'appNo', 'S0CHECK813003', 'firstName', 'Cee', 'surname', 'Checkthirteen', 'sex', 'Male', 'phone', '08011114813',
+                               'dob', '1/4/2006', 'state', 'Benue', 'email', 'zz.check813.c@example.com', 'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345'),
+            jsonb_build_object('row', 5, 'appNo', 'S0CHECK813004', 'firstName', 'Dee', 'surname', 'Checkthirteen', 'sex', 'Female', 'phone', '08011115813',
+                               'dob', '1/5/2006', 'state', 'Benue', 'email', 'zz.check813.d@example.com', 'passwordHash', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345')),
+            ses, true, true, 'check-v813.xlsx', who);
+        PERFORM set_config('moaum.jupeb_quiet', 'off', true);
+        app := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK813001');
+        wd := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK813002');
+        done_old := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK813003');
+        defer := (SELECT id FROM jupeb.application WHERE application_no = 'S0CHECK813004');
+
+        -- ── P1: nothing on file — every kind the record asks for is open; nothing it does not ask ──
+        m1 := format('%s/%s/%s/%s/%s | %s/%s/%s/%s/%s/%s',
+                     jupeb.old_portal_upload_open(app, 'PASSPORT', NULL), jupeb.old_portal_upload_open(app, 'NIN', NULL),
+                     jupeb.old_portal_upload_open(app, 'BIRTH_CERTIFICATE', NULL), jupeb.old_portal_upload_open(app, 'STATE_OF_ORIGIN', NULL),
+                     jupeb.old_portal_upload_open(app, 'OLEVEL_RESULT', 1),
+                     jupeb.old_portal_upload_open(app, 'OLEVEL_RESULT', NULL), jupeb.old_portal_upload_open(app, 'PASSPORT', 1),
+                     jupeb.old_portal_upload_open(app, 'OLEVEL_RESULT', 2), jupeb.old_portal_upload_open(app, 'NOSUCHKIND', NULL),
+                     jupeb.old_portal_upload_open(NULL, 'PASSPORT', NULL), jupeb.old_portal_upload_open(gen_random_uuid(), 'PASSPORT', NULL));
+        m1 := m1 || format(' | spelt %s',  jupeb.old_portal_upload_open(app, ' passport ', NULL));
+        v_all := (SELECT bool_and(jupeb.old_portal_upload_open(app, q.kind, q.sitting)) FROM jupeb.required_documents(app) q);
+        m1 := m1 || format(' | every required line open %s of %s', v_all, (SELECT count(*) FROM jupeb.required_documents(app)));
+
+        -- ── P2: what is on file decides — an upload awaiting review, one under review, one rejected and one the Office asked to be replaced take
+        --        a file; a VERIFIED one does not, and a kind beside it is not held by it; the Office asking for a replacement opens it again ──
+        INSERT INTO jupeb.document (application_id, kind, filename, content_type, size_bytes, status) VALUES (app, 'PASSPORT', 'me.jpg', 'image/jpeg', 10, 'UPLOADED');
+        m2 := format('uploaded %s', jupeb.old_portal_upload_open(app, 'PASSPORT', NULL));
+        UPDATE jupeb.document SET status = 'UNDER_REVIEW' WHERE application_id = app AND kind = 'PASSPORT';
+        m2 := m2 || format(' | review %s', jupeb.old_portal_upload_open(app, 'PASSPORT', NULL));
+        UPDATE jupeb.document SET status = 'REJECTED', review_note = 'the face is not clear' WHERE application_id = app AND kind = 'PASSPORT';
+        m2 := m2 || format(' | rejected %s', jupeb.old_portal_upload_open(app, 'PASSPORT', NULL));
+        UPDATE jupeb.document SET status = 'REPLACEMENT_REQUIRED' WHERE application_id = app AND kind = 'PASSPORT';
+        m2 := m2 || format(' | asked %s', jupeb.old_portal_upload_open(app, 'PASSPORT', NULL));
+        UPDATE jupeb.document SET status = 'VERIFIED', reviewed_at = now() WHERE application_id = app AND kind = 'PASSPORT';
+        m2 := m2 || format(' | verified %s nin %s', jupeb.old_portal_upload_open(app, 'PASSPORT', NULL), jupeb.old_portal_upload_open(app, 'NIN', NULL));
+        INSERT INTO jupeb.document (application_id, kind, sitting, filename, content_type, size_bytes, status) VALUES (app, 'OLEVEL_RESULT', 1, 'waec.pdf', 'application/pdf', 10, 'VERIFIED');
+        m2 := m2 || format(' | olevel 1 verified %s', jupeb.old_portal_upload_open(app, 'OLEVEL_RESULT', 1));
+        UPDATE jupeb.document SET status = 'REPLACEMENT_REQUIRED' WHERE application_id = app AND kind = 'PASSPORT';
+        m2 := m2 || format(' | passport asked again %s', jupeb.old_portal_upload_open(app, 'PASSPORT', NULL));
+
+        -- ── P3: who — a student of this portal never (a draft, an admitted applicant, a student), a withdrawn old-portal student never; a
+        --        completed one and a deferred one do; and a kind the Office has switched off is not asked ──
+        INSERT INTO jupeb.account (email, password_hash) VALUES ('zz.check813.p@example.com', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345') RETURNING id INTO acc;
+        INSERT INTO jupeb.application (account_id, session, application_no, surname, first_name, email, state, fee_confirmed_at, submitted_at, activated_at, stream)
+        VALUES (acc, ses, 'JUPEB/APP/2091/981301', 'CHECKTHIRTEEN', 'Portal', 'zz.check813.p@example.com', 'STUDENT', now(), now(), now(), 'SCIENCE') RETURNING id INTO port;
+        m3 := format('portal student %s', jupeb.old_portal_upload_open(port, 'PASSPORT', NULL));
+        UPDATE jupeb.application SET state = 'ADMITTED' WHERE id = port;
+        m3 := m3 || format(' admitted %s', jupeb.old_portal_upload_open(port, 'PASSPORT', NULL));
+        UPDATE jupeb.application SET state = 'DRAFT' WHERE id = port;
+        m3 := m3 || format(' draft %s', jupeb.old_portal_upload_open(port, 'PASSPORT', NULL));
+        UPDATE jupeb.application SET state = 'WITHDRAWN', withdrawn_at = now() WHERE id = wd;
+        m3 := m3 || format(' | old-portal withdrawn %s', jupeb.old_portal_upload_open(wd, 'PASSPORT', NULL));
+        UPDATE jupeb.application SET state = 'COMPLETED' WHERE id = done_old;
+        UPDATE jupeb.application SET state = 'DEFERRED', deferred_from = ses, deferred_to = 'CHECK813/NEXT' WHERE id = defer;
+        m3 := m3 || format(' | completed %s deferred %s', jupeb.old_portal_upload_open(done_old, 'PASSPORT', NULL), jupeb.old_portal_upload_open(defer, 'PASSPORT', NULL));
+        UPDATE jupeb.document_kind SET active = false WHERE code = 'NIN';
+        m3 := m3 || format(' | kind switched off %s passport still %s', jupeb.old_portal_upload_open(defer, 'NIN', NULL), jupeb.old_portal_upload_open(defer, 'PASSPORT', NULL));
+
+        -- ── P4: the sittings are those the record declares, as the document list reads them — none declared reads one; two declared offer two ──
+        UPDATE jupeb.document_kind SET active = true WHERE code = 'NIN';
+        UPDATE jupeb.application SET olevel_sittings = 2 WHERE id = done_old;
+        m4 := format('declared 2: %s/%s/%s', jupeb.old_portal_upload_open(done_old, 'OLEVEL_RESULT', 1), jupeb.old_portal_upload_open(done_old, 'OLEVEL_RESULT', 2),
+                     jupeb.old_portal_upload_open(done_old, 'OLEVEL_RESULT', 3));
+        UPDATE jupeb.application SET olevel_sittings = NULL WHERE id = done_old;
+        INSERT INTO jupeb.olevel (application_id, sitting, exam_type, exam_number, exam_year, subject, grade) VALUES
+            (done_old, 1, 'WAEC', '4250813001', 2025, 'Physics', 'C6'), (done_old, 2, 'NECO', '1018130002', 2026, 'Chemistry', 'B3');
+        v_n := (SELECT count(*) FROM jupeb.required_documents(done_old) q WHERE q.kind = 'OLEVEL_RESULT');
+        m4 := m4 || format(' | none declared, two on record: %s/%s/%s of %s lines', jupeb.old_portal_upload_open(done_old, 'OLEVEL_RESULT', 1),
+                           jupeb.old_portal_upload_open(done_old, 'OLEVEL_RESULT', 2), jupeb.old_portal_upload_open(done_old, 'OLEVEL_RESULT', 3), v_n);
+        RAISE EXCEPTION 'the V814 check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        NULL;
+    END;
+    PERFORM pg_temp.assert('V814 P1: a student uploaded from the old portal may upload every kind the record asks for — passport photograph, NIN slip, birth certificate, certificate of state of origin, the first sitting''s O''Level result — and nothing it does not: not the O''Level result with no sitting, not another kind with one, not a sitting the record does not declare, not a kind that does not exist, not a missing application; a line of the document list is never closed to them',
+        coalesce(m1 = 't/t/t/t/t | f/f/f/f/f/f | spelt t | every required line open t of 5', false),
+        coalesce(m1, '-'));
+    PERFORM pg_temp.assert('V814 P2: what is on file decides — an upload awaiting review, one under review, one rejected and one the Office asked to be replaced take a file; a VERIFIED one does not, and does not hold another kind; the Office asking for a replacement opens it again',
+        coalesce(m2 = 'uploaded t | review t | rejected t | asked t | verified f nin t | olevel 1 verified f | passport asked again t', false),
+        coalesce(m2, '-'));
+    PERFORM pg_temp.assert('V814 P3: a student of this portal never uploads by this rule (a student, an admitted applicant, a draft), nor a withdrawn old-portal student; a completed one and a deferred one do; a kind the Office has switched off is not taken',
+        coalesce(m3 = 'portal student f admitted f draft f | old-portal withdrawn f | completed t deferred t | kind switched off f passport still t', false),
+        coalesce(m3, '-'));
+    PERFORM pg_temp.assert('V814 P4: the sittings are those the record declares, as the document list reads them — two declared offer two and not a third; none declared reads the sittings entered, one line for each',
+        coalesce(m4 = 'declared 2: t/t/f | none declared, two on record: t/t/f of 2 lines', false),
+        coalesce(m4, '-'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

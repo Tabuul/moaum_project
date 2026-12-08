@@ -200,7 +200,12 @@ class JupebOfficeController {
                AND (:screening = '' OR a.screening_state = :screening)
                -- V803: the old portal's students who still owe a fee here
                AND (:owes = '' OR (:owes = 'OLD_PORTAL' AND a.legacy_source = 'OLD_PORTAL' AND a.state NOT IN ('COMPLETED', 'WITHDRAWN')
-                    AND (jupeb.paid_at(a.id, 'STATUS_CHECKING') IS NULL OR jupeb.paid_at(a.id, 'ACCEPTANCE') IS NULL OR sf.outstanding > 0)))
+                    AND (jupeb.paid_at(a.id, 'STATUS_CHECKING') IS NULL OR jupeb.paid_at(a.id, 'ACCEPTANCE') IS NULL OR sf.outstanding > 0))
+                    -- V814: the old portal's students who uploaded a document the Office has not yet verified, and those with no passport photograph yet
+                    OR (:owes = 'DOCUMENTS_TO_VERIFY' AND a.legacy_source = 'OLD_PORTAL'
+                        AND EXISTS (SELECT 1 FROM jupeb.document d WHERE d.application_id = a.id AND d.status IN ('UPLOADED', 'UNDER_REVIEW')))
+                    OR (:owes = 'NO_PASSPORT' AND a.legacy_source = 'OLD_PORTAL' AND a.state <> 'WITHDRAWN'
+                        AND NOT EXISTS (SELECT 1 FROM jupeb.document d WHERE d.application_id = a.id AND d.kind = 'PASSPORT')))
                AND (:q = '' OR a.application_no ILIKE '%' || :q || '%' OR coalesce(a.exam_no, '') ILIKE '%' || :q || '%'
                     OR (a.surname || ' ' || a.first_name || ' ' || coalesce(a.middle_name, '')) ILIKE '%' || :q || '%'
                     OR a.email ILIKE '%' || :q || '%' OR coalesce(a.phone, '') LIKE '%' || :q || '%' OR coalesce(a.nin, '') = :q)
@@ -379,7 +384,9 @@ class JupebOfficeController {
         return JupebDocuments.stream(jdbc, files, id, k, "OLEVEL_RESULT".equals(k) ? (sitting == null ? 1 : sitting) : null, "jpeg".equalsIgnoreCase(format));
     }
 
-    public record Review(@NotBlank @Pattern(regexp = "UNDER_REVIEW|VERIFIED|REJECTED|REPLACEMENT_REQUIRED") String status, @Size(max = 600) String note) {
+    /** `seen` (V814): the upload time of the file the officer looked at, as the record gave it; a decision is made on that file alone */
+    public record Review(@NotBlank @Pattern(regexp = "UNDER_REVIEW|VERIFIED|REJECTED|REPLACEMENT_REQUIRED") String status, @Size(max = 600) String note,
+                         @Size(max = 64) String seen) {
     }
 
     @PostMapping("/applications/{id}/documents/{kind}/review")
@@ -393,10 +400,24 @@ class JupebOfficeController {
                     new DomainRuleViolation.Remedy("Write the reason and decide again.", "JUPEB Office"));
         }
         Integer sit = "OLEVEL_RESULT".equalsIgnoreCase(kind.trim()) ? (sitting == null ? 1 : sitting) : null;
-        int n = jdbc.sql("UPDATE jupeb.document SET status = :st, review_note = :n, reviewed_by = :by, reviewed_at = now() WHERE application_id = :a AND kind = upper(btrim(:k)) AND coalesce(sitting, 0) = coalesce(:s, 0)")
+        // V814: a student from the old portal may replace an upload nobody has verified, so a decision names the file it was made on (its upload
+        // time, to the millisecond the page can carry); one made on a file since replaced is refused, never laid on a file the officer did not see
+        String seen = body.seen() == null || body.seen().isBlank() ? null : body.seen().trim();
+        int n = jdbc.sql("""
+                UPDATE jupeb.document SET status = :st, review_note = :n, reviewed_by = :by, reviewed_at = now()
+                 WHERE application_id = :a AND kind = upper(btrim(:k)) AND coalesce(sitting, 0) = coalesce(:s, 0)
+                   AND (CAST(:seen AS timestamptz) IS NULL OR date_trunc('milliseconds', uploaded_at) = date_trunc('milliseconds', CAST(:seen AS timestamptz)))
+                """)
                 .param("st", body.status()).param("n", body.note() == null || body.note().isBlank() ? null : body.note().trim(), Types.VARCHAR)
-                .param("by", actor()).param("a", id).param("k", kind).param("s", sit, Types.INTEGER).update();
-        if (n == 0) throw new NotFound("document", kind);
+                .param("by", actor()).param("a", id).param("k", kind).param("s", sit, Types.INTEGER).param("seen", seen, Types.VARCHAR).update();
+        if (n == 0) {
+            if (seen != null && Boolean.TRUE.equals(jdbc.sql("SELECT EXISTS (SELECT 1 FROM jupeb.document WHERE application_id = :a AND kind = upper(btrim(:k)) AND coalesce(sitting, 0) = coalesce(:s, 0))")
+                    .param("a", id).param("k", kind).param("s", sit, Types.INTEGER).query(Boolean.class).single())) {
+                throw new DomainRuleViolation("JUPEB_DOCUMENT_CHANGED", "The candidate has uploaded a new file since you opened this document, so your decision was not recorded.",
+                        new DomainRuleViolation.Remedy("The record now shows the new file. Open it, look at it and decide again.", "JUPEB Office"));
+            }
+            throw new NotFound("document", kind);
+        }
         String label = jdbc.sql("SELECT label FROM jupeb.document_kind WHERE code = upper(btrim(:k))").param("k", kind).query(String.class).single()
                 + (sit == null ? "" : sit == 1 ? " (first sitting)" : " (second sitting)");
         jdbc.sql("SELECT jupeb.app_event(:a, :kind, :note)").param("a", id).param("kind", "DOCUMENT_" + body.status())

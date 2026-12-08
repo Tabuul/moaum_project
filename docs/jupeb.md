@@ -167,6 +167,33 @@ copies of them.
   completed is asked nothing. The reminders are as V347 left them — none while no old-portal payment of theirs is on the
   record — save that the school-fee reminder waits while the fee is held (`jupeb.due_reminders`), never asking for a fee the
   portal refuses; no reminder names the checking or acceptance fee.
+- **A student uploaded from the old portal uploads their own passport photograph and documents (V814, 8 December 2026).** The
+  old portal's upload (V345) brings no document, and the Office could put a passport on the record (the old-portal passports,
+  matched by the App No) but the student could upload nothing — the upload door was open only to a draft or returned application,
+  a document the Office asked to be replaced and the awaited O'Level slip (V803) — so the identity card, which carries the
+  photograph, waited on the Office for every one of them. Now such a student (`legacy_source` set, not WITHDRAWN: a student, a
+  completed one and a deferred one) uploads on the Documents page, as an applicant of this portal does: the passport photograph,
+  the O'Level result of each sitting the record declares, the NIN slip, the birth certificate and the certificate of state of
+  origin (PDF, JPEG or PNG, at most 5 MB, the passport an image). One rule, `jupeb.old_portal_upload_open(application, kind,
+  sitting)`, decides it for the upload door and for the document list the page is built from (`old_portal_open` on each line):
+  a file is taken while what is on file is not VERIFIED — nothing yet, an upload awaiting review, one under review, one rejected
+  or one the Office asked to be replaced — and a VERIFIED document (the old-portal passports the Office loaded, which it holds
+  as verified, included) is changed only after the Office asks for a replacement (`REPLACEMENT_REQUIRED`), as for every other
+  applicant; the door answers `JUPEB_DOCUMENT_VERIFIED` otherwise, and locks the document's row before it reads the rule, so a
+  verification made at the same instant is never undone by the upload after it. An upload is `UPLOADED` for the Office to verify
+  on the record page as ever, and the record's timeline says it (`DOCUMENT_UPLOADED`). Because a student may replace what nobody has
+  verified, an Office decision names the file it was made on (`seen`, the upload time the record showed; the page sends it): a
+  decision made on a file since replaced is refused, `JUPEB_DOCUMENT_CHANGED`, the page shows the new file, and the officer decides
+  again — a verification never lands on a file the officer did not see. Removing a document stays with the draft
+  application. The student's overview and identity-card pages say what is still missing, the passport photograph first
+  (`lib/jupeb-documents`), and the identity card's refusal for a missing photograph points them to the Documents page. Such a
+  student is already a STUDENT, so no upload reaches the Office's *Awaiting review* count: the Applications list's *From the
+  old portal* filter finds them instead — *Documents uploaded, to verify* (a document `UPLOADED` or `UNDER_REVIEW`) and *No
+  passport photograph yet* (`owes=DOCUMENTS_TO_VERIFY`, `owes=NO_PASSPORT`). Nobody
+  else changes: a student of this portal uploads as before and cannot after admission. **Left as it was:** such a student cannot
+  enter the O'Level grades (the application's O'Level step is closed after submission), so an uploaded result slip is checked by
+  the Office against the slip itself, and a second O'Level sitting is a line of the list only when the record declares two
+  (or has two entered). `check.sql` V814 P1–P4; `JupebOldPortalDocumentsIT`; `jupeb-documents.test.ts`.
 - **An upload filed under the wrong session (V659).** JUPEB → Old-Portal Students → *Uploaded into the wrong session* lists every
   old-portal upload with the sessions its students are now in. *Move…* asks for the session they belong to (one of the same list
   as the upload) and a reason, and *Check the students* judges each before anything is written: a student moves with the subjects
@@ -519,7 +546,7 @@ copies of them.
   answers from its own rules whatever the request carries; the candidate's doors still refuse an ended session
   (`SESSION_ENDED`, `SESSION_EXPIRED_IDLE`).
 - **Candidate** (`OFFICE_applicant`, scoped to the token's application): `/api/v1/jupeb/me`, plus `/biodata`,
-  `/choice` (programme and combination), `/olevel`, `/documents/{kind}?sitting=` (with `/content`),
+  `/choice` (programme and combination), `/olevel`, `/documents/{kind}?sitting=` (with `/content`; V814: a student uploaded from the old portal uploads here too, `JUPEB_DOCUMENT_VERIFIED` once the Office has verified the document),
   `/fee-reference?kind=`, `/submit`, `/register-subjects`, `/attendance`, `/papers`, `/requests` (with `/{id}/cancel`),
   `/support`, and (V347) `/contact`, `/corrections`, `/timetable`, `/practice` (with `/{test}/start`, `/attempts/{id}`,
   `/attempts/{id}/answers/{question}`, `/attempts/{id}/submit`), and (V349) `/announcements` (with `/{id}/read`),

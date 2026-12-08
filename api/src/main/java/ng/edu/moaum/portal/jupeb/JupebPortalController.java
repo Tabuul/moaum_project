@@ -88,6 +88,11 @@ class JupebPortalController {
         return jdbc.sql("SELECT state FROM jupeb.application WHERE id = :id").param("id", app).query(String.class).single();
     }
 
+    /** V814: a student uploaded from the old portal (V345) */
+    private boolean isOldPortal(UUID app) {
+        return Boolean.TRUE.equals(jdbc.sql("SELECT legacy_source IS NOT NULL FROM jupeb.application WHERE id = :id").param("id", app).query(Boolean.class).single());
+    }
+
     /** the record under review does not change beneath the JUPEB Office: it is edited while a draft, or once returned for correction —
      *  and (V678) only once the application fee is confirmed: the fee comes first, before any other step of the application */
     private void requireEditable(UUID app) {
@@ -252,7 +257,7 @@ class JupebPortalController {
     Map<String, Object> upload(Authentication auth, @PathVariable String kind, @RequestParam(required = false) Integer sitting, @Valid @RequestBody DocumentIn body) {
         UUID app = me(auth);
         String k = kind.trim().toUpperCase();
-        Map<String, Object> dk = jdbc.sql("SELECT code, image FROM jupeb.document_kind WHERE code = :k AND active").param("k", k).query().listOfRows().stream().findFirst()
+        Map<String, Object> dk = jdbc.sql("SELECT code, image, label FROM jupeb.document_kind WHERE code = :k AND active").param("k", k).query().listOfRows().stream().findFirst()
                 .orElseThrow(() -> new NotFound("document kind", k));
         Integer sit = sittingOf(app, k, sitting);
         String current = jdbc.sql("SELECT status FROM jupeb.document WHERE application_id = :a AND kind = :k AND coalesce(sitting, 0) = coalesce(:s, 0)")
@@ -262,7 +267,22 @@ class JupebPortalController {
         boolean replacing = "REJECTED".equals(current) || "REPLACEMENT_REQUIRED".equals(current);
         boolean awaitedSlip = !replacing && sit != null && Boolean.TRUE.equals(jdbc.sql("SELECT jupeb.awaited_result_upload_open(:a, :s)")
                 .param("a", app).param("s", sit).query(Boolean.class).single());
-        if (!replacing && !awaitedSlip) requireEditable(app);
+        // V814: a student uploaded from the old portal uploads their own passport and documents, as an applicant of this portal does; the
+        // JUPEB Office verifies them. The document's row is locked before the rule is read, so a verification made at the same instant is
+        // never undone by the upload that follows it (jupeb.old_portal_upload_open: not VERIFIED)
+        boolean oldPortal = false;
+        if (!replacing && !awaitedSlip && isOldPortal(app)) {
+            jdbc.sql("SELECT 1 FROM jupeb.document WHERE application_id = :a AND kind = :k AND coalesce(sitting, 0) = coalesce(:s, 0) FOR UPDATE")
+                    .param("a", app).param("k", k).param("s", sit, Types.INTEGER).query().listOfRows();
+            oldPortal = Boolean.TRUE.equals(jdbc.sql("SELECT jupeb.old_portal_upload_open(:a, :k, :s)")
+                    .param("a", app).param("k", k).param("s", sit, Types.INTEGER).query(Boolean.class).single());
+            if (!oldPortal && Boolean.TRUE.equals(jdbc.sql("SELECT EXISTS (SELECT 1 FROM jupeb.document WHERE application_id = :a AND kind = :k AND coalesce(sitting, 0) = coalesce(:s, 0) AND status = 'VERIFIED')")
+                    .param("a", app).param("k", k).param("s", sit, Types.INTEGER).query(Boolean.class).single())) {
+                throw new DomainRuleViolation("JUPEB_DOCUMENT_VERIFIED", "The JUPEB Office has verified this document, so it cannot be replaced here.",
+                        new DomainRuleViolation.Remedy("If it is wrong, tell the JUPEB Office; it asks you to replace it, and you upload the new one.", "JUPEB Office"));
+            }
+        }
+        if (!replacing && !awaitedSlip && !oldPortal) requireEditable(app);
         boolean image = Boolean.TRUE.equals(dk.get("image"));
         String ct = body.contentType().trim().toLowerCase();
         if (!TYPES.contains(ct) || (image && "application/pdf".equals(ct))) {
@@ -296,9 +316,16 @@ class JupebPortalController {
                 ON CONFLICT (application_id, kind, (coalesce(sitting, 0))) DO UPDATE SET filename = EXCLUDED.filename, content_type = EXCLUDED.content_type,
                        size_bytes = EXCLUDED.size_bytes, object_id = EXCLUDED.object_id, exam_body = EXCLUDED.exam_body, exam_year = EXCLUDED.exam_year,
                        status = 'UPLOADED', review_note = NULL, reviewed_by = NULL, reviewed_at = NULL, uploaded_at = now()
+                 -- V814: an old-portal student's upload never undoes a verification, even one written at this very instant (the Office's passport loader)
+                 WHERE NOT CAST(:g AS boolean) OR jupeb.document.status <> 'VERIFIED'
                 RETURNING id
                 """).param("a", app).param("k", k).param("s", sit, Types.INTEGER).param("fn", body.filename().trim()).param("ct", ct).param("sz", content.length)
-                .param("o", oid, Types.OTHER).query(UUID.class).single();
+                .param("o", oid, Types.OTHER).param("g", oldPortal).query(UUID.class).optional().orElse(null);
+        if (doc == null) {
+            if (oid != null) files.forget(oid);
+            throw new DomainRuleViolation("JUPEB_DOCUMENT_VERIFIED", "The JUPEB Office has verified this document, so it cannot be replaced here.",
+                    new DomainRuleViolation.Remedy("If it is wrong, tell the JUPEB Office; it asks you to replace it, and you upload the new one.", "JUPEB Office"));
+        }
         jdbc.sql("DELETE FROM jupeb.document_blob WHERE document_id = :d").param("d", doc).update();
         if (oid == null) {
             jdbc.sql("INSERT INTO jupeb.document_blob (document_id, bytes) VALUES (:d, :b)").param("d", doc).param("b", content, Types.BINARY).update();
@@ -308,6 +335,11 @@ class JupebPortalController {
             jdbc.sql("SELECT jupeb.app_event(:a, 'DOCUMENT_REPLACED', :n)").param("a", app).param("n", k + (sit == null ? "" : " (sitting " + sit + ")") + " replaced as the JUPEB Office asked").query().listOfRows();
         } else if (awaitedSlip) {
             jdbc.sql("SELECT jupeb.app_event(:a, 'OLEVEL_RESULT_UPLOADED', :n)").param("a", app).param("n", "O'Level result of sitting " + sit + " uploaded after submission, for the JUPEB Office to verify").query().listOfRows();
+        } else if (oldPortal) {
+            // V814: on the record's timeline, so the JUPEB Office sees what the student put on file and verifies it
+            jdbc.sql("SELECT jupeb.app_event(:a, 'DOCUMENT_UPLOADED', :n)").param("a", app)
+                    .param("n", dk.get("label") + (sit == null ? "" : sit == 1 ? " (first sitting)" : " (second sitting)") + (current == null ? " uploaded" : " uploaded again") + " by the student, for the JUPEB Office to verify")
+                    .query().listOfRows();
         }
         return mine(auth);
     }
@@ -876,7 +908,8 @@ class JupebPortalController {
     Map<String, Object> idCard(Authentication auth) {
         UUID app = me(auth);
         Map<String, Object> a = jdbc.sql("""
-                SELECT a.state, EXISTS (SELECT 1 FROM jupeb.document d WHERE d.application_id = a.id AND d.kind = 'PASSPORT') AS photo
+                SELECT a.state, EXISTS (SELECT 1 FROM jupeb.document d WHERE d.application_id = a.id AND d.kind = 'PASSPORT') AS photo,
+                       a.legacy_source IS NOT NULL AS old_portal
                   FROM jupeb.application a WHERE a.id = :a
                 """).param("a", app).query().singleRow();
         if (!List.of("STUDENT", "COMPLETED").contains(String.valueOf(a.get("state")))) {
@@ -884,8 +917,11 @@ class JupebPortalController {
                     new DomainRuleViolation.Remedy("It opens once your school fee activates your studentship.", "You"));
         }
         if (!Boolean.TRUE.equals(a.get("photo"))) {
+            // V814: a student from the old portal uploads it themselves, on the Documents page
             throw new DomainRuleViolation("JUPEB_ID_CARD_PHOTO", "The card carries your passport photograph, and none is on file.",
-                    new DomainRuleViolation.Remedy("Ask the JUPEB Office to put your passport photograph on your record.", "JUPEB Office"));
+                    Boolean.TRUE.equals(a.get("old_portal"))
+                            ? new DomainRuleViolation.Remedy("Upload your passport photograph on the Documents page. The card is drawn once it is on your record.", "You")
+                            : new DomainRuleViolation.Remedy("Ask the JUPEB Office to put your passport photograph on your record.", "JUPEB Office"));
         }
         String code = jdbc.sql("SELECT jupeb.issue_paper(:a, 'ID_CARD', NULL, false, :a, 'applicant')").param("a", app).query(String.class).single();
         return jdbc.sql("SELECT code, issued_at, issued_office FROM jupeb.paper WHERE code = :c").param("c", code).query().singleRow();

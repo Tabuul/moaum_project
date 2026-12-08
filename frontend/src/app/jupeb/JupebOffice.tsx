@@ -244,7 +244,8 @@ export function JupebApplications({ canWrite, initial }: { canWrite: boolean; in
             <Field id="f-olevel" label="O'Level"><select id="f-olevel" className="ctl" value={filters.olevel ?? ""} onChange={(e) => set("olevel", e.target.value)}>
               <option value="">All</option><option value="AWAITING">Result awaited (AR)</option><option value="MET">Meets the requirement</option><option value="NOT_MET">Does not meet it</option></select></Field>
             <Field id="f-owes" label="From the old portal"><select id="f-owes" className="ctl" value={filters.owes ?? ""} onChange={(e) => set("owes", e.target.value)}>
-              <option value="">All</option><option value="OLD_PORTAL">Still owing a fee here</option></select></Field>
+              <option value="">All</option><option value="OLD_PORTAL">Still owing a fee here</option>
+              <option value="DOCUMENTS_TO_VERIFY">Documents uploaded, to verify</option><option value="NO_PASSPORT">No passport photograph yet</option></select></Field>
             <Field id="f-stream" label="Programme"><select id="f-stream" className="ctl" value={filters.stream ?? ""} onChange={(e) => set("stream", e.target.value)}>
               <option value="">All</option><option value="SCIENCE">Science</option><option value="NON_SCIENCE">Non-Science</option></select></Field>
             <Field id="f-q" label="Search" hint="Name, application or exam number, email, phone, NIN"><input id="f-q" className="ctl" value={filters.q} onChange={(e) => set("q", e.target.value)} /></Field>
@@ -318,7 +319,16 @@ export function JupebApplication({ id, canWrite }: { id: string; canWrite: boole
     setBusy(true);
     try {
       const r = await jcall<Candidate>(`/api/v1/jupeb/office/applications/${id}${path}`, "POST", body, reason);
-      if (!r.ok) { notifyProblem(r.problem); return false; }
+      if (!r.ok) {
+        notifyProblem(r.problem);
+        // V814: the candidate uploaded a new file since this record was read — the decision was not made; show the new file and let the officer decide on it
+        if (r.problem.code === "JUPEB_DOCUMENT_CHANGED") {
+          setModal(null);
+          const fresh = await jcall<Candidate>(`/api/v1/jupeb/office/applications/${id}`);
+          if (fresh.ok) setC(fresh.data);
+        }
+        return false;
+      }
       setC(r.data); notify("Done."); return true;
     } finally { setBusy(false); }
   }, [id]);
@@ -337,7 +347,7 @@ export function JupebApplication({ id, canWrite }: { id: string; canWrite: boole
       case "screening": ok = await act("/screening", { decision: f.decision, reason: f.reason || null, venue: f.venue || null, at: f.at ? new Date(f.at).toISOString() : null }, "Screening decided"); break;
       case "examno": ok = await act("/exam-no", { examNo: f.examNo, reason: f.reason || null }, "Examination number set"); break;
       case "class": ok = await act("/class", { classId: f.classId || null }, "Class placement"); break;
-      default: if (modal.kind.startsWith("doc:")) ok = await act(`/documents/${modal.kind.slice(4)}/review${f.sitting ? `?sitting=${f.sitting}` : ""}`, { status: f.status, note: f.note || null }, "Document reviewed");
+      default: if (modal.kind.startsWith("doc:")) ok = await act(`/documents/${modal.kind.slice(4)}/review${f.sitting ? `?sitting=${f.sitting}` : ""}`, { status: f.status, note: f.note || null, seen: f.seen || null }, "Document reviewed");
     }
     if (ok) setModal(null);
   }
@@ -426,8 +436,8 @@ export function JupebApplication({ id, canWrite }: { id: string; canWrite: boole
             onClick={viewerClick(() => setViewing(viewable.indexOf(d)))}>{d.filename}</a> : "—",
           day(d.uploaded_at), d.status ? <Pil key="s" kind={stateKind(d.status)}>{DOC_STATUS[d.status]}</Pil> : "—",
           ...(canWrite ? [d.filename ? <span key="r" className="row" style={{ gap: 4, justifyContent: "center" }}>
-            <Btn kind="go" disabled={busy || d.status === "VERIFIED"} onClick={() => void act(`/documents/${d.kind}/review${sq(d)}`, { status: "VERIFIED" }, "Document verified")}>Verify</Btn>
-            <Btn kind="ghost" disabled={busy} onClick={() => open(`doc:${d.kind}`, `${d.label}: needs attention`, { status: "REPLACEMENT_REQUIRED", note: "", sitting: d.sitting ? String(d.sitting) : "" })}>Problem…</Btn>
+            <Btn kind="go" disabled={busy || d.status === "VERIFIED"} onClick={() => void act(`/documents/${d.kind}/review${sq(d)}`, { status: "VERIFIED", seen: d.uploaded_at }, "Document verified")}>Verify</Btn>
+            <Btn kind="ghost" disabled={busy} onClick={() => open(`doc:${d.kind}`, `${d.label}: needs attention`, { status: "REPLACEMENT_REQUIRED", note: "", sitting: d.sitting ? String(d.sitting) : "", seen: d.uploaded_at ?? "" })}>Problem…</Btn>
           </span> : "—"] : []),
         ])} /></PBody>
       </Panel>
@@ -469,9 +479,9 @@ export function JupebApplication({ id, canWrite }: { id: string; canWrite: boole
         <DocViewer docs={viewDocs} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} actions={canWrite ? (vd) => {
           const d = viewable[viewDocs.findIndex((x) => x.key === vd.key)];
           return d ? <>
-            <Btn kind="go" disabled={busy || d.status === "VERIFIED"} onClick={() => void act(`/documents/${d.kind}/review${sq(d)}`, { status: "VERIFIED" }, "Document verified")}>
+            <Btn kind="go" disabled={busy || d.status === "VERIFIED"} onClick={() => void act(`/documents/${d.kind}/review${sq(d)}`, { status: "VERIFIED", seen: d.uploaded_at }, "Document verified")}>
               {d.status === "VERIFIED" ? "Verified" : "Verify"}</Btn>
-            <Btn kind="ghost" disabled={busy} onClick={() => { setViewing(null); open(`doc:${d.kind}`, `${d.label}: needs attention`, { status: "REPLACEMENT_REQUIRED", note: "", sitting: d.sitting ? String(d.sitting) : "" }); }}>Problem…</Btn>
+            <Btn kind="ghost" disabled={busy} onClick={() => { setViewing(null); open(`doc:${d.kind}`, `${d.label}: needs attention`, { status: "REPLACEMENT_REQUIRED", note: "", sitting: d.sitting ? String(d.sitting) : "", seen: d.uploaded_at ?? "" }); }}>Problem…</Btn>
           </> : null;
         } : undefined} />
       ) : null}

@@ -20,6 +20,8 @@ export interface Doc {
   status: string | null; review_note: string | null; reviewed_at: string | null; uploaded_at: string | null; exam_body: string | null; exam_year: number | null;
   /** V803: an O'Level result whose every subject is awaited (not yet issued); one that may be uploaded after submission (none on file) */
   awaited?: boolean; upload_open?: boolean;
+  /** V814: a student uploaded from the old portal may upload this document themselves (the Office has not verified what is on file) */
+  old_portal_open?: boolean;
 }
 /** the guided application (V342): each step, whether complete, and what to correct field by field */
 export interface StepProblem { field: string; message: string }
@@ -138,7 +140,7 @@ export const EVENT_LABEL: Record<string, string> = {
   SCHOOL_FEE_CONFIRMED: "School fee confirmed", STATUS_CHECKING_CONFIRMED: "Status checking fee confirmed", ACCEPTANCE_CONFIRMED: "Admission accepted", STUDENT: "Activated as a JUPEB student", SUBJECTS_REGISTERED: "Subjects registered",
   EXAM_NO_ASSIGNED: "Examination number assigned", COMPLETED: "Results published", RESULT_CORRECTED: "Result corrected", BOARD_COMBINATION: "Combination from the Board's result", CLASS: "Class",
   DOCUMENT_VERIFIED: "Document verified", DOCUMENT_REJECTED: "Document rejected", DOCUMENT_REPLACEMENT_REQUIRED: "Document to be replaced",
-  DOCUMENT_UNDER_REVIEW: "Document under review", DOCUMENT_REPLACED: "Document replaced",
+  DOCUMENT_UNDER_REVIEW: "Document under review", DOCUMENT_REPLACED: "Document replaced", DOCUMENT_UPLOADED: "Document uploaded by the student",
   SCREENING_PENDING: "Screening opened", SCREENING_SCHEDULED: "Screening scheduled", SCREENING_IN_PROGRESS: "Screening in progress", SCREENING_CLEARED: "Cleared at screening",
   SCREENING_NOT_CLEARED: "Not cleared at screening", SCREENING_CORRECTION_REQUIRED: "Correction required at screening",
   CHANGE_REQUESTED: "Change requested", CHANGE_APPROVED: "Request approved", CHANGE_DECLINED: "Request declined", CHANGE_CANCELLED: "Request cancelled",

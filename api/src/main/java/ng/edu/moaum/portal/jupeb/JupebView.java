@@ -252,7 +252,9 @@ class JupebView {
                        /* V803: an O'Level result whose every subject is awaited (not yet issued, not asked at submission); one that may be
                           uploaded after submission (none on file for a sitting on record) */
                        w.kind = 'OLEVEL_RESULT' AND w.sitting IS NOT NULL AND jupeb.olevel_sitting_awaited(:id, w.sitting) AS awaited,
-                       w.kind = 'OLEVEL_RESULT' AND w.sitting IS NOT NULL AND jupeb.awaited_result_upload_open(:id, w.sitting) AS upload_open
+                       w.kind = 'OLEVEL_RESULT' AND w.sitting IS NOT NULL AND jupeb.awaited_result_upload_open(:id, w.sitting) AS upload_open,
+                       /* V814: a student from the old portal uploads this document themselves (not yet VERIFIED by the Office) */
+                       jupeb.old_portal_upload_open(:id, w.kind, w.sitting) AS old_portal_open
                   FROM want w JOIN jupeb.document_kind k ON k.code = w.kind
                   LEFT JOIN jupeb.document d ON d.application_id = :id AND d.kind = w.kind AND coalesce(d.sitting, 0) = coalesce(w.sitting, 0)
                  ORDER BY w.ord, w.sitting NULLS FIRST, w.label

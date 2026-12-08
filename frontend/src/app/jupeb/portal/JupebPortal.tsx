@@ -41,6 +41,7 @@ import {
   type Doc, type FeeRef, type OwedBack, type PracticePaper, type RefundClaim, type Slot, type StepProblem,
 } from "@/lib/jupeb";
 import { SCHOOL_FEE_HOLD_WORDS, admissionFeeStatus, awaitedLines, oldPortalOwes, olevelVerdict, owedBackHeadline, owedBackState, refundAccountOpen, releasedGrades, slipAfterSupply } from "@/lib/jupeb-owed";
+import { oldPortalDocumentsNote } from "@/lib/jupeb-documents";
 
 type Tab = "overview" | "announcements" | "profile" | "admission" | "payments" | "subjects" | "timetable" | "practice" | "cbt" | "attendance" | "exams" | "results" | "documents" | "idcard"
   | "requests" | "password" | "support";
@@ -182,6 +183,8 @@ export function JupebPortal({ tab: tabIn }: { tab?: string }) {
     }
   })();
 
+  // V814: a student from the old portal is asked for the passport photograph and documents the old portal did not bring
+  const docNote = !guided && (tab === "overview" || tab === "idcard") ? oldPortalDocumentsNote(me) : null;
   return (
     <Shell route={routeOf(tab)} me={shellMe}>
       {problem ? <ProblemNotice problem={problem} /> : null}
@@ -194,6 +197,7 @@ export function JupebPortal({ tab: tabIn }: { tab?: string }) {
           {`${me.documents.filter((d) => d.status === "REPLACEMENT_REQUIRED" || d.status === "REJECTED").map((d) => d.label).join(", ")}: see the note beside each and upload it again.`}
         </Note>
       ) : null}
+      {docNote ? <Note kind="info" title={docNote.title} action={<Btn kind="ghost" onClick={() => setTab("documents")}>Open Documents</Btn>}>{docNote.text}</Note> : null}
       {me.state === "DEFERRED" ? <Note kind="info" title={`Your admission is deferred to ${me.deferred_to ?? "a later session"}`}>The JUPEB Office resumes it in that session; you will be told, and your payments stand.</Note> : null}
       {tab !== "announcements" && me.unreadAnnouncements ? (
         <Note kind="info" title={`${me.unreadAnnouncements} new announcement${me.unreadAnnouncements === 1 ? "" : "s"} from the JUPEB Office`}
@@ -724,7 +728,8 @@ function DocumentRows({ me, act, editable, errors }: { me: Candidate; act: Act; 
     <DTable noPrint pageSize={0} cols={["Document", "Status", "File", "Uploaded", "Action|mid"]} rows={me.documents.map((d) => {
       const replace = d.status === "REJECTED" || d.status === "REPLACEMENT_REQUIRED";
       /* V803: after submission, the result slip of a sitting that was awaited is uploaded once released */
-      const can = editable || replace || !!d.upload_open;
+      /* V814: and a student from the old portal uploads what the Office has not yet verified */
+      const can = editable || replace || !!d.upload_open || !!d.old_portal_open;
       const err = errors?.[`doc:${d.kind}${d.sitting ? `:${d.sitting}` : ""}`];
       return [
         <span key="l"><b>{d.label}</b>{d.awaited ? <span className="sub2"> · once your result is released</span> : d.required ? <span className="sub2"> · required</span> : null}{d.exam_body ? <div className="sub2">{d.exam_body}{d.exam_year ? ` ${d.exam_year}` : ""}</div> : null}
@@ -1819,6 +1824,13 @@ function DocumentCentre({ me, act }: { me: Candidate; act: Act }) {
       <Panel title="Your uploaded documents">
         <PBody>
           {/* a document the JUPEB Office asked to be replaced (or one lost from storage, V348) is uploaded again here */}
+          {/* V814: and a student from the old portal uploads their passport photograph and documents here, for the Office to verify */}
+          {me.legacy_source && me.state !== "WITHDRAWN" ? (
+            <Note kind="info" title="You came from the old portal">
+              Upload your passport photograph and each document below: PDF, JPEG or PNG, at most 5 MB, and the passport photograph an image. The JUPEB Office checks each one,
+              as it does for every applicant. A document the Office has verified stays as it is; if one is wrong, the Office asks you to replace it.
+            </Note>
+          ) : null}
           <DocumentRows me={me} act={act} editable={false} />
         </PBody>
       </Panel>
