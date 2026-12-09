@@ -8,7 +8,7 @@
  */
 import { useState } from "react";
 import type { Problem } from "@/lib/api";
-import { Btn, Note, Panel, PBody, Pil, Tiles, Two } from "@/components/proto/ui";
+import { Btn, LinkBtn, Note, Panel, PBody, Pil, Tiles, Two } from "@/components/proto/ui";
 import { Modal, money } from "@/components/proto/blocks";
 import { Donut, HBars, VZ } from "@/components/proto/vz";
 import { notify, notifyProblem } from "@/components/proto/Toast";
@@ -17,7 +17,7 @@ import { useJson } from "@/lib/use-json";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import {
   EMPTY_FILTERS, EXPORT_HEADERS, STATUS_KIND, STATUS_WORDS, apiQuery, appliedLines, drill, exportCells, gatewayWord, lagosDateTime,
-  outstandingHref, pageHref, payerName, receivedTotal, rowsSummary, statusWord, withFilters, type EnquiryFilters, type EnquiryOptions, type EnquiryRow,
+  outstandingHref, pageHref, payerName, receivedTotal, rowsSummary, scopeTitle, scopeWords as scopeOf, statusWord, walletCoveredWords, withFilters, type EnquiryFilters, type EnquiryOptions, type EnquiryRow,
 } from "@/lib/payment-enquiry";
 import { EnquiryFilterBar } from "./EnquiryFilterBar";
 
@@ -52,7 +52,7 @@ const STATUS_COLOUR: Record<string, string> = { SUCCESSFUL: VZ.good, PART_REFUND
 const naira = (v: number | string | null | undefined) => money(Number(v ?? 0));
 const n = (v: number | string | null | undefined) => Number(v ?? 0);
 
-export function PaymentEnquiry({ filters, options, page, summary, officer }: { filters: EnquiryFilters; options: EnquiryOptions; page: PaymentsPage; summary: SummaryView; officer: string | null }) {
+export function PaymentEnquiry({ filters, options, page, summary, officer, asOfPin = null }: { filters: EnquiryFilters; options: EnquiryOptions; page: PaymentsPage; summary: SummaryView; officer: string | null; asOfPin?: string | null }) {
   const go = useQueryNav();
   const [draft, setDraft] = useState<EnquiryFilters>(filters);
   const set = (patch: Partial<EnquiryFilters>) => setDraft((d) => withFilters(d, patch));
@@ -69,16 +69,19 @@ export function PaymentEnquiry({ filters, options, page, summary, officer }: { f
   const c = summary.cards;
   const by = (dim: string) => summary.by[dim] ?? [];
   const label = (b: Breakdown) => (b.dim === "LEVEL" ? (b.key ? `${b.key} Level` : "No level") : b.dim === "STATUS" ? statusWord(b.key) : b.label ?? b.key ?? "None");
-  const scopeWords = o.college ? `The College: ${o.collegeFaculties.map((x) => names.faculties[x] ?? x).join(", ")}` : "The University";
+  const scopeWords = scopeOf(o);   // V815: the office's own words (a faculty's name, the College's faculties, the University)
+  const held = o.college || o.scope?.kind === "FACULTY" || o.scope?.kind === "COLLEGE";
   const yet = summary.yetToPay;
 
   return (
     <>
-      <Note kind="info" title={o.college ? "Held to the College's faculties" : "Every payment of the University"}>
+      <Note kind="info" title={scopeTitle(o)}>
         Each payment reads one status: successful, part refunded, refunded, reversed, pending (a reference not yet paid, never money), expired unpaid, or
         superseded (an unpaid reference replaced by a later paid one — left out of every count). Money received is confirmed and not reversed; a credit carried
-        from an earlier session and a NELFUND wallet settlement are shown apart, never added to it.{o.college ? " Another faculty's payments are never read here." : ""}
+        from an earlier session and a NELFUND wallet settlement are shown apart, never added to it.{held ? " Another faculty's payments are never read here." : ""}
       </Note>
+
+      <Chips filters={filters} asOfPin={asOfPin} />
 
       <EnquiryFilterBar draft={draft} set={set} setDraft={setDraft} options={o} apply={() => apply(draft)} clear={() => apply(EMPTY_FILTERS)}
         sessionAllLabel={o.college || draft.from || draft.to ? "All sessions" : "The current session"} />
@@ -138,13 +141,33 @@ export function PaymentEnquiry({ filters, options, page, summary, officer }: { f
         </Panel>
       ) : null}
 
-      <Results key={`${page.asOf}|${apiQuery(filters)}`} filters={filters} first={page} names={names} officer={officer} scopeWords={scopeWords} />
+      <Results key={`${page.asOf}|${apiQuery(filters)}`} filters={filters} first={page} names={names} officer={officer} scopeWords={scopeWords} asOfPin={asOfPin} />
     </>
   );
 }
 
-function Results({ filters, first, names, officer, scopeWords }: { filters: EnquiryFilters; first: PaymentsPage;
-  names: Parameters<typeof appliedLines>[1]; officer: string | null; scopeWords: string }) {
+/** V815: what the address holds beyond the filter bar — one report item, the money-received flag, and the instant a report read at */
+function Chips({ filters, asOfPin }: { filters: EnquiryFilters; asOfPin: string | null }) {
+  const chips: { key: string; text: string; href: string }[] = [];
+  if (filters.item) chips.push({ key: "item", text: `Item: ${filters.item}`, href: pageHref(BASE, withFilters(filters, { item: "" })) });
+  if (filters.received) chips.push({ key: "received", text: "Money received only", href: pageHref(BASE, withFilters(filters, { received: "" })) });
+  // a link without asOf: the enquiry then reads as of now (the page's asOf is not one of the filters, so no other link carries it)
+  if (asOfPin) chips.push({ key: "asof", text: `As of ${lagosDateTime(asOfPin)} (the report's time)`, href: pageHref(BASE, filters) });
+  if (!chips.length) return null;
+  return (
+    <div className="row row--inline" role="group" aria-label="Held by the report you came from" style={{ margin: "var(--s-2) 0" }}>
+      {chips.map((c) => (
+        <span key={c.key} className="row row--inline" style={{ gap: 2 }}>
+          <Pil kind="info">{c.text}</Pil>
+          <LinkBtn kind="ghost" href={c.href} aria-label={`Remove: ${c.text}`}>×</LinkBtn>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Results({ filters, first, names, officer, scopeWords, asOfPin }: { filters: EnquiryFilters; first: PaymentsPage;
+  names: Parameters<typeof appliedLines>[1]; officer: string | null; scopeWords: string; asOfPin: string | null }) {
   const go = useQueryNav();
   const [pages, setPages] = useState<PaymentsPage[]>([first]);
   const [at, setAt] = useState(0);
@@ -168,7 +191,7 @@ function Results({ filters, first, names, officer, scopeWords }: { filters: Enqu
 
   /** every row the filters match, page by page over the set as the export's first page found it; the API refuses one too large */
   async function collect(format: "XLSX" | "PDF"): Promise<{ rows: EnquiryRow[]; asOf: string } | null> {
-    const head = await read<PaymentsPage>(`/finance/enquiry/payments?${apiQuery(filters, { limit: 5000, export: format })}`);
+    const head = await read<PaymentsPage>(`/finance/enquiry/payments?${apiQuery(filters, { limit: 5000, export: format, asOf: asOfPin })}`);
     if (!head.ok) { notifyProblem(head.problem, "The export was refused"); return null; }
     const rows = [...head.data.rows];
     let cursor = head.data.next;
@@ -252,7 +275,7 @@ function Results({ filters, first, names, officer, scopeWords }: { filters: Enqu
                     <td className="tnum sub2">{r.reference}</td>
                     <td className="tnum sub2">{r.receipt_no ?? ""}</td>
                     <td className="sub2">{r.channel ?? ""}{r.gateway ? <div className="sub2">{gatewayWord(r.gateway)}</div> : null}</td>
-                    <td className="num"><b className="tnum">{naira(r.amount)}</b></td>
+                    <td className="num"><b className="tnum">{naira(r.amount)}</b>{walletCoveredWords(r) ? <div className="sub2">{walletCoveredWords(r)}</div> : null}</td>
                     <td><Pil kind={STATUS_KIND[r.status] ?? "grey"}>{STATUS_WORDS[r.status] ?? r.status}</Pil></td>
                     <td><Btn kind="ghost" onClick={() => setOpen(r.reference)}>Details</Btn></td>
                   </tr>
@@ -309,7 +332,7 @@ function Detail({ reference, officer, onClose }: { reference: string; officer: s
             </div>
             <div>
               {kv("Transaction reference", d.reference)}{kv("Gateway reference", d.gateway_reference)}{kv("Receipt", d.receipt_no)}
-              {kv("Initiated", lagosDateTime(d.generated_at))}{kv("Paid", lagosDateTime(d.confirmed_at))}{kv("Amount", naira(d.amount))}
+              {kv("Initiated", lagosDateTime(d.generated_at))}{kv("Paid", lagosDateTime(d.confirmed_at))}{kv("Amount", <>{naira(d.amount)}{walletCoveredWords(d) ? <div className="sub2">{walletCoveredWords(d)}</div> : null}</>)}
               {kv("Channel", d.channel)}{kv("Gateway", gatewayWord(d.gateway))}
               {kv("Verification", <Pil kind={STATUS_KIND[d.status] ?? "grey"}>{statusWord(d.status)}</Pil>)}{kv("Refunded", naira(d.refunded))}
             </div>
