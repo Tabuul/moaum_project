@@ -58350,6 +58350,22 @@ BEGIN
     PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B7', 'Boundary check V815', 17, timestamptz '2815-10-31 23:30:00+01');
     PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B8', 'Boundary check V815', 18, timestamptz '2815-10-31 23:30:00+00');
     -- a PAYDirect reversal of a payment the Bursary found does not stand (it stays reversed), and one resolved in words alone that say the payment stands (it is lifted)
+    -- a postgraduate applicant's and a JUPEB applicant's fee: the other payers the report reads (these two fee tables are read through their own confirmation dates)
+    DECLARE pgprog text; pga uuid := gen_random_uuid(); pgp uuid := gen_random_uuid(); jac uuid := gen_random_uuid(); jap uuid := gen_random_uuid();
+    BEGIN
+        SELECT p.code INTO pgprog FROM ref.programme p WHERE p.category = 'POST GRADUATE' AND NOT coalesce(p.archived, false) AND p.dept_code IS NOT NULL ORDER BY p.code LIMIT 1;
+        INSERT INTO admissions.pg_applicant (id, session, surname, other_names, email, password_hash, contact_address)
+        VALUES (pga, S, 'CHECKV815PG', 'Applicant', 'zz.check815pg@example.com', '$2a$12$checkcheckcheckcheckcheckcheckcheckcheckcheckcheckche', 'No. 1 Check Road');
+        INSERT INTO admissions.pg_application (id, applicant_id, session, application_no, programme_code, entry_level, state, submitted_at)
+        VALUES (pgp, pga, S, 'PG/81/815001', pgprog, 800, 'SUBMITTED', now());
+        INSERT INTO admissions.pg_fee_reference (application_id, kind, reference, amount, generated_at, expires_at, confirmed_at, channel)
+        VALUES (pgp, 'APPLICATION', 'CHK815-PG1', 7000, timestamptz '2815-10-26 11:00:00+01', timestamptz '2815-10-27 11:00:00+01', timestamptz '2815-10-26 12:00:00+01', 'BANK');
+        INSERT INTO jupeb.account (id, email, password_hash) VALUES (jac, 'zz.check815ju@example.com', '$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345');
+        INSERT INTO jupeb.application (id, account_id, session, application_no, surname, first_name, email, state)
+        VALUES (jap, jac, S, 'JUPEB/APP/2815/815001', 'CHECKV815JU', 'Candidate', 'zz.check815ju@example.com', 'ADMITTED');
+        INSERT INTO jupeb.fee_reference (application_id, kind, reference, amount, session, created_at, expires_at, confirmed_at, channel)
+        VALUES (jap, 'APPLICATION', 'CHK815-JU1', 5000, S, timestamptz '2815-10-26 11:00:00+01', timestamptz '2815-10-27 11:00:00+01', timestamptz '2815-10-26 13:00:00+01', 'BANK');
+    END;
     PERFORM pg_temp.k815_pay(a8, S, 'CHK815-R16', 'Reversal check V815 A', 3000, timestamptz '2815-10-21 12:00:00+01');
     PERFORM pg_temp.k815_pay(a8, S, 'CHK815-R17', 'Reversal check V815 B', 2500, timestamptz '2815-10-21 13:00:00+01');
     INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, received_at) VALUES
@@ -58466,7 +58482,7 @@ END $$;
 
 -- ── V815 (2): the filter keys, the access log's kind, the registered statements ──
 DO $$
-DECLARE msg16 text; msg19 text; msg22 text; v_err text; f1 finance.enquiry_filter; f2 finance.enquiry_filter; f3 finance.enquiry_filter; cr record; id1 uuid; id2 uuid;
+DECLARE msg16 text; msg19 text; live19 text; msg22 text; v_err text; f1 finance.enquiry_filter; f2 finance.enquiry_filter; f3 finance.enquiry_filter; cr record; id1 uuid; id2 uuid;
         o uuid := gen_random_uuid();
 BEGIN
     -- P16 · enquiry_filter_of reads item (upper case, one space), received and paid only for the text true; an unknown key is ignored
@@ -58479,6 +58495,7 @@ BEGIN
                                       AND a.attname IN ('item', 'received', 'paid') AND a.attnum > 0 AND NOT a.attisdropped);
     BEGIN
         PERFORM set_config('moaum.actor_id', o::text, true); PERFORM set_config('moaum.actor_office', 'bursar', true); PERFORM set_config('moaum.reason', 'check V815', true);
+        live19 := (SELECT (pg_get_constraintdef(c.oid) LIKE '%INCOME_REPORT%')::text FROM pg_constraint c WHERE c.conrelid = 'finance.enquiry_access'::regclass AND c.conname = 'ck_enquiry_access_kind');
         -- P19 · the kind check: the migration's block run twice leaves one constraint of the five kinds and INCOME_REPORT; a kind another migration added is kept
         FOR i IN 1 .. 2 LOOP
             DECLARE c text; def text; kinds text;
@@ -58497,7 +58514,7 @@ BEGIN
         END LOOP;
         SELECT count(*), string_agg(DISTINCT con.conname, ',') INTO cr FROM pg_constraint con
          WHERE con.conrelid = 'finance.enquiry_access'::regclass AND con.contype = 'c' AND pg_get_constraintdef(con.oid) LIKE '%INCOME_REPORT%';
-        msg19 := 'constraints ' || cr.count || ' ' || cr.string_agg
+        msg19 := 'live ' || coalesce(live19, 'none') || ' | constraints ' || cr.count || ' ' || cr.string_agg
                  || ' kinds ' || (SELECT string_agg(m[1], ',' ORDER BY m[1]) FROM regexp_matches((SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c WHERE c.conrelid = 'finance.enquiry_access'::regclass AND c.conname = 'ck_enquiry_access_kind'), '''([A-Z_]+)''', 'g') m);
         -- another migration's kind is kept when the block runs again (it lists no INCOME_REPORT: as if V815 had not been there)
         ALTER TABLE finance.enquiry_access DROP CONSTRAINT ck_enquiry_access_kind;
@@ -58529,7 +58546,7 @@ BEGIN
     PERFORM pg_temp.assert('V815 (P16): the enquiry''s filter reads item (upper case, one space), received and paid only for the text true, ignores an unknown key, and the type has the three attributes',
         coalesce(msg16 = 'SCHOOL FEES/true/true | -/false/false | -/true/false | attributes 3', false), msg16);
     PERFORM pg_temp.assert('V815 (P19): the access log''s kind check lists INCOME_REPORT beside the five kinds it had, once however often the migration runs (a kind another migration added is kept); an income report row has no format or export; a bogus kind is refused; the log stays append-only',
-        coalesce(msg19 LIKE 'constraints 1 ck_enquiry_access_kind kinds DETAIL,EXPORT,INCOME_REPORT,OUTSTANDING,QUERY,SUMMARY | logged INCOME_REPORT/-/- | bogus 23514:%'
+        coalesce(msg19 LIKE 'live true | constraints 1 ck_enquiry_access_kind kinds DETAIL,EXPORT,INCOME_REPORT,OUTSTANDING,QUERY,SUMMARY | logged INCOME_REPORT/-/- | bogus 23514:%'
                  AND msg19 LIKE '% | export without an id 23514:%' AND msg19 LIKE '% | update %:%' AND msg19 NOT LIKE '% | update OK%' AND msg19 NOT LIKE '% | delete OK%' AND msg19 LIKE '% | kept true', false), msg19);
     PERFORM pg_temp.assert('V815 (P22): the income report''s statements are registered on the statement list (the report, its lines, the refunds and credits apart)',
         coalesce(msg22 = 'finance.income_apart, finance.income_lines, finance.income_report', false), msg22);
@@ -58886,7 +58903,7 @@ BEGIN
     END;
 
     PERFORM pg_temp.assert('V815 (P4): the count and the amount are money received, once a payment reference — the enquiry''s own total; pending, expired, superseded, reversed, carried and wallet rows, the gateway test, and a fee the old wallet wholly covers are in neither',
-        coalesce(msg ->> 'p4' = 'report 27/368586 | base 27/368586 | summary 368586', false), msg ->> 'p4');
+        coalesce(msg ->> 'p4' = 'report 29/380586 | base 29/380586 | summary 380586', false), msg ->> 'p4');
     PERFORM pg_temp.assert('V815 (P5): refunds are taken over the received rows only, each capped at its payment, none against a reversed payment, and equal the enquiry''s net refunded (a refund of a fee the old wallet wholly covers included)',
         coalesce(msg ->> 'p5' = 'all 23000 | summary 23000 | capped 5000 | transcripts 7000 | school fees 11000', false), msg ->> 'p5');
     PERFORM pg_temp.assert('V815 (P6): a reversal sits beside the gross — a Bursary reversal of an applicant''s fee and a PAYDirect reversal of the payment''s own settlement are reversed, one the Bursary found stands (a decision or, before decisions were recorded, its words) is not, and a reversal of a second payment or of an unconfirmed reference reverses nothing; no reversed amount is in the lines',
@@ -58896,7 +58913,7 @@ BEGIN
     PERFORM pg_temp.assert('V815 (P8): one line for one item — the old portal''s "acceptance letter" and the portal''s acceptance fee are one, two descriptions that differ by a Pay Point code or a semester are one, the makeup of a fee is a line of its own',
         coalesce(msg ->> 'p8' = 'ACCEPTANCE LETTER=2/20000/ACCEPTANCE+OTHER ; OUTSTANDING FEES=2/5000/OTHER ; OUTSTANDING FEES MAKEUP=1/1500/OTHER ; SCHOOL FEES=5/295000/SCHOOL_FEES', false), msg ->> 'p8');
     PERFORM pg_temp.assert('V815 (P9): the lines, the months, the quarters, the faculties (the payer whose faculty is not known in a bucket of its own), the departments, the programmes and the sessions each add to the grand total — count, amount, refunds, reversals, wallet and carried',
-        coalesce(msg ->> 'p9' = 'DEPARTMENT true | FACULTY true | ITEM true | MONTH true | PROGRAMME true | QUARTER true | SESSION true | blank faculty 1500', false), msg ->> 'p9');
+        coalesce(msg ->> 'p9' = 'DEPARTMENT true | FACULTY true | ITEM true | MONTH true | PROGRAMME true | QUARTER true | SESSION true | blank faculty 6500', false), msg ->> 'p9');
     PERFORM pg_temp.assert('V815 (P10): a day is a Lagos day — a payment at midnight of the first day and one a microsecond before the last midnight are in, one a microsecond before the first day and one at the next midnight are out; the pushed-down window and the enquiry''s own test give the same rows',
         coalesce(msg ->> 'p10' = 'B1,B2,B5 | no key B1,B2,B5 | received B1,B2,B5 | report 3/38', false), msg ->> 'p10');
     PERFORM pg_temp.assert('V815 (P11): with received or paid the date window pushed into the confirmation indexes changes no row (every filter of a battery, the boundary days included), with the keys absent the rows and the cards are those of the function without V815''s fragments, and the report''s own argument is read once (the plan names the confirmation index and calls no filter parser)',
@@ -58905,9 +58922,9 @@ BEGIN
     PERFORM pg_temp.assert('V815 (P12): a fee the Bursary reversed is dated by the confirmation that was reversed — in the paid set and in the reversals on that day, in neither on any other',
         coalesce(msg ->> 'p12' = 'in 1 reversed 1/2000 | after 0 reversed 1/3000 | before 0 reversed 1/9000', false), msg ->> 'p12');
     PERFORM pg_temp.assert('V815 (P13): the line a Bursar opens is reconciled to the naira — for every line the enquiry lists as many payments as the line counts, totalling the line''s amount (the part of an old-wallet fee received for the fee that was part covered), page by page, and an unknown line lists nothing',
-        coalesce(msg ->> 'p13' = 'lines 13 wrong [] | paged 5/5 | part-covered fee 15000/10000 total 5000 | unknown item 0', false), msg ->> 'p13');
+        coalesce(msg ->> 'p13' = 'lines 15 wrong [] | paged 5/5 | part-covered fee 15000/10000 total 5000 | unknown item 0', false), msg ->> 'p13');
     PERFORM pg_temp.assert('V815 (P14): the received key holds the rows that brought in money and no others (nothing pending, expired, superseded, reversed or wholly covered by the old wallet); without it those rows are there',
-        coalesce(msg ->> 'p14' = 'received kept 27/27 | open EXPIRED,PENDING,SUPERSEDED | with the key 0', false), msg ->> 'p14');
+        coalesce(msg ->> 'p14' = 'received kept 29/29 | open EXPIRED,PENDING,SUPERSEDED | with the key 0', false), msg ->> 'p14');
     PERFORM pg_temp.assert('V815 (P15): as of a time, a payment confirmed after it is not counted (nor its refund) and a reference made after it is not there; at its own confirmation it is',
         coalesce(msg ->> 'p15' = '5/252000/17000 | R12 0 F1 0 | R7 at its confirmation 1 a second before 0', false), msg ->> 'p15');
     PERFORM pg_temp.assert('V815 (P2): a payment category is named by its report name, else its label tidied; two categories with one name are one line; one added later is a line of its own in capitals with no change of code; a report name renames the line',
@@ -58917,13 +58934,13 @@ BEGIN
     PERFORM pg_temp.assert('V815 (P24): the months and quarters are Lagos ones — a payment at 23:30 on the last day of a month in Lagos is in it, one at 23:30 UTC (00:30 the next day in Lagos) is in the next, across a quarter and a year',
         coalesce(msg ->> 'p24' = '2815-10=1/17,2815-11=2/31,2815-12=3/38,2816-01=2/30 | 2815-Q4=6/86,2816-Q1=2/30', false), msg ->> 'p24');
     PERFORM pg_temp.assert('V815 (P25): a College is held to its faculties — another faculty''s payment and the payer whose faculty is not known are in no dimension of its report, and the University''s report holds them in buckets of their own',
-        coalesce(msg ->> 'p25' = 'university =1500,BAMS=317086,ED=50000 | facs BAMS=317086 | fac BAMS=317086 | facs programmes 0 | all 317086/2', false), msg ->> 'p25');
+        coalesce(msg ->> 'p25' = 'university =6500,BAMS=317086,ED=50000,SC=7000 | facs BAMS=317086 | fac BAMS=317086 | facs programmes 0 | all 317086/2', false), msg ->> 'p25');
     PERFORM pg_temp.assert('V815 (P26): the wallet (NELFUND settlements and the covered part of an old-wallet fee) and the carried credits are shown apart, as the enquiry shows them, and are in neither the count nor the amount of a line',
         coalesce(msg ->> 'p26' = 'wallet 4/50000 carried 1/20000 | summary 50000 20000 | in the line 5/295000', false), msg ->> 'p26');
     PERFORM pg_temp.assert('V815 (P27): the old portal''s wallet is not counted twice — a fee part covered by the imported top-ups counts once with the part received, one wholly covered is in no line (its student still a payer) and in the wallet, a fee of nothing counts once, and a student''s payments add up to what was received plus the wallet',
         coalesce(msg ->> 'p27' = 'E-WALLET TOP-UP=2/14000,SCHOOL FEES=1/5000 | all 3/19000 wallet 2/14000 payers 1 | paid 33000 | only a covered fee n 0 amount 0 wallet 1/6000 payers 1 in no line 0 | nothing owed n 1 amount 0', false), msg ->> 'p27');
     PERFORM pg_temp.assert('V815 (P28): the refunds that name no payment and the funders'' credits are the enquiry''s own cards over a battery of filters (nothing where the enquiry shows nothing), the report''s net is the enquiry''s net',
-        coalesce(msg ->> 'p28' = '3000/7000 3000/7000 3000/7000 3000/7000 3000/7000 3000/0 0/7000 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 | report 3000/7000 | net 342586 = 342586', false), msg ->> 'p28');
+        coalesce(msg ->> 'p28' = '3000/7000 3000/7000 3000/7000 3000/7000 3000/7000 3000/0 0/7000 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 | report 3000/7000 | net 354586 = 354586', false), msg ->> 'p28');
     PERFORM pg_temp.assert('V815 (P29): the enquiry opened from a line shows the line''s own cards — the refunds that name no payment and the funders'' credits, which belong to no line, are left out; without a line they are the enquiry''s own',
         coalesce(msg ->> 'p29' = '0/0/295000 | without 3000/7000 | line 295000', false), msg ->> 'p29');
     PERFORM pg_temp.assert('V815 (P30): a reference replaced by a later one is never in the report, the paid set or the received rows of the enquiry',
