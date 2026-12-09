@@ -10,12 +10,14 @@ export interface EnquiryFilters {
   faculty: string; dept: string; programme: string; level: string; cohort: string; adm: string;
   category: string; purpose: string; status: string; channel: string; gateway: string; ref: string; receipt: string; amin: string; amax: string;
   name: string; number: string; jamb: string; sex: string; sstatus: string; src: string; q: string; sort: string;
+  /** V815: the income report's drill-down — one report item, and only the payments that brought in money (carried as `1`) */
+  item: string; received: string;
 }
 
 export const FILTER_KEYS: (keyof EnquiryFilters)[] = [
   "preset", "from", "to", "session", "semester", "faculty", "dept", "programme", "level", "cohort", "adm",
   "category", "purpose", "status", "channel", "gateway", "ref", "receipt", "amin", "amax",
-  "name", "number", "jamb", "sex", "sstatus", "src", "q", "sort",
+  "name", "number", "jamb", "sex", "sstatus", "src", "q", "sort", "item", "received",
 ];
 
 export const EMPTY_FILTERS: EnquiryFilters = Object.fromEntries(FILTER_KEYS.map((k) => [k, ""])) as unknown as EnquiryFilters;
@@ -29,6 +31,7 @@ export function readFilters(p: Record<string, string | string[] | undefined>): E
     // a list of codes is kept whole, up to the API's own cap (a cut mid-code would read another category or be refused)
     f[k] = k === "category" || k === "status"
       ? s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 60).join(",")
+      : k === "received" ? (/^(1|true)$/i.test(s.trim()) ? "1" : "")   // V815: a flag, written as 1
       : s.trim().slice(0, 120);
   }
   return f;
@@ -211,9 +214,11 @@ export function appliedLines(applied: Record<string, unknown>, names: { facultie
   const out: [string, string][] = [];
   const s = (k: string) => (applied[k] == null || applied[k] === "" ? null : applied[k]);
   const list = (k: string) => (Array.isArray(applied[k]) ? (applied[k] as unknown[]).map(String) : []);
-  if (applied.college) out.push(["Scope", `College: ${list("facs").map((c) => names.faculties?.[c] ?? c).join(", ") || "none"}`]);
+  // V815: a Faculty Financial Controller's scope is the faculty (the API forces it), never "The University"
+  if (applied.facultyBound) out.push(["Scope", names.faculties?.[String(s("fac") ?? "")] ?? String(s("fac") ?? "none")]);
+  else if (applied.college) out.push(["Scope", `College: ${list("facs").map((c) => names.faculties?.[c] ?? c).join(", ") || "none"}`]);
   else out.push(["Scope", "The University"]);
-  if (s("fac")) out.push(["Faculty", names.faculties?.[String(s("fac"))] ?? String(s("fac"))]);
+  if (s("fac") && !applied.facultyBound) out.push(["Faculty", names.faculties?.[String(s("fac"))] ?? String(s("fac"))]);
   if (s("dept")) out.push(["Department", names.departments?.[String(s("dept"))] ?? String(s("dept"))]);
   if (s("prog")) out.push(["Programme", names.programmes?.[String(s("prog"))] ?? String(s("prog"))]);
   if (s("session")) out.push(["Session", `${String(s("session"))}${applied.sessionDefaulted ? " (the University's current session)" : ""}`]);
@@ -237,7 +242,60 @@ export function appliedLines(applied: Record<string, unknown>, names: { facultie
   if (s("sstatus")) out.push(["Student status", String(s("sstatus"))]);
   if (s("src")) out.push(["Payer", String(s("src"))]);
   if (s("q")) out.push(["Search", String(s("q"))]);
+  // V815: the income report's drill-down
+  if (s("item")) out.push(["Payment item", String(s("item"))]);
+  if (applied.received === true || applied.received === "true" || applied.received === 1 || applied.received === "1") {
+    out.push(["Money received only", "Yes: payments that brought in money (the old portal's wallet cover taken out)"]);
+  }
   return out;
+}
+
+/** V815: one faculty, department or programme of the register (the options lists) */
+export interface EnquiryCode { code: string; name: string; faculty_code?: string; dept_code?: string }
+
+/** V815: what the acting office reads — the University, the College's faculties, or one faculty; the words come from the API */
+export interface EnquiryScope {
+  kind: "UNIVERSITY" | "COLLEGE" | "FACULTY"; label: string; faculties?: string[]; faculty?: { code: string; name: string } | null;
+  categoriesAssigned?: string[] | null; unresolved?: boolean;
+}
+
+/** V811/V815: the options of the enquiry screens (the API's /finance/enquiry/options). The scope, the office and the Outstanding page's
+ *  categories are V815's; a response without them reads as before. */
+export interface EnquiryOptions {
+  college: boolean; collegeFaculties: string[]; currentSession: string | null; sessions: string[];
+  faculties: EnquiryCode[]; departments: EnquiryCode[]; programmes: EnquiryCode[];
+  cohorts: { id: string; code: string; name: string; programme_code: string; status: string; entry_session: string; level: number }[];
+  categories: { code: string; label: string; purpose: string | null; revenue: boolean; obligation: boolean; item?: string }[];
+  purposes: { code: string; label: string }[]; statuses: string[]; sources: string[]; channels: string[]; gateways: string[];
+  studentStatuses: string[]; levels: number[];
+  scope?: EnquiryScope; office?: string; officeLabel?: string; outstandingCategories?: string[];
+}
+
+/** V815: the scope of the screen in words — the office's own (a faculty's name, the College's faculties, the University) */
+export function scopeWords(o: Pick<EnquiryOptions, "college" | "collegeFaculties" | "faculties" | "scope">): string {
+  if (o.scope?.label) return o.scope.label;
+  const name = (c: string) => o.faculties.find((x) => x.code === c)?.name ?? c;
+  return o.college ? `The College: ${o.collegeFaculties.map(name).join(", ")}` : "The University";
+}
+
+/** V815: the title of the enquiry's opening notice, by what the office reads */
+export function scopeTitle(o: Pick<EnquiryOptions, "college" | "scope">): string {
+  if (o.scope?.kind === "FACULTY") return `Held to ${o.scope.label}`;
+  return o.college || o.scope?.kind === "COLLEGE" ? "Held to the College's faculties" : "Every payment of the University";
+}
+
+/** V815: the line under a row's Amount when part of it was the old portal's wallet and so was not received; null when none */
+export function walletCoveredWords(r: { wallet_covered?: string | number | null }): string | null {
+  const v = Number(r.wallet_covered ?? 0);
+  if (!(v > 0)) return null;
+  return `of which ₦${v.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} from the wallet, not received`;
+}
+
+/** V815: the report's instant carried by a drill-down, as the address holds it (an ISO time, nothing else) */
+export function readAsOf(p: Record<string, string | string[] | undefined>): string | null {
+  const v = p.asOf;
+  const s = (typeof v === "string" ? v : Array.isArray(v) ? v[0] ?? "" : "").trim();
+  return /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/.test(s) && s.length <= 40 ? s : null;
 }
 
 /** a naira amount for a heading line */
