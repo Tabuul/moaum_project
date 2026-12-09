@@ -58816,7 +58816,7 @@ BEGIN
         END LOOP;
         -- the plan of the report's own call (the argument its definition builds, read from the definition): the confirmation index, and no per-row call of the filter parser
         PERFORM set_config('enable_seqscan', 'off', true);
-        arg := substring(replace(pg_get_functiondef('finance.income_report(jsonb,timestamptz,text[])'::regprocedure), E'\r', '') from 'finance\.enquiry_base\((.*?), p_as_of, false\)');
+        arg := substring(replace(pg_get_functiondef('finance.income_report(jsonb,timestamptz,text[])'::regprocedure), E'\r', '') from 'finance\.enquiry_base\((.*?), p_as_of[^,]*, false\)');
         pl := regexp_replace(replace(substring(d from '\$function\$(.*)\$function\$'), E'\r', ''), '\mp_f\M', '(' || regexp_replace(arg, '\mp_f\M', quote_literal('{"from": "2815-10-12", "to": "2815-10-12"}') || '::jsonb', 'g') || ')', 'g');
         pl := regexp_replace(regexp_replace(pl, '\mp_as_of\M', 'timestamptz ''2900-01-01 00:00:00+01''', 'g'), '\mp_level\M', 'false', 'g');
         EXECUTE 'EXPLAIN (FORMAT JSON) ' || pl INTO t;
