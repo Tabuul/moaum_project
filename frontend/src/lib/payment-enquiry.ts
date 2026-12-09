@@ -271,6 +271,12 @@ export interface EnquiryOptions {
   scope?: EnquiryScope; office?: string; officeLabel?: string; outstandingCategories?: string[];
 }
 
+/** V815: the category the Outstanding page opens when none is asked for — the first obligation category the office may read (the API's
+ *  list), school fees when the API says nothing */
+export function defaultCategory(o: Pick<EnquiryOptions, "outstandingCategories">): string {
+  return o.outstandingCategories?.[0] ?? "SCHOOL_FEES";
+}
+
 /** V815: the scope of the screen in words — the office's own (a faculty's name, the College's faculties, the University) */
 export function scopeWords(o: Pick<EnquiryOptions, "college" | "collegeFaculties" | "faculties" | "scope">): string {
   if (o.scope?.label) return o.scope.label;

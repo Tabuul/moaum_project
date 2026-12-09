@@ -1,8 +1,8 @@
 import { api } from "@/lib/api";
 import { Shell, type Me } from "@/components/proto/Shell";
 import { ProblemNotice } from "@/components/ProblemNotice";
-import type { EnquiryOptions } from "@/lib/payment-enquiry";
-import { Outstanding, OUT_KEYS, defaultCategory, type OutstandingView } from "./Outstanding";
+import { defaultCategory, type EnquiryOptions } from "@/lib/payment-enquiry";
+import { Outstanding, OUT_KEYS, type OutstandingView } from "./Outstanding";
 
 export const dynamic = "force-dynamic";
 

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EMPTY_FILTERS, EXPORT_HEADERS, OWED_ORDER, OWED_WORDS, STATUS_WORDS, apiQuery, appliedLines, applyPreset, cursorOf, drill, exportCells, exportRefusal,
-  FILTER_KEYS, gatewayWord, monthRange, outstandingHref, owedWord, pageHref, payerName, readAsOf, readFilters, receivedTotal, rowsSummary, scopeTitle, scopeWords, statusWord, summaryLines,
+  FILTER_KEYS, defaultCategory, gatewayWord, monthRange, outstandingHref, owedWord, pageHref, payerName, readAsOf, readFilters, receivedTotal, rowsSummary, scopeTitle, scopeWords, statusWord, summaryLines,
   walletCoveredWords, withFilters, type EnquiryRow } from "./payment-enquiry.ts";
 
 /** an invented row: a College student's school fees, part refunded */
@@ -217,4 +217,10 @@ test("V815: the scope words and the opening notice follow the office, the amount
   assert.equal(walletCoveredWords({ wallet_covered: "10000.00" }), "of which ₦10,000.00 from the wallet, not received");
   assert.equal(walletCoveredWords({ wallet_covered: "0.00" }), null);
   assert.equal(walletCoveredWords({}), null);
+});
+
+test("V815: the Outstanding page opens on the first obligation category the office may read, school fees when the API names none", () => {
+  assert.equal(defaultCategory({ outstandingCategories: ["GST", "SIWES"] }), "GST");
+  assert.equal(defaultCategory({ outstandingCategories: [] }), "SCHOOL_FEES");
+  assert.equal(defaultCategory({}), "SCHOOL_FEES");
 });

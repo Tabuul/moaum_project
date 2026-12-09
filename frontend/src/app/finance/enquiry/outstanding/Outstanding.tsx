@@ -16,7 +16,7 @@ import { useQueryNav } from "@/lib/query-nav";
 import type { Problem } from "@/lib/api";
 import { ProblemNotice } from "@/components/ProblemNotice";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
-import { OWED_ORDER, OWED_WORDS, appliedLines, lagosDateTime, naira, owedWord, scopeWords, type EnquiryOptions } from "@/lib/payment-enquiry";
+import { OWED_ORDER, OWED_WORDS, appliedLines, lagosDateTime, defaultCategory, naira, owedWord, scopeWords, type EnquiryOptions } from "@/lib/payment-enquiry";
 
 export const OUT_KEYS = ["category", "session", "semester", "faculty", "dept", "programme", "level", "cohort", "adm", "sex", "sstatus", "q", "state", "page"] as const;
 
@@ -47,11 +47,6 @@ const KIND: Record<string, "ok" | "warn" | "bad" | "grey" | "info"> = { PAID: "o
 const HEADERS = ["Name", "Matric / number", "Faculty", "Department", "Programme", "Level", "Session read", "Expected (NGN)", "Paid (NGN)", "Balance (NGN)", "Status", "Pending reference"];
 const cells = (r: OwedRow): (string | number | null)[] => [[r.surname, r.other_names].filter(Boolean).join(", "), r.number ?? "", r.faculty ?? "", r.department ?? "", r.programme ?? "",
   r.level ?? "", r.session ?? "", Number(r.expected), Number(r.paid), Number(r.balance), owedWord(r.status) + (r.pending && r.status !== "PENDING" ? " (pending)" : ""), r.open_reference ?? ""];
-
-/** the category opened when none is asked for: the first obligation category the office may read (V815), school fees when the API says nothing */
-export function defaultCategory(o: Pick<EnquiryOptions, "outstandingCategories">): string {
-  return o.outstandingCategories?.[0] ?? "SCHOOL_FEES";
-}
 
 /** `d` is null when the read was refused (a category the office may not read, a scope no faculty resolves): the controls stay, with the
  *  reason above them, so the person can choose another category */

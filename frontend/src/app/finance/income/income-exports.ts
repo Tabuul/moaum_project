@@ -1,6 +1,8 @@
+"use client";
+
 /**
- * V815: what a press of Preview, Print, Export PDF, Export Excel or Download Consolidated does. A plain module, not exported from the
- * client component: a server page may not call what a "use client" file exports (lib/server-client-imports.test.ts).
+ * V815: what a press of Preview, Print, Export PDF, Export Excel or Download Consolidated does. A client module of its own (it notifies), used only by
+ * the report's client component: no server page imports it (lib/server-client-imports.test.ts).
  *
  * The order is the same for every file or print: (1) the window a print or preview goes into is opened AT THE CLICK, before any request,
  * so the browser lets it open; a blocked window stops the action before anything is asked of the server; (2) the server is told, and
