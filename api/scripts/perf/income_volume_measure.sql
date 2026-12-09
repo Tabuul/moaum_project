@@ -102,14 +102,20 @@ BEGIN
   EXECUTE d;
 END $$;
 \set cur '''{"session":"2026/2027"}'''
-\echo '-- enquiry_summary, V815 (3 times)'
+-- V813's own summary (University-wide, nothing named) reads the refunds that name no payment with an IN subselect that PostgreSQL plans as a
+-- nested loop: on this volume it does not finish in a minute, with or without V815. Each statement below is held to 60 seconds and an
+-- error does not stop the script (a savepoint is taken around each).
+\set ON_ERROR_STOP off
+\set ON_ERROR_ROLLBACK on
+SET statement_timeout = '60s';
+\echo '-- enquiry_summary, V815 (one run, 60 s at most)'
 SELECT count(*) FROM finance.enquiry_summary(:cur::jsonb, now());
-SELECT count(*) FROM finance.enquiry_summary(:cur::jsonb, now());
-SELECT count(*) FROM finance.enquiry_summary(:cur::jsonb, now());
-\echo '-- enquiry_summary, without V815 (3 times)'
+\echo '-- enquiry_summary, without V815 (one run, 60 s at most)'
 SELECT count(*) FROM pg_temp.enquiry_summary_pre815(:cur::jsonb, now());
-SELECT count(*) FROM pg_temp.enquiry_summary_pre815(:cur::jsonb, now());
-SELECT count(*) FROM pg_temp.enquiry_summary_pre815(:cur::jsonb, now());
+\echo '-- enquiry_summary, V815, a College (facs): the students in scope are few'
+SELECT count(*) FROM finance.enquiry_summary((:cur)::jsonb || jsonb_build_object('facs', jsonb_build_array((SELECT f.code FROM ref.faculty f WHERE f.college_code IS NOT NULL ORDER BY f.code LIMIT 1))), now());
+SET statement_timeout = 0;
+\set ON_ERROR_STOP 1
 \echo '-- enquiry_rows first page, V815 (3 times)'
 SELECT count(*) FROM finance.enquiry_rows(:cur::jsonb, now(), 'date_desc', NULL, NULL, 50, true);
 SELECT count(*) FROM finance.enquiry_rows(:cur::jsonb, now(), 'date_desc', NULL, NULL, 50, true);
