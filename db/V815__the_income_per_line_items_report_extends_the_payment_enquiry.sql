@@ -281,7 +281,9 @@ COMMENT ON FUNCTION finance.enquiry_summary(jsonb, timestamptz) IS
 
 -- ── 5 · the report: what is apart, the single pass and its wrapper ──────────────────────────────────────────────────────────────────
 /* refunds that name no payment and the funders' credits (V813's own readings, copied from enquiry_summary and held equal to it by
-   check.sql): shown apart on the report's cards, in no line */
+   check.sql): shown apart on the report's cards, in no line. The students in scope are handed to the two readings as one array
+   (= ANY (ARRAY(...))): V813's text, "IN (SELECT ...)", is planned as a nested loop that reads the whole refund table once for each
+   student in scope (sixty thousand students and fifteen thousand refunds: minutes), because the planner takes the scope to be one row */
 CREATE OR REPLACE FUNCTION finance.income_apart(p_f jsonb, p_as_of timestamptz)
 RETURNS TABLE(untied numeric, funders numeric)
 LANGUAGE sql STABLE
@@ -303,7 +305,7 @@ AS $fn$
                     AND ((qf.f).jamb IS NULL OR upper(btrim(s.jamb_reg_no)) = (qf.f).jamb)
                     AND ((qf.f).name IS NULL OR concat_ws(' ', s.surname, s.other_names) ILIKE '%' || (qf.f).name || '%' OR concat_ws(' ', s.other_names, s.surname) ILIKE '%' || (qf.f).name || '%')),
     ut AS (SELECT coalesce(sum(rf.amount), 0) AS amount FROM finance.refund rf CROSS JOIN qf
-            WHERE rf.state = 'PAID' AND rf.source_reference IS NULL AND rf.student_id IN (SELECT scope_st.id FROM scope_st)
+            WHERE rf.state = 'PAID' AND rf.source_reference IS NULL AND rf.student_id = ANY (ARRAY(SELECT scope_st.id FROM scope_st))
               AND coalesce(rf.paid_at, rf.approved_at, rf.proposed_at) <= p_as_of
               AND ((qf.f).d_from IS NULL OR coalesce(rf.paid_on, (rf.paid_at AT TIME ZONE 'Africa/Lagos')::date) >= (qf.f).d_from)
               AND ((qf.f).d_to IS NULL OR coalesce(rf.paid_on, (rf.paid_at AT TIME ZONE 'Africa/Lagos')::date) <= (qf.f).d_to)
@@ -311,7 +313,7 @@ AS $fn$
                                                         AND coalesce(rf.paid_on, (rf.paid_at AT TIME ZONE 'Africa/Lagos')::date) BETWEEN a.starts_on AND a.ends_on))),
     fu AS (SELECT coalesce(sum(we.amount), 0) AS amount FROM finance.wallet_entry we
              JOIN finance.funding_source fs ON fs.code = we.source_code AND fs.nature IN ('LOAN', 'GRANT') CROSS JOIN qf
-            WHERE we.kind = 'CREDIT' AND we.student_id IN (SELECT scope_st.id FROM scope_st) AND we.at <= p_as_of
+            WHERE we.kind = 'CREDIT' AND we.student_id = ANY (ARRAY(SELECT scope_st.id FROM scope_st)) AND we.at <= p_as_of
               AND ((qf.f).session IS NULL OR we.session = (qf.f).session)
               AND ((qf.f).d_from IS NULL OR (we.at AT TIME ZONE 'Africa/Lagos')::date >= (qf.f).d_from)
               AND ((qf.f).d_to IS NULL OR (we.at AT TIME ZONE 'Africa/Lagos')::date <= (qf.f).d_to))
