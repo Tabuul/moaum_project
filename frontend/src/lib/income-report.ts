@@ -395,3 +395,15 @@ export function isTakenOut(filtersJson: string | null): boolean {
 export function containsPayPointCode(text: string): boolean {
   return /(^|[^A-Za-z0-9])S\d{3}([^A-Za-z0-9]|$)/.test(text);
 }
+
+/** why the Preview, Print, PDF and Excel buttons are off, in words the page shows beside them (and the buttons name by aria-describedby);
+ *  reason null when they are on. A changed control comes first: the figures on show are not the ones the controls describe. */
+export function fileButtonsState(s: { hasReport: boolean; dirty: boolean; reconciled: boolean; items: number; scopeUnresolved?: boolean }):
+  { reason: string | null; role: "status" | "alert" | null } {
+  if (s.scopeUnresolved) return { reason: "No figure can be shown for your office until its grant names a faculty on the register.", role: "alert" };
+  if (!s.hasReport) return { reason: "Correct the period or the filters and generate the report; nothing can be printed or exported until it is read.", role: "status" };
+  if (s.dirty) return { reason: "Generate the report to apply your changes", role: "status" };
+  if (!s.reconciled) return { reason: "NOT FOR ISSUE: the figures do not reconcile, so nothing can be printed or exported.", role: "alert" };
+  if (s.items === 0) return { reason: "No payment was received in this period for these filters, so there is nothing to print or export.", role: "status" };
+  return { reason: null, role: null };
+}

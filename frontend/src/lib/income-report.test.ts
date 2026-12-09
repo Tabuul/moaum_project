@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  PERIOD_FALLBACK, TABLE_HEADERS, accessActionWords, chartPick, containsPayPointCode, daysInclusive, drillHref, formatAmount, formatCount, formatNaira, incomeApiQuery,
+  PERIOD_FALLBACK, TABLE_HEADERS, accessActionWords, fileButtonsState, chartPick, containsPayPointCode, daysInclusive, drillHref, formatAmount, formatCount, formatNaira, incomeApiQuery,
   incomeHeading, incomeHref, isDirty, isTakenOut, kobo, lastN, monthRange, parameterLines, percentWords, quarterRange, readIncomeQuery, reconciles, reconcilesConsolidated,
   reportFilters, scopeProblem, seriesPoints, signedNaira, tableRows, withIncomeQuery, type IncomeQuery,
 } from "./income-report.ts";
@@ -288,4 +288,15 @@ test("the presets are the API's, in order, with what each needs", () => {
   assert.equal(PERIOD_FALLBACK.find((p) => p.key === "custom")?.needs, "range");
   assert.equal(PERIOD_FALLBACK.find((p) => p.key === "q4")?.label, "Fourth quarter");
   assert.ok(PERIOD_FALLBACK.every((p) => !containsPayPointCode(p.label)));
+});
+
+test("the file buttons say why they are off: a changed control first, then figures that do not reconcile, then nothing to print", () => {
+  const on = { hasReport: true, dirty: false, reconciled: true, items: 3 };
+  assert.deepEqual(fileButtonsState(on), { reason: null, role: null });
+  assert.deepEqual(fileButtonsState({ ...on, dirty: true, reconciled: false }), { reason: "Generate the report to apply your changes", role: "status" });
+  assert.equal(fileButtonsState({ ...on, reconciled: false }).role, "alert");
+  assert.match(fileButtonsState({ ...on, reconciled: false }).reason ?? "", /NOT FOR ISSUE/);
+  assert.match(fileButtonsState({ ...on, items: 0 }).reason ?? "", /nothing to print or export/);
+  assert.equal(fileButtonsState({ ...on, hasReport: false }).role, "status");
+  assert.equal(fileButtonsState({ ...on, scopeUnresolved: true }).role, "alert");
 });
