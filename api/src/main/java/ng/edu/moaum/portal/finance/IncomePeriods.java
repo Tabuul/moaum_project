@@ -190,7 +190,7 @@ public final class IncomePeriods {
     }
 
     private static int checkedYear(int y) {
-        if (y < 1900 || y > 2200) throw bad("That year is not one the report reads.");
+        if (y < 1900 || y > 9999) throw bad("That year is not one the report reads.");
         return y;
     }
 
