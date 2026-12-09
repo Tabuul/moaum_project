@@ -880,6 +880,52 @@ on your wallet: pay this session on your Fees page", and the refund panel's reas
 refunded until it is paid (by the wallet where your own money may pay it, otherwise on your Fees page)." with "Nothing on your wallet
 may pay it: pay it on your Fees page." beside it.
 
+### 2.16 Worked example: the payment enquiry and the income per line item report (V811, V813, V815)
+
+The payment enquiry (`/api/v1/finance/enquiry`, V811; `docs/payment-enquiry.md`) and the income report (`/api/v1/finance/income`, V815;
+`docs/income-report.md`) are read-only. Both are pinned to the **acting** office: the request is refused (403) unless the office it acts as
+(`X-Active-Office`, else the token's first office) is `bursar`, `studentaccounts`, `financecontroller`, `facultyfinance`, `audit` or
+`deputyaudit`; `super`, `ict` and `admin` are not readers (V815). Every scope is forced by the API from the acting office — the College's
+faculties for `financecontroller` (`SCOPE_COLLEGE`, 422), the grant's faculty for `facultyfinance` (`SCOPE_FACULTY`, 422), the assigned
+categories for a `studentaccounts` officer the Bursar has restricted (`SCOPE_CATEGORY`, 422) — and a parameter that names another scope is
+refused or never read.
+
+| # | Call | Offices | What it answers |
+|---|---|---|---|
+| E1 | `GET /api/v1/finance/enquiry/options` | the six readers | the filter choices held to the scope; V815 adds `scope {kind: UNIVERSITY\|COLLEGE\|FACULTY, label, faculties, faculty, categoriesAssigned, unresolved}`, `office`, `officeLabel`, `outstandingCategories` and, on each category, `item` (its report name) |
+| E2 | `GET /api/v1/finance/enquiry/payments` | the six readers | a page of payments with `matchCount` and `matchTotal` on the first page, `next`, `asOf`, `queryId`, `applied`. V815 adds the filters `item` (a report line, upper case, at most 120 characters) and `received` (`1`/`true`: the payments that brought in money, more than the old wallet covers) |
+| E3 | `GET /api/v1/finance/enquiry/summary` | the six readers | the cards and breakdowns; with an `item`, the refunds that name no payment and the funders' credits are not shown (they belong to no item) |
+| E4 | `GET /api/v1/finance/enquiry/payments/{reference}` | the six readers | one payment; 403 outside the scope (V815: and for a payment of a category an officer is not assigned), 404 for an unknown reference |
+| E5 | `GET /api/v1/finance/enquiry/outstanding` | the six readers | what is owed by category; 422 `SCOPE_CATEGORY` for a category outside an officer's set |
+| E6 | `GET /api/v1/audit/enquiry-access` | `audit`, `deputyaudit`, `super` acting as that office | the access log; `kinds` gains `INCOME_REPORT`; acting as `super` the rows' filters lose `name`, `number`, `jamb`, `q`, `ref`, `receipt` |
+| I1 | `GET /api/v1/finance/income/options` | the six readers | E1's choices plus `statuses` (SUCCESSFUL, PART_REFUNDED, REFUNDED), `periods [{key, label, needs}]`, `sessionDates [{name, startsOn, endsOn, state}]`, `currentSession`, `today` (Lagos), `year`, `canConfigure {labels, grants}`; the categories include inactive ones, marked `active: false` |
+| I2 | `GET /api/v1/finance/income/report` | the six readers | the report (below) |
+| I3 | `GET /api/v1/finance/income/consolidated` | the six readers | the same header, `overall`, `scopeKind` (FACULTY for a University office, DEPARTMENT for a College or faculty office, PROGRAMME when a department is chosen), `scopes [{code, name, items, total}]`, `reconciliation`; written to the log as `EXPORT_CONSOLIDATED`; more than 60 scopes: 422 `INCOME_CONSOLIDATED_TOO_WIDE` |
+| I4 | `POST /api/v1/finance/income/audit` `{accessId, action}` | the six readers | `{logged: true, accessId}`: copies the caller's own `GENERATE` row of the last 24 hours with `action` PRINT, EXPORT_XLSX or EXPORT_PDF; nothing else of the body is read; 422 `INCOME_AUDIT_ACTION`, `INCOME_AUDIT_UNKNOWN` |
+| I5 | `GET /api/v1/finance/income/settings` | `bursar`, `ict`, `admin`, `super` | `{labels [{code, label, reportLabel, effective, active, revenue, ord}], officers [{personId, name, staffNumber, categories}] (the Bursar only), categories [{code, label}], canGrant}` |
+| I6 | `PUT /api/v1/finance/income/report-labels/{code}` `{reportLabel, reason}` | `bursar`, `ict`, `admin`, `super` | `{code, effective}`; 422 `REPORT_LABEL_INVALID`, `_REASON`, `_CATEGORY`, `_COLLISION` (the Bursar alone may give two categories one name); 403 `REPORT_LABEL_OFFICE` |
+| I7 | `PUT /api/v1/finance/income/officers/{personId}/categories` `{categories, reason, clear}` | `bursar` | `{personId, categories}`; an empty set for an officer who holds some needs `clear: true` (422 `REPORT_GRANT_CLEAR_CONFIRM`); 422 `REPORT_GRANT_CATEGORY`, `_REASON`, `_PERSON`; 403 for any other office |
+
+The request of I2 and I3: `period` (default `this_month`; `today`, `yesterday`, `this_week`, `previous_week`, `this_month`, `previous_month`,
+`this_quarter`, `previous_quarter`, `q1`..`q4`, `h1`, `h2`, `this_year`, `previous_year`, `year`, `this_session`, `previous_session`, `session`,
+`custom`), `year`, `periodSession`, `from`, `to` (read when `period=custom`), `compare` (`1`), `series` (`1`/`0`; by default the series are left out
+for a window over 400 days), `asOf`, and the enquiry's filters `faculty`, `dept`, `programme`, `session`, `semester`, `level`, `cohort`, `adm`,
+`category`, `purpose`, `status` (SUCCESSFUL, PART_REFUNDED, REFUNDED only: 422 `INCOME_STATUS`), `channel`, `gateway`, `amin`, `amax`, `sex`,
+`sstatus`, `src`. The search terms `ref`, `receipt`, `name`, `number`, `jamb`, `q`, `sort` and the keys `item` and `received` are dropped. Refusals
+of the period: 422 `INCOME_PERIOD` (an unknown key, a missing or malformed year, date or session, `to` before `from`, over 3,660 days),
+`INCOME_PERIOD_FUTURE` (a period that has not begun), `INCOME_SESSION_UNKNOWN`.
+
+The answer of I2: `{title, generatedAt, generatedBy, office, officeLabel, asOf, accessId, period {key, label, from, to, partial, session,
+startsBeforeSession}, scope {kind, label, categoriesAssigned, unresolved}, filters [[label, value]], items [{sn, item, count, amount, refunds,
+reversals, reversalCount, categories}], total {count, amount}, cards {transactions, gross, refunds, unsourcedRefunds, reversals, net, categories,
+studentsPaid, applicantsPaid}, apart {wallet {count, amount}, carried {count, amount}, funders {amount}, otherLines [...], unattributed {count,
+amount}}, series {month, quarter, faculty, department, programme, session} (or `series: null, seriesSkipped: true`), comparison (or null),
+reconciliation {ok, problems}, notes, applied}`. Amounts are JSON numbers with two decimals. A worked read: a Bursar asks for
+`?period=custom&from=2026-10-01&to=2026-10-31`; the answer's `title` is `INCOME PER LINE ITEMS FROM 2026-10-01 TO 2026-10-31`, `total.count` is
+the sum of the lines' `count` and `cards.gross` equals `total.amount`; the same dates with `item=<a line>&received=1&asOf=<the answer's asOf>` on
+E2 answer `matchCount` equal to that line's `count` and `matchTotal` equal to its `amount`. Each read is recorded once (`accessId`) after the
+read; a refused request records nothing.
+
 ## 3 Endpoint catalogue
 
 The tables below are the generated catalogue (`inv/generated/api-reference.md`, produced by `parse_api.py` from every `@RestController` in `api/src/main/java/ng/edu/moaum/portal`), reproduced in full and unchanged: for each endpoint the method, the path, the purpose (the handler's Javadoc or comment, else its method name), the offices named in its `@PreAuthorize` guard, and the source file and line. Groups are in the generator's order and keep its unnumbered headings. A one-paragraph description drawn from the audit dossiers opens each group. Office codes are those of *04 Role and Permission Matrix* (`academic` Academic Officer, `dregistrar` Deputy Registrar (Academic Affairs), `records` Exams and Records, `ict` Director of ICT, `ictagent` ICT Support Agent, `housing` Deputy Registrar (Housing, Welfare, Passages), `services` Support Services, `pgschool` Dean of the Postgraduate School, `pgsecretary` its Secretary, `extexaminer` External Examiner, `super` Super Administrator, `admin` System Administrator). *any signed-in user* means a token with no office requirement; *public* means no token. Read the corrections of §1.12 before relying on the *Who may call* column of the `auth`, `platform`, `applicant` and `student-auth` rows, and ignore the five `ANY` rows whose path repeats itself.

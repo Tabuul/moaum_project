@@ -59,3 +59,42 @@ draft/publish/edit/archive/restore, the refusals, the edition, readings and audi
 `GET /api/v1/manual/admin[?q=&state=]` · `GET /admin/preview?office=&menu=&capabilities=` · `POST /admin/procedures` ·
 `PUT /admin/procedures/{id}` · `POST /admin/procedures/{id}/{PUBLISH|UNPUBLISH|ARCHIVE|RESTORE}` · `GET /admin/procedures/{id}/versions` ·
 `PUT /admin/order` · `POST /admin/edition` — Super Administrator, System Administrator, Director of ICT.
+
+## The income report procedures (V815)
+
+Two procedures describe the Income per line item report for the offices that read it. They use menu references only (`{menu:t/incomereport}`,
+`{menu:t/incomesettings}`), so the portal shows each office's own label for the item (*Income per Line Item*, *College Income Report*,
+*Faculty Income Report*, *Income Report Settings*); the build check (`manual.test.ts`) refuses a reference that is not on the sidebar of every
+office a procedure is bound to, so the menu entries (`menus.ts`) and the procedures must land together. The procedure rows themselves are
+seeded in a migration, not by this file: the text below is what they say.
+
+**Read the income per line item report** — category Reports; offices `bursar`, `studentaccounts`, `financecontroller`, `facultyfinance`
+(Internal Audit's offices may be bound to it too); purpose: see what the University has received, line by line, for a period.
+
+1. Open {menu:t/incomereport}.
+2. Choose the `Period` (a quarter or a half asks the year; an academic session asks the session; `Custom dates` asks `From` and `To`).
+   Tick `Compare with the previous period` to see the change.
+3. Narrow it if you need to with the filters (session means the session the payments were made *for*; faculty, department, programme, category
+   and the others). Your office has already fixed what you may read: a Faculty Financial Controller reads one faculty, the College Finance
+   Controller the College, a Students Account Officer the categories the Bursar assigned.
+4. Press `Generate Report`. After any change the buttons that print or export stay off until you press it again.
+5. Read the table: each line is a kind of payment, COUNT is the payments that brought in money and AMOUNT their money. Below it are the cards
+   and the figures behind the total: refunds, refunds that name no payment, reversals, net, and what was settled from the wallet or carried
+   (shown apart, never added). Press a line to see exactly the payments it counts.
+6. Press `Preview Report`, `Print Report`, `Export PDF` or `Export Excel` for a file; `Download Consolidated Report` for a workbook with a sheet
+   for each faculty, department or programme. Every print or export is recorded under your name before it is made.
+
+Expected result: a report headed `INCOME PER LINE ITEMS FROM <date> TO <date>` whose lines add up to the grand total; if it does not reconcile,
+the page says so and no file is made.
+
+**Name the lines of the income report and assign categories** — category Settings; offices `bursar` (and, for the names only, `ict`, `admin`,
+`super`).
+
+1. Open {menu:t/incomesettings}.
+2. In `Report names`, type the name a category carries on the report (capitals, no code), give the reason and press `Save`. A name that is
+   another category's is refused unless you are the Bursar.
+3. In `Categories for Students Account Officers`, tick the categories an officer may read, give the reason and press `Save`. No category ticked
+   means every category; to remove the last one, confirm "Remove every restriction? This officer will see all categories."
+
+Expected result: the report names the lines as you set them, and the officer's next read is held to the categories you assigned (the
+enquiry, Outstanding payments and the report only; the older finance screens still show every category).

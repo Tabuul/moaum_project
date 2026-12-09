@@ -895,6 +895,44 @@ INSERT on `finance.wallet_entry`, a credit of own money), `trg_wallet_past_fee_l
 DELETE on `finance.payment_reference`, a confirmed school-fee record). Every set-based V795 function runs with `jit = off`. New notice
 template `WALLET_PAST_FEES_APPLIED`. See `docs/wallet-pays-outstanding-fees.md`.
 
+### 2.7.1 The income per line item report (V815)
+
+V815 builds the report on the payment enquiry (V811, V813): one reader of the ledger, `finance.enquiry_base`, rolled up by
+`finance.income_report`. Everything is applied in one transaction and is re-runnable (every restatement is by anchor, counted, and a second run
+finds its marker and skips). See `docs/income-report.md`, `docs/payment-enquiry.md`.
+
+```
+finance.payment_category            + report_label text NULL (CHECK: not blank, at most 80 characters)  — the name the report gives the category
+finance.report_category_grant       id uuid PK, person_id ► iam.person, category_code ► finance.payment_category(code), granted_by, granted_at,
+                                    reason (3-300), ended_at, ended_by;  UNIQUE (person_id, category_code) WHERE ended_at IS NULL;  audited;
+                                    never deleted (a removed category is ended); written only through finance.set_report_categories
+finance.enquiry_access              kind CHECK gains INCOME_REPORT (the kinds the constraint lists are kept; a second run is a no-op);
+                                    INCOME_REPORT rows carry NULL format and export_id; filters.action: GENERATE, PRINT, EXPORT_XLSX, EXPORT_PDF,
+                                    EXPORT_CONSOLIDATED, with the totals printed and asOf
+ref.office                          + facultyfinance, 'Faculty Financial Controller', scope_kind 'faculty'   (the register holds 50 offices)
+finance.enquiry_filter (type)       + item text, received boolean, paid boolean
+```
+
+| Function | What it does |
+|---|---|
+| `finance.income_item_tidy(text)`, `income_item_clean(text)` (immutable), `income_item_label(category, report_label, category_label, raw)` (stable) | the item of a payment: a configured category by its report name (tidied: capitals, single spaces, Pay Point tokens removed, 120 characters), a category-Other row by its description cleaned (a trailing `(LEGACY)`, session and semester removed, `MAKE UP` folded to `MAKEUP`, a description holding a matriculation or application number, a long digit run, an e-mail or a telephone number dropped to UNCLASSIFIED PAYMENTS, a bare numeric code read through `finance.legacy_item_of`) |
+| `finance.set_report_label(code, label, reason)` | the Bursary's name for a category; offices bursar, ict, admin, super (`REPORT_LABEL_OFFICE`, 42501); `REPORT_LABEL_CATEGORY`, `_REASON`, `_INVALID`, `_COLLISION` (22023: another category's name, unless the acting office is the Bursar); returns the name as the report shows it |
+| `finance.set_report_categories(person, categories, reason, clear)`, `report_categories_of(person)`, `report_officers()` | the Students Account Officer's categories: the acting office must be bursar (`REPORT_GRANT_OFFICE`, 42501); a live `studentaccounts` grant (`REPORT_GRANT_PERSON`); `REPORT_GRANT_CATEGORY`, `_REASON`; an empty result from a non-empty set needs `clear` (`REPORT_GRANT_CLEAR_CONFIRM`); the set is replaced atomically, the categories no longer listed ended; a trigger (`finance.report_grant_door`, `REPORT_GRANT_DOOR`) refuses any write that did not come through the function, and a delete or truncate |
+| `finance.income_report(filters jsonb, as_of timestamptz, dims text[])` | one pass over `finance.enquiry_base((filters - 'received') \|\| '{"paid": true}'::jsonb, as_of, false)` — an immutable argument, so the filter folds at plan time and the Lagos-day window is an index condition on every source — rolled up by ALL, ITEM, MONTH, QUARTER, FACULTY, DEPARTMENT, PROGRAMME, SESSION and FACULTY_ITEM, DEPARTMENT_ITEM, PROGRAMME_ITEM (n, amount, refunded, reversed, wallet, carried, payers, applicants, categories; on ALL also the refunds that name no payment and the funders' credits) |
+| `finance.income_lines(filters, as_of)`, `finance.income_apart(filters, as_of)` | the table and cards (`income_report` ALL and ITEM); and the two figures that belong to no item, a copy of V813's own reading proved equal to `enquiry_summary`'s |
+
+**Rules.** A row is *counted* when `received AND (wallet_covered = 0 OR amount > wallet_covered)`; AMOUNT is Σ `amount - wallet_covered` of
+those rows; refunds are Σ `least(refunded, amount)` over the received rows; reversals, wallet (NELFUND wallet rows plus the covered part of
+old-portal E-Wallet fees) and carried are apart and never added. A payment is dated by the Lagos day of its confirmation.
+
+**Restated by anchor** (presence-checked, each anchor counted exactly; the fragments sit between `-- V815:` and `-- /V815` lines):
+`finance.enquiry_filter_of` (the three keys), `finance.enquiry_base` (the date pushdown on every source branch when `received` or `paid` is
+asked, and the `item` and `received`/`paid` filters; its comment replaced), `finance.enquiry_summary` (an `item` leaves out the figures that
+belong to no item), `iam.acting_faculty` and `iam.office_scope_state` (keyed by the acting office: `facultyfinance` reads only its own grant, with
+no staff-record fall-back; the three older faculty offices read exactly what they read before) and `iam.office_assignment_scope` (a faculty bound
+for `facultyfinance`; the self-grant guard `OFFICE_SELF_GRANT`, 42501: `super`, `ict` or `admin` acting, granting `bursar`, `studentaccounts`,
+`financecontroller` or `facultyfinance` to the person who is acting). `platform.statement_screen` names the three new report functions.
+
 ## 2.8 Credentials and documents
 
 ```text

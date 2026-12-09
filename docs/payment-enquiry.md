@@ -1,7 +1,8 @@
 # Payment enquiry and outstanding payments (V811)
 
 The Finance Controller of the College queries, analyses and reports every payment of the College's faculties; the Bursar, the Students
-Account Officer, Internal Audit, the Deputy Director of Audit and super do the same over the University. Two screens:
+Account Officer, Internal Audit and the Deputy Director of Audit do the same over the University, and (V815) a Faculty Financial
+Controller over the faculty its grant names. Two screens:
 
 - **Payment enquiry** (`/finance/enquiry`, menu *Finance → Payment enquiry*): every payment the filters match, the figures, the charts,
   each payment's detail, and Excel and PDF exports.
@@ -17,11 +18,18 @@ Nothing on either screen writes a payment, a reference, a refund or a reversal.
 | Office | Reads |
 |---|---|
 | Finance Controller (`financecontroller`) | The faculties of the College its grant names (scope kind `college`; the College of Health Sciences when the grant names none). The API forces the faculty set (`OfficeScope.actingCollegeFaculties`); a faculty, department, programme or MBBS cohort of another faculty is refused (`SCOPE_COLLEGE`, 422). |
-| Bursar, Students Account Officer, Internal Audit, Deputy Director of Audit, super | The University. With no session, no dates and no reference, receipt or number asked, the University's current session is read (`policy.university_current_session()`), and the screen says so. |
+| Faculty Financial Controller (`facultyfinance`, V815) | The one faculty its grant names (scope kind `faculty`; a grant with no faculty is refused when it is made). The API forces the faculty (`OfficeScope.bound`); another faculty, department or programme is refused (`SCOPE_FACULTY`, 422), as is a cohort of another faculty. A grant that names no live faculty reads nothing (the screen says so); there is no fall-back to a staff record. |
+| Bursar, Students Account Officer, Internal Audit, Deputy Director of Audit | The University. With no session, no dates and no reference, receipt or number asked, the University's current session is read (`policy.university_current_session()`), and the screen says so. A Students Account Officer to whom the Bursar has assigned categories (V815) reads those categories only, here and on Outstanding payments (`SCOPE_CATEGORY`, 422, for another; a payment's detail in another category is refused, 403). None assigned reads every category. |
 
-Every other office is refused (403). One Java class builds the filters for every endpoint (`EnquiryFilters`): the rows, the figures, the
+Every other office is refused (403). **V815: the Super Administrator is no longer a reader** (the bypass is closed: `OFFICE_super` is not in
+`PaymentEnquiryController.READERS`, and the super menu no longer lists the two screens); super keeps reading the access log, without the
+search terms of the people searched for. **The acting office decides** (V815): every endpoint refuses unless the office the request acts as
+(`X-Active-Office`, else the token's first office) is one of the reader offices (`IncomeAccess.READER_OFFICES`: bursar, studentaccounts,
+financecontroller, facultyfinance, audit, deputyaudit) — a token that carries a finance office and ICT, acting as ICT, reads nothing and is
+not bound to the College. One Java class builds the filters for every endpoint (`EnquiryFilters`): the rows, the figures, the
 outstanding enquiry, the detail, the exports and the option lists. Every response carries `applied`, the filters as the API bounded them
-(the College's faculties included); the exports print their heading from it.
+(the College's faculties, or the faculty of a Faculty Financial Controller, included); the exports print their heading from it. The
+screens word the scope from the office (`options.scope.label`: the College's faculties, the faculty's name, or the University).
 
 **A payment's detail** reads the payer's faculty first (`finance.enquiry_payer`). A College office is refused a payment of another
 faculty, of an applicant to another faculty's programme, of a JUPEB candidate or of a postgraduate applicant with no programme (any payer
@@ -71,12 +79,12 @@ portal), `MANUAL/BANK` (a hand or bank confirmation), `WALLET`, `CARRIED`. The f
 | Successful | count of confirmed rows not reversed |
 | Pending | count of pending rows |
 | Expired unpaid | count of expired rows (superseded ones left out) |
-| Refunded | Σ least(refunds paid, amount) over rows that are not reversed; V813: the refunds paid that name no source payment (an overpayment no single payment covers, V781), for the students in scope and the dates or session asked, are shown on the card apart |
+| Refunded | Σ least(refunds paid, amount) over rows that are not reversed; V813: the refunds paid that name no source payment (an overpayment no single payment covers, V781), for the students in scope and the dates or session asked, are shown on the card apart. V815: with an `item` asked for, those refunds (and the funders' credits below) are not shown — they belong to no item — so an enquiry opened from a line of the income report shows that line's own figures |
 | Reversed | Σ amount over reversed rows |
 | Students who paid | distinct students with money received; applicants who paid are counted apart |
 | Students yet to pay | only when **one** category that keeps an obligation is chosen: that category's NOT_PAID + PART_PAID payers in scope (pending apart), linked to Outstanding payments. Otherwise the card says why it cannot be counted. |
 | Settled from the wallet · carried from an earlier session | Σ amount of confirmed rows of those channels, and (V813) the covered part of the old portal's E-Wallet fees — shown, never added to received |
-| Credited by funders (V813) | Σ of the funders' credits (NELFUND, a sponsor: a funding source of nature LOAN or GRANT) into the wallets of the students in scope — the fees they settle read no money received, so the money is shown here |
+| Credited by funders (V813) | Σ of the funders' credits (NELFUND, a sponsor: a funding source of nature LOAN or GRANT) into the wallets of the students in scope — the fees they settle read no money received, so the money is shown here. V815: not shown while an `item` is asked for (see Refunded) |
 
 Every breakdown — by month (Lagos), department, programme, level, category, MBBS cohort (the cohort the student is in now,
 `college.batch_member`), status (successful and failed) and session — is worked out in the same pass (`finance.enquiry_summary`), and a
@@ -132,11 +140,14 @@ serial, the export log of V523):
 `finance.enquiry_access` (append-only; no update, delete or truncate; audit-exempt as itself the record of reads) records each use, in a
 transaction of its own after the read: the person, the office, the kind — `QUERY` (the first page of a query), `SUMMARY` (its figures),
 `OUTSTANDING` (V813: every page of the list, its page number with it), `DETAIL` (a payment opened), `EXPORT` (one row an export, written as
-its first page is read, with the rows it holds) —
+its first page is read, with the rows it holds), and (V815) `INCOME_REPORT` (a read, a print, an Excel or PDF export, or the consolidated
+workbook of the income report; `filters.action` says which, and `docs/income-report.md` how it is bound to the read) —
 the filters as bounded (with the time and order of a query), the rows, the reference, the export id and format, and the address the
 request came from (`ClientAddress`). A use that cannot be recorded is not answered. V813: the reads run in a read-only transaction of
 their own and the use is recorded after it, so a request never holds two connections; the GST population is brought up to date before. Internal Audit, the Deputy Director of Audit and super read it
-(`GET /api/v1/audit/enquiry-access`).
+(`GET /api/v1/audit/enquiry-access`); V815: the acting office must be one of those three (a token that carries `super` or `audit` and acts as
+another office reads none of it), and acting as super the search terms of each row (`name`, `number`, `jamb`, `q`, `ref`, `receipt`) are
+left out of its filters — the log holds the names and numbers of the people searched for, which super does not need.
 
 ## API
 
@@ -152,7 +163,11 @@ their own and the use is recorded after it, so a request never holds two connect
 The filters: `from`, `to` (Lagos days of the payment date), `session`, `semester`, `faculty`, `dept`, `programme`, `level`, `cohort` (an
 MBBS cohort, `college.batch`), `adm` (entry session), `category` (several), `purpose`, `status` (several), `channel`, `gateway`, `ref` (the
 portal's or the gateway's reference), `receipt`, `amin`, `amax`, `name`, `number` (matriculation or admission number), `jamb`, `sex`,
-`sstatus` (student status), `src` (payer), `q` (search).
+`sstatus` (student status), `src` (payer), `q` (search). V815 adds two, which the income report opens its lines with and the screen shows as
+chips above the results (the filter bar has no input for them): `item` (a line of the income report, upper case, up to 120 characters: the
+rows whose item, `finance.income_item_label`, it is) and `received` (`1` or `true`: only the payments that brought in money — received, and
+more than the old portal's wallet covers of an E-Wallet fee — so the rows opened are the line's COUNT and their "Total received" its
+AMOUNT). A page-level `asOf` (the report's time) makes the enquiry read at the report's instant; the screen shows a chip to drop it.
 
 ## Performance
 
