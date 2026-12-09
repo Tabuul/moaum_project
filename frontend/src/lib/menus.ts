@@ -489,6 +489,7 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" },
           { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
           { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
+          { "id": "t/incomereport", "icon": "chart", "label": "Income per Line Item" },
           { "id": "t/auditpayroll", "icon": "chart", "label": "Payroll Variance", "badge": "6" },
           { "id": "t/auditassets", "icon": "box", "label": "Assets Register", "badge": "!" }
         ]
@@ -557,6 +558,7 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" },
           { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
           { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
+          { "id": "t/incomereport", "icon": "chart", "label": "Income per Line Item" },
           { "id": "t/auditpayroll", "icon": "chart", "label": "Payroll Variance", "badge": "6" },
           { "id": "t/auditassets", "icon": "box", "label": "Assets Register", "badge": "!" }
         ]
@@ -861,6 +863,8 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/payments", "icon": "card", "label": "Payments Query" },
           { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
           { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
+          { "id": "t/incomereport", "icon": "chart", "label": "Income per Line Item" },
+          { "id": "t/incomesettings", "icon": "chart", "label": "Income Report Settings" },
           { "id": "t/refunds", "icon": "swap", "label": "Refunds & Credits" },
           { "id": "t/overpaid", "icon": "swap", "label": "Overpaid School Fees" },
           { "id": "t/paymentswaps", "icon": "swap", "label": "School Fees Payment Swaps" },
@@ -934,6 +938,7 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/payments", "icon": "card", "label": "Payments Query" },
           { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
           { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
+          { "id": "t/incomereport", "icon": "chart", "label": "Income per Line Item" },
           { "id": "t/studentpaymenthistory", "icon": "card", "label": "Payment History" },
           { "id": "t/siwespayments", "icon": "card", "label": "SIWES Fee Payments" },
           { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" }
@@ -1260,6 +1265,28 @@ export const MENUS: Record<string, Menu> = {
       }
     ]
   },
+  "facultyfinance": {
+    "label": "Faculty Financial Controller",
+    "home": "t/incomereport",
+    "groups": [
+      {
+        "name": "Finance",
+        "items": [
+          { "id": "t/incomereport", "icon": "chart", "label": "Faculty Income Report" },
+          { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
+          { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" }
+        ]
+      },
+      {
+        "name": "Me",
+        "items": [
+          { "id": "t/myidentity", "icon": "user", "label": "My Identity" },
+          { "id": "r/self", "icon": "user", "label": "Leave & Payslip" },
+          { "id": "r/tickets", "icon": "server", "label": "ICT Support Tickets" }
+        ]
+      }
+    ]
+  },
   "records": {
     "label": "Exams & Records",
     "home": "t/examsrec",
@@ -1562,9 +1589,7 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/siwesreg", "icon": "cal", "label": "SIWES Registration" },
           { "id": "t/summerfees", "icon": "card", "label": "Summer Semester Fees" },
           { "id": "t/siwespayments", "icon": "card", "label": "SIWES Fee Payments" },
-          { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" },
-          { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
-          { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" }
+          { "id": "t/iutpayments", "icon": "card", "label": "Transfer Application Payments" }
         ]
       },
       {
@@ -1604,6 +1629,7 @@ export const MENUS: Record<string, Menu> = {
         "name": "Administration",
         "items": [
           { "id": "t/users", "icon": "user", "label": "Users & Roles" },
+          { "id": "t/incomesettings", "icon": "chart", "label": "Income Report Settings" },
           { "id": "t/cohorts", "icon": "cap", "label": "Student Cohorts" },
           { "id": "t/programmeswap", "icon": "cap", "label": "Programme Swap" },
           { "id": "t/transferbulk", "icon": "swap", "label": "Bulk Inter-Departmental Transfer" },
@@ -1928,7 +1954,8 @@ export const MENUS: Record<string, Menu> = {
       {
         "name": "Finance",
         "items": [
-          { "id": "t/gateways", "icon": "card", "label": "Payment Gateways", "badge": "!" }
+          { "id": "t/gateways", "icon": "card", "label": "Payment Gateways", "badge": "!" },
+          { "id": "t/incomesettings", "icon": "chart", "label": "Income Report Settings" }
         ]
       },
       {
@@ -2120,6 +2147,7 @@ export const MENUS: Record<string, Menu> = {
         "name": "Finance",
         "items": [
           { "id": "t/gateways", "icon": "card", "label": "Payment Gateways", "badge": "!" },
+          { "id": "t/incomesettings", "icon": "chart", "label": "Income Report Settings" },
           { "id": "t/accounts", "icon": "chart", "label": "Accounting & Books" },
           { "id": "t/ledger", "icon": "swap", "label": "Transactions & Accounts" },
           { "id": "t/reconcile", "icon": "swap", "label": "Reconciliation", "badge": "12" },
@@ -3048,6 +3076,7 @@ export const MENUS: Record<string, Menu> = {
           { "id": "t/payments", "icon": "card", "label": "Payments Query" },
           { "id": "t/payenquiry", "icon": "card", "label": "Payment Enquiry" },
           { "id": "t/payoutstanding", "icon": "chart", "label": "Outstanding Payments" },
+          { "id": "t/incomereport", "icon": "chart", "label": "College Income Report" },
           { "id": "t/feereport", "icon": "chart", "label": "School Fees Report" },
           { "id": "t/spillover", "icon": "chart", "label": "Spillover Students" },
           { "id": "t/studentpaymenthistory", "icon": "doc", "label": "Payment History" },

@@ -45,10 +45,16 @@ export interface SheetOpts {
   /** V773: the rows above this 0-based row are the letterhead, in place of the "S/N" search (a sheet whose header row does not
    *  start with S/N: without it the writer would draw no letterhead and paint the title as a section band) */
   letterheadRows?: number;
+  /** V815: a filter on the header row's columns: true = down to the last data row; { lastRow } (0-based) = down to that row (a report's
+   *  filter stops above its grand total, so a sort cannot carry the total into the data) */
+  autoFilter?: boolean | { lastRow: number };
+  /** V815: the header row repeats at the top of every printed page, on A4 portrait fitted to the page's width */
+  printTitles?: boolean;
 }
 /** V773: one data cell's own look — 0-based row and column of the rows array; fill "RRGGBB"; fmt "0.00" shows a number with two
- *  decimals (Excel's built-in format 2), the value staying a number */
-export interface CellFill { r: number; c: number; fill?: string; bold?: boolean; centre?: boolean; fmt?: "0.00" }
+ *  decimals (Excel's built-in format 2), the value staying a number. V815: "#,##0" (built-in 3), "#,##0.00" (built-in 4) and
+ *  "₦#,##0.00" (a custom format, id 164, the naira sign quoted) */
+export interface CellFill { r: number; c: number; fill?: string; bold?: boolean; centre?: boolean; fmt?: "0.00" | "#,##0" | "#,##0.00" | "₦#,##0.00" }
 /** V773: a block of header columns under one colour — 0-based, inclusive */
 export interface HeaderFill { from: number; to: number; fill: string }
 export type SheetSpec = [string, Cell[][]] | [string, Cell[][], SheetOpts];
@@ -84,7 +90,9 @@ function unlockedAt(opts: SheetOpts, r: number, c: number): boolean {
 /** V773: a header cell's own style key (a block's colour) */
 const headerKey = (fill: string) => `H|${fill.toUpperCase()}`;
 /** V773: a data cell's own style key: its fill (or none), bold, centred, number format */
-const dataKey = (f: CellFill) => `D|${f.fill ? f.fill.toUpperCase() : "-"}|${f.bold ? 1 : 0}|${f.centre ? 1 : 0}|${f.fmt === "0.00" ? 2 : 0}`;
+/** V815: a format's number-format id: the built-ins 2, 3, 4 and the custom naira format 164 (0 = General) */
+const FMT_ID: Record<string, number> = { "0.00": 2, "#,##0": 3, "#,##0.00": 4, "₦#,##0.00": 164 };
+const dataKey = (f: CellFill) => `D|${f.fill ? f.fill.toUpperCase() : "-"}|${f.bold ? 1 : 0}|${f.centre ? 1 : 0}|${f.fmt ? FMT_ID[f.fmt] ?? 0 : 0}`;
 
 /** V773: the styles a workbook's sheets ask for beyond the fixed table, in order of first appearance (each sheet's header fills,
  *  then its cell fills); the i-th is cell style 15 + i */
@@ -175,6 +183,17 @@ export function sheetXml(rows: Cell[][], hasLogo = false, opts: SheetOpts = {}, 
     if (cells.length) out.push(`<row r="${r + 1}">${cells.join("")}</row>`);
   });
   const drawing = hasLogo ? `<drawing r:id="rId1"/>` : "";
+  // V815: the filter on the header row, the header printed on every page, A4 portrait fitted to the width
+  let autoFilter = "";
+  if (opts.autoFilter) {
+    const h = headerRow(rows);
+    let last = rows.length - 1;
+    while (last > h && rows[last].every((v) => v === null || v === undefined || v === "")) last--;
+    if (typeof opts.autoFilter === "object") last = Math.max(h, opts.autoFilter.lastRow);
+    autoFilter = `<autoFilter ref="A${h + 1}:${colName(Math.max(0, nCols - 1))}${last + 1}"/>`;
+  }
+  const sheetPr = opts.printTitles ? `<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>` : "";
+  const pageSetup = opts.printTitles ? `<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>` : "";
   const merges = opts.merges?.length ? `<mergeCells count="${opts.merges.length}">${opts.merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : "";
   // V478: no password — the protection keeps a slip of the hand off the register's values; the server checks every row whatever
   const protection = opts.protect ? `<sheetProtection sheet="1" objects="1" scenarios="1" formatColumns="0" formatRows="0" autoFilter="0"/>` : "";
@@ -185,7 +204,7 @@ export function sheetXml(rows: Cell[][], hasLogo = false, opts: SheetOpts = {}, 
       return `<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Not on the list" error="Choose from the list."${prompt} sqref="${v.sqref}"><formula1>${formula}</formula1></dataValidation>`;
     }).join("")}</dataValidations>`
     : "";
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${views}${cols}<sheetData>${out.join("")}</sheetData>${protection}${merges}${validations}${drawing}</worksheet>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${sheetPr}${views}${cols}<sheetData>${out.join("")}</sheetData>${protection}${autoFilter}${merges}${validations}${pageSetup}${drawing}</worksheet>`;
 }
 
 // fonts: 0 normal · 1 white-bold (header) · 2 navy-bold-15 (school name) · 3 navy-bold-12 (title)
@@ -213,10 +232,12 @@ export function stylesXml(extras: string[]): string {
       return `<xf numFmtId="0" fontId="1" fillId="${fillId(k[1])}" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`;
     }
     const [, fill, b, centre, fmt] = k;
-    return `<xf numFmtId="${fmt}" fontId="${b === "1" ? 6 : 0}" fillId="${fill === "-" ? 0 : fillId(fill)}" borderId="1" xfId="0"${fmt === "2" ? ' applyNumberFormat="1"' : ""} applyFont="1"${fill === "-" ? "" : ' applyFill="1"'} applyBorder="1" applyAlignment="1"><alignment ${centre === "1" ? 'horizontal="center" ' : ""}vertical="center" wrapText="1"/></xf>`;
+    return `<xf numFmtId="${fmt}" fontId="${b === "1" ? 6 : 0}" fillId="${fill === "-" ? 0 : fillId(fill)}" borderId="1" xfId="0"${fmt !== "0" ? ' applyNumberFormat="1"' : ""} applyFont="1"${fill === "-" ? "" : ' applyFill="1"'} applyBorder="1" applyAlignment="1"><alignment ${centre === "1" ? 'horizontal="center" ' : ""}vertical="center" wrapText="1"/></xf>`;
   });
+  // V815: the custom naira format, the first child of styleSheet, only when a style asks for it
+  const numFmts = keys.some((k) => k[0] === "D" && k[4] === "164") ? `<numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;₦&quot;#,##0.00"/></numFmts>` : "";
   return STYLES_XML
-    .replace('<fonts count="6">', `<fonts count="${bold ? 7 : 6}">`)
+    .replace('<fonts count="6">', `${numFmts}<fonts count="${bold ? 7 : 6}">`)
     .replace("</fonts>", `${bold ? '<font><b/><sz val="11"/><name val="Calibri"/></font>' : ""}</fonts>`)
     .replace('<fills count="5">', `<fills count="${5 + fills.length}">`)
     .replace("</fills>", `${fills.map((f) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${f}"/><bgColor indexed="64"/></patternFill></fill>`).join("")}</fills>`)
@@ -290,6 +311,18 @@ function drawingXml(logo: XlsxLogo): string {
     `</xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`;
 }
 
+/** V815: the header row of each sheet that asks for printTitles, as a defined name (_xlnm.Print_Titles) scoped to that sheet: its index in
+ *  <sheets> (0-based), the sheet's name as it is written (quoted, an apostrophe doubled, XML-escaped) and the 1-based header row. Nothing
+ *  when no sheet asks, so a workbook made before is byte for byte the same. */
+export function definedNames(sheets: SheetSpec[]): string {
+  const names = sheets.flatMap(([name, rows, o], i) => {
+    if (!o?.printTitles) return [];
+    const row = headerRow(rows) + 1;
+    return [`<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${esc(`'${name.slice(0, 31).replace(/'/g, "''")}'!$${row}:$${row}`)}</definedName>`];
+  });
+  return names.length ? `<definedNames>${names.join("")}</definedNames>` : "";
+}
+
 /** a workbook: named sheets of rows, optionally with the crest on every sheet */
 export function xlsx(sheets: SheetSpec[], opts: XlsxOpts = {}): Uint8Array {
   const logo = opts.logo;
@@ -306,7 +339,7 @@ export function xlsx(sheets: SheetSpec[], opts: XlsxOpts = {}): Uint8Array {
   const entries: [string, string | Uint8Array][] = [
     ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${ctExtra}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
     ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map(([name, , o], i) => `<sheet name="${esc(name.slice(0, 31))}" sheetId="${i + 1}"${o?.hidden ? ' state="hidden"' : ""} r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map(([name, , o], i) => `<sheet name="${esc(name.slice(0, 31))}" sheetId="${i + 1}"${o?.hidden ? ' state="hidden"' : ""} r:id="rId${i + 1}"/>`).join("")}</sheets>${definedNames(sheets)}</workbook>`],
     ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ["xl/styles.xml", stylesXml(extras)],
     ...sheets.map((sh, i): [string, string] => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sh[1], hasLogo, sh[2] ?? {}, extras)]),

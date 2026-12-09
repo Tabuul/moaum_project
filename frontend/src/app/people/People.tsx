@@ -70,7 +70,7 @@ const NEEDS_ID = new Set(["college", "faculty", "department", "programme", "cour
 /** the scopes the register answers for (V325): a grant over one of these that resolves to nothing live is marked */
 const REGISTER_KINDS = new Set(["college", "faculty", "department", "programme"]);
 /** V325: what a bounded office may be bounded to — its desk is scoped to it, so the console offers nothing else */
-const OFFICE_BOUNDS: Record<string, string[]> = { hod: ["department"], siwes: ["department"], exams: ["programme", "department"], dean: ["faculty"], facultyofficer: ["faculty"], facultyexams: ["faculty"] };
+const OFFICE_BOUNDS: Record<string, string[]> = { hod: ["department"], siwes: ["department"], exams: ["programme", "department"], dean: ["faculty"], facultyofficer: ["faculty"], facultyexams: ["faculty"], facultyfinance: ["faculty"], financecontroller: ["college"] };
 const boundsFor = (office: string): string[] => OFFICE_BOUNDS[office] ?? Object.keys(BOUND);
 const SCOPE_HINT: Record<string, string> = {
   institution: "The whole University: nothing to choose.", platform: "The platform itself: nothing to choose.", unit: "Name the unit, e.g. Library, Security, Health Centre.",

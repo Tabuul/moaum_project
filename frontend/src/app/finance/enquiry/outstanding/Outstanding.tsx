@@ -14,9 +14,9 @@ import { SearchSelect } from "@/components/proto/SearchSelect";
 import { notify, notifyProblem } from "@/components/proto/Toast";
 import { useQueryNav } from "@/lib/query-nav";
 import type { Problem } from "@/lib/api";
+import { ProblemNotice } from "@/components/ProblemNotice";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
-import { OWED_ORDER, OWED_WORDS, appliedLines, lagosDateTime, naira, owedWord } from "@/lib/payment-enquiry";
-import type { EnquiryOptions } from "../PaymentEnquiry";
+import { OWED_ORDER, OWED_WORDS, appliedLines, lagosDateTime, defaultCategory, naira, owedWord, scopeWords, type EnquiryOptions } from "@/lib/payment-enquiry";
 
 export const OUT_KEYS = ["category", "session", "semester", "faculty", "dept", "programme", "level", "cohort", "adm", "sex", "sstatus", "q", "state", "page"] as const;
 
@@ -48,16 +48,21 @@ const HEADERS = ["Name", "Matric / number", "Faculty", "Department", "Programme"
 const cells = (r: OwedRow): (string | number | null)[] => [[r.surname, r.other_names].filter(Boolean).join(", "), r.number ?? "", r.faculty ?? "", r.department ?? "", r.programme ?? "",
   r.level ?? "", r.session ?? "", Number(r.expected), Number(r.paid), Number(r.balance), owedWord(r.status) + (r.pending && r.status !== "PENDING" ? " (pending)" : ""), r.open_reference ?? ""];
 
-export function Outstanding({ filters, options, d, officer }: { filters: Record<string, string>; options: EnquiryOptions; d: OutstandingView; officer: string | null }) {
+/** `d` is null when the read was refused (a category the office may not read, a scope no faculty resolves): the controls stay, with the
+ *  reason above them, so the person can choose another category */
+export function Outstanding({ filters, options, d, officer, problem = null }: { filters: Record<string, string>; options: EnquiryOptions; d: OutstandingView | null; officer: string | null; problem?: Problem | null }) {
   const go = useQueryNav();
   const [draft, setDraft] = useState<Record<string, string>>(filters);
   const href = (f: Record<string, string>) => { const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v)); return `${BASE}?${q.toString()}`; };
   const set = (patch: Record<string, string>) => setDraft((x) => ({ ...x, ...patch, ...(patch.faculty !== undefined ? { dept: "", programme: "" } : {}), ...(patch.dept !== undefined ? { programme: "" } : {}) }));
   const o = options;
-  const obligations = o.categories.filter((c) => c.obligation);
-  const catLabel = o.categories.find((c) => c.code === d.category)?.label ?? d.category;
-  const total = (s: string) => d.totals.find((t) => t.status === s);
-  const all = d.totals.reduce((a, t) => ({ n: a.n + Number(t.n), expected: a.expected + Number(t.expected), paid: a.paid + Number(t.paid), balance: a.balance + Number(t.balance) }), { n: 0, expected: 0, paid: 0, balance: 0 });
+  const allowed = o.outstandingCategories?.length ? o.outstandingCategories : null;
+  const obligations = o.categories.filter((c) => c.obligation && (!allowed || allowed.includes(c.code)));
+  const dflt = defaultCategory(o);
+  const scope = scopeWords(o);
+  const catLabel = o.categories.find((c) => c.code === (d?.category ?? filters.category))?.label ?? d?.category ?? filters.category;
+  const total = (s: string) => d?.totals.find((t) => t.status === s);
+  const all = (d?.totals ?? []).reduce((a, t) => ({ n: a.n + Number(t.n), expected: a.expected + Number(t.expected), paid: a.paid + Number(t.paid), balance: a.balance + Number(t.balance) }), { n: 0, expected: 0, paid: 0, balance: 0 });
   const depts = o.departments.filter((x) => !draft.faculty || x.faculty_code === draft.faculty);
   const progs = o.programmes.filter((x) => (!draft.faculty || x.faculty_code === draft.faculty) && (!draft.dept || x.dept_code === draft.dept));
   const page = Number(filters.page || 1);
@@ -65,6 +70,7 @@ export function Outstanding({ filters, options, d, officer }: { filters: Record<
     programmes: Object.fromEntries(o.programmes.map((x) => [x.code, x.name])), cohorts: Object.fromEntries(o.cohorts.map((x) => [x.id, `${x.code} · ${x.name}`])) };
 
   async function collect(format: "XLSX" | "PDF"): Promise<OwedRow[] | null> {
+    if (!d) return null;
     const base = new URLSearchParams(Object.entries({ ...filters, page: "" }).filter(([, v]) => v));
     base.set("size", "5000");
     const head = await read<OutstandingView>(`/finance/enquiry/outstanding?${base.toString()}&export=${format}&page=1`);
@@ -83,8 +89,8 @@ export function Outstanding({ filters, options, d, officer }: { filters: Record<
     return rows;
   }
   const meta = (rows: OwedRow[]): [string, string][] => [
-    ["Category", catLabel], ["Session", d.session ?? `each student's own (${d.sessionsRead.join(", ") || "none"})`], ...(d.semester ? [["Semester", String(d.semester)] as [string, string]] : []),
-    ...appliedLines(d.applied, names).filter(([k]) => k !== "Categories" && k !== "Session"), ...(filters.state ? [["Status", owedWord(filters.state)] as [string, string]] : []),
+    ["Category", catLabel], ["Session", d?.session ?? `each student's own (${d?.sessionsRead.join(", ") || "none"})`], ...(d?.semester ? [["Semester", String(d.semester)] as [string, string]] : []),
+    ...appliedLines(d?.applied ?? {}, names).filter(([k]) => k !== "Categories" && k !== "Session"), ...(filters.state ? [["Status", owedWord(filters.state)] as [string, string]] : []),
     ["Payers", `${rows.length.toLocaleString("en-GB")} of ${rows.length.toLocaleString("en-GB")} matching`],
     ["Expected", naira(rows.reduce((a, r) => a + Number(r.expected), 0))], ["Paid (verified)", naira(rows.reduce((a, r) => a + Number(r.paid), 0))],
     ["Balance", naira(rows.reduce((a, r) => a + Number(r.balance), 0))], ["Generated", lagosDateTime(new Date().toISOString())], ["Prepared by", officer ?? "The signed-in officer"],
@@ -93,7 +99,7 @@ export function Outstanding({ filters, options, d, officer }: { filters: Record<
     const rows = await collect("XLSX");
     if (!rows) return;
     const serial = docSerial("OWE");
-    downloadBlob(await brandedXlsx("Outstanding payments", HEADERS, rows.map(cells), { sheetName: "Outstanding", serial, sub: catLabel, meta: meta(rows), dateTime: true }),
+    downloadBlob(await brandedXlsx("Outstanding payments", HEADERS, rows.map(cells), { sheetName: "Outstanding", serial, sub: `${catLabel} · ${scope}`, meta: meta(rows), dateTime: true }),
       `outstanding-${serial.replace(/\//g, "-")}.xlsx`);
     notify(`${rows.length.toLocaleString()} payers exported`);
   }
@@ -103,8 +109,62 @@ export function Outstanding({ filters, options, d, officer }: { filters: Record<
     if (!rows) { w?.close(); return; }
     const body = rows.map(cells);
     body.push(["Total", "", "", "", "", "", "", rows.reduce((a, r) => a + Number(r.expected), 0), rows.reduce((a, r) => a + Number(r.paid), 0), rows.reduce((a, r) => a + Number(r.balance), 0), "", ""]);
-    brandedPrint("Outstanding payments", catLabel, HEADERS, body, docSerial("OWE"), { meta: meta(rows), generatedBy: officer, window: w, orientation: "landscape" });
+    brandedPrint("Outstanding payments", `${catLabel} · ${scope}`, HEADERS, body, docSerial("OWE"), { meta: meta(rows), generatedBy: officer, window: w, orientation: "landscape" });
   }
+
+  const controls = (
+    <Panel title="Filters" right={<span className="row row--inline">
+      <Btn kind="ghost" onClick={() => go(href({ category: draft.category || dflt }))}>Clear filters</Btn>
+      <Btn kind="primary" onClick={() => go(href({ ...draft, page: "" }))}>Apply filters</Btn>
+    </span>}>
+      <PBody>
+        <div className="grid grid--4">
+          <Field id="po-cat" label="Category">
+            <select id="po-cat" className="ctl" value={draft.category} onChange={(e) => set({ category: e.target.value })}>
+              {obligations.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+            </select>
+          </Field>
+          <Field id="po-ses" label="Session">
+            <SearchSelect id="po-ses" value={draft.session ?? ""} allLabel={draft.category === "SCHOOL_FEES" ? "Each student's own" : "The current session"} placeholder="Search a session…"
+              options={o.sessions.map((s) => ({ value: s, label: s }))} onChange={(v) => set({ session: v })} />
+          </Field>
+          <Field id="po-sem" label="Semester">
+            <select id="po-sem" className="ctl" value={draft.semester ?? ""} onChange={(e) => set({ semester: e.target.value })}>
+              <option value="">The whole session</option><option value="1">First</option><option value="2">Second</option><option value="3">Summer</option>
+            </select>
+          </Field>
+          <Field id="po-q" label="Search"><input id="po-q" className="ctl" value={draft.q ?? ""} onChange={(e) => set({ q: e.target.value })} placeholder="Name or number" /></Field>
+          <Field id="po-fac" label="Faculty">
+            <SearchSelect id="po-fac" value={draft.faculty ?? ""} allLabel={o.college ? "All the College's faculties" : "All faculties"} placeholder="Search a faculty…"
+              options={o.faculties.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ faculty: v })} />
+          </Field>
+          <Field id="po-dept" label="Department">
+            <SearchSelect id="po-dept" value={draft.dept ?? ""} allLabel="All departments" placeholder="Search a department…"
+              options={depts.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ dept: v })} />
+          </Field>
+          <Field id="po-prog" label="Programme">
+            <SearchSelect id="po-prog" value={draft.programme ?? ""} allLabel="All programmes" placeholder="Search a programme…"
+              options={progs.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ programme: v })} />
+          </Field>
+          <Field id="po-lvl" label="Level">
+            <select id="po-lvl" className="ctl" value={draft.level ?? ""} onChange={(e) => set({ level: e.target.value })}>
+              <option value="">All levels</option>{o.levels.map((l) => <option key={l} value={l}>{l} Level</option>)}
+            </select>
+          </Field>
+          <Field id="po-coh" label="MBBS cohort">
+            <SearchSelect id="po-coh" value={draft.cohort ?? ""} allLabel="Any cohort" placeholder="Search a cohort…"
+              options={o.cohorts.map((x) => ({ value: x.id, label: `${x.code} · ${x.name}` }))} onChange={(v) => set({ cohort: v })} />
+          </Field>
+          <Field id="po-sx" label="Gender">
+            <select id="po-sx" className="ctl" value={draft.sex ?? ""} onChange={(e) => set({ sex: e.target.value })}>
+              <option value="">Any</option><option value="F">Female</option><option value="M">Male</option>
+            </select>
+          </Field>
+        </div>
+      </PBody>
+    </Panel>
+  );
+  if (!d) return <>{problem ? <ProblemNotice problem={problem} /> : null}{controls}</>;
 
   return (
     <>
@@ -115,56 +175,7 @@ export function Outstanding({ filters, options, d, officer }: { filters: Record<
         {d.keptAt ? ` The GST/EPS population was worked out at ${lagosDateTime(d.keptAt)}; a payment of the last few minutes may still read unpaid.` : ""}
       </Note>
 
-      <Panel title="Filters" right={<span className="row row--inline">
-        <Btn kind="ghost" onClick={() => go(href({ category: draft.category || "SCHOOL_FEES" }))}>Clear filters</Btn>
-        <Btn kind="primary" onClick={() => go(href({ ...draft, page: "" }))}>Apply filters</Btn>
-      </span>}>
-        <PBody>
-          <div className="grid grid--4">
-            <Field id="po-cat" label="Category">
-              <select id="po-cat" className="ctl" value={draft.category} onChange={(e) => set({ category: e.target.value })}>
-                {obligations.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
-              </select>
-            </Field>
-            <Field id="po-ses" label="Session">
-              <SearchSelect id="po-ses" value={draft.session ?? ""} allLabel={draft.category === "SCHOOL_FEES" ? "Each student's own" : "The current session"} placeholder="Search a session…"
-                options={o.sessions.map((s) => ({ value: s, label: s }))} onChange={(v) => set({ session: v })} />
-            </Field>
-            <Field id="po-sem" label="Semester">
-              <select id="po-sem" className="ctl" value={draft.semester ?? ""} onChange={(e) => set({ semester: e.target.value })}>
-                <option value="">The whole session</option><option value="1">First</option><option value="2">Second</option><option value="3">Summer</option>
-              </select>
-            </Field>
-            <Field id="po-q" label="Search"><input id="po-q" className="ctl" value={draft.q ?? ""} onChange={(e) => set({ q: e.target.value })} placeholder="Name or number" /></Field>
-            <Field id="po-fac" label="Faculty">
-              <SearchSelect id="po-fac" value={draft.faculty ?? ""} allLabel={o.college ? "All the College's faculties" : "All faculties"} placeholder="Search a faculty…"
-                options={o.faculties.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ faculty: v })} />
-            </Field>
-            <Field id="po-dept" label="Department">
-              <SearchSelect id="po-dept" value={draft.dept ?? ""} allLabel="All departments" placeholder="Search a department…"
-                options={depts.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ dept: v })} />
-            </Field>
-            <Field id="po-prog" label="Programme">
-              <SearchSelect id="po-prog" value={draft.programme ?? ""} allLabel="All programmes" placeholder="Search a programme…"
-                options={progs.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ programme: v })} />
-            </Field>
-            <Field id="po-lvl" label="Level">
-              <select id="po-lvl" className="ctl" value={draft.level ?? ""} onChange={(e) => set({ level: e.target.value })}>
-                <option value="">All levels</option>{o.levels.map((l) => <option key={l} value={l}>{l} Level</option>)}
-              </select>
-            </Field>
-            <Field id="po-coh" label="MBBS cohort">
-              <SearchSelect id="po-coh" value={draft.cohort ?? ""} allLabel="Any cohort" placeholder="Search a cohort…"
-                options={o.cohorts.map((x) => ({ value: x.id, label: `${x.code} · ${x.name}` }))} onChange={(v) => set({ cohort: v })} />
-            </Field>
-            <Field id="po-sx" label="Gender">
-              <select id="po-sx" className="ctl" value={draft.sex ?? ""} onChange={(e) => set({ sex: e.target.value })}>
-                <option value="">Any</option><option value="F">Female</option><option value="M">Male</option>
-              </select>
-            </Field>
-          </div>
-        </PBody>
-      </Panel>
+      {controls}
 
       <Tiles cls="grid--5" items={[
         ["Payers", all.n.toLocaleString(), null, `${naira(all.expected)} expected`, href({ ...filters, state: "", page: "" })],
@@ -173,7 +184,7 @@ export function Outstanding({ filters, options, d, officer }: { filters: Record<
           href({ ...filters, state: s, page: "" })] as [string, string, string | null, string, string]),
       ]} />
       <p className="sub2" style={{ margin: "var(--s-2) 0" }}>
-        Yet to pay: {(Number(total("NOT_PAID")?.n ?? 0) + Number(total("PART_PAID")?.n ?? 0)).toLocaleString()} ({naira(all.balance)} outstanding).
+        {scope}. Yet to pay: {(Number(total("NOT_PAID")?.n ?? 0) + Number(total("PART_PAID")?.n ?? 0)).toLocaleString()} ({naira(all.balance)} outstanding).
         Categories that keep no obligation — {d.paymentsOnly.map((x) => x.label).join(", ")} — are payments only: who is yet to pay them cannot be counted.
       </p>
 

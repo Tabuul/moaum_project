@@ -167,3 +167,78 @@ test("V773: header blocks in their colours, widths stated, no stripe, frozen col
   assert.ok(stated.includes('<row r="1"><c r="A1" s="3" t="inlineStr">') && stated.includes('<row r="2"><c r="A2" s="4" t="inlineStr">'));
   assert.ok(stated.includes('<c r="A4" s="1" t="inlineStr">') && stated.includes('<c r="A5" s="2" t="inlineStr">'));
 });
+
+// V815: the writer gained a filter on the header row, a repeated print header, A4 fitted to the width and three number formats; a
+// workbook that asks for none of them is the workbook the V773 guard above pins, and the part order of a sheet that asks for all is
+// the schema's (a wrong order makes Excel offer to repair the file, which a substring test would not see)
+
+/** the names of an element's direct children, in order */
+function childNames(xml: string, parent: string): string[] {
+  const body = xml.slice(xml.indexOf(`<${parent}`));
+  const names: string[] = [];
+  let depth = 0;
+  for (const m of body.matchAll(/<(\/?)([A-Za-z][\w:]*)([^>]*?)(\/?)>/g)) {
+    const [, close, name, , self] = m;
+    if (close) { depth--; continue; }
+    if (depth === 1) names.push(name);
+    if (!self) depth++;
+  }
+  return names;
+}
+
+const INCOME_ROWS: Cell[][] = [
+  [null, "REV. FR. MOSES ORSHIO ADASU UNIVERSITY, MAKURDI"], [null, "INCOME PER LINE ITEMS FROM 2026-12-01 TO 2026-12-08"], [null, "Generated 08 Dec 2026"], [null, "Entire University"], [],
+  ["SN", "ITEM", "COUNT", "AMOUNT"], [1, "SCHOOL FEES", 12, 1234567.5], [2, "GST FEES", 3, 45000], ["", "GRAND TOTAL", 15, 1279567.5],
+];
+const INCOME_OPTS: SheetOpts = {
+  letterheadRows: 4, freezeBelow: 6, stripe: false, autoFilter: { lastRow: 7 }, printTitles: true, widths: { 0: 8, 1: 52, 2: 14, 3: 24 },
+  fills: [
+    { r: 6, c: 2, fmt: "#,##0" }, { r: 6, c: 3, fmt: "₦#,##0.00" }, { r: 7, c: 2, fmt: "#,##0" }, { r: 7, c: 3, fmt: "₦#,##0.00" },
+    { r: 8, c: 1, bold: true }, { r: 8, c: 2, fmt: "#,##0", bold: true }, { r: 8, c: 3, fmt: "₦#,##0.00", bold: true },
+  ],
+};
+
+test("V815: the number formats and the naira format are in the style table only when a sheet asks, the custom one first in the sheet", () => {
+  assert.equal(stylesXml(styleExtras([{ fills: [{ r: 1, c: 0, fmt: "0.00" }] }])).includes("numFmts"), false, "the old format needs no numFmts");
+  const two = stylesXml(styleExtras([{ fills: [{ r: 1, c: 0, fmt: "#,##0.00" }, { r: 1, c: 1, fmt: "#,##0" }] }]));
+  assert.ok(two.includes('numFmtId="4"') && two.includes('numFmtId="3"') && !two.includes("numFmts"), "built-ins 3 and 4, no custom format");
+  assert.ok(two.includes('<xf numFmtId="4" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"'));
+  const w = xlsx([["Income", INCOME_ROWS, INCOME_OPTS]]);
+  const st = part(w, "xl/styles.xml");
+  assert.ok(st.startsWith('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;₦&quot;#,##0.00"/></numFmts><fonts count="7">'), "numFmts is the first child of styleSheet");
+  assert.deepEqual(childNames(st, "styleSheet"), ["numFmts", "fonts", "fills", "borders", "cellStyleXfs", "cellXfs"]);
+  assert.ok(st.includes('<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"'), "the naira style");
+  assert.ok(st.includes('<xf numFmtId="164" fontId="6" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"'), "bold, the total row's");
+});
+
+test("V815: the parts of a sheet that asks for every option come in the schema's order", () => {
+  const w = xlsx([["Income", INCOME_ROWS, { ...INCOME_OPTS, merges: ["A1:B1"], validations: [{ sqref: "D7:D8", list: ["1"] }], protect: { unlocked: [{ cols: [3] }] } }]], { logo: LOGO });
+  assert.deepEqual(childNames(part(w, "xl/worksheets/sheet1.xml"), "worksheet"),
+    ["sheetPr", "sheetViews", "cols", "sheetData", "sheetProtection", "autoFilter", "mergeCells", "dataValidations", "pageSetup", "drawing"]);
+  assert.deepEqual(childNames(part(xlsx([["Plain", INCOME_ROWS]]), "xl/worksheets/sheet1.xml"), "worksheet"), ["cols", "sheetData"], "a sheet that asks for nothing writes nothing more");
+});
+
+test("V815: the filter runs from the header to the last item, not the total; the header repeats; A4 fitted to the width; the total is bold", () => {
+  const w = xlsx([["Income", INCOME_ROWS, INCOME_OPTS], ["Second's", INCOME_ROWS, { printTitles: true }], ["Third", INCOME_ROWS]]);
+  const s = part(w, "xl/worksheets/sheet1.xml");
+  assert.ok(s.includes('<autoFilter ref="A6:D8"/>'), "header row 6 to the last item row 8 (the total is row 9)");
+  assert.ok(s.includes('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>') && s.includes('<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>'));
+  assert.ok(s.includes('<pane ySplit="6" topLeftCell="A7" activePane="bottomLeft" state="frozen"/>'), "the header stays in view");
+  assert.ok(s.includes('<c r="C7" s="') && s.includes('<c r="D7" s="') && /<c r="C7" s="\d+"><v>12<\/v><\/c>/.test(s) && /<c r="D7" s="\d+"><v>1234567.5<\/v><\/c>/.test(s), "COUNT and AMOUNT are numbers");
+  assert.ok(/<c r="B9" s="(\d+)" t="inlineStr"><is><t xml:space="preserve">GRAND TOTAL/.test(s));
+  const wb = part(w, "xl/workbook.xml");
+  assert.ok(wb.includes('<definedName name="_xlnm.Print_Titles" localSheetId="0">\'Income\'!$6:$6</definedName>'));
+  assert.ok(wb.includes('<definedName name="_xlnm.Print_Titles" localSheetId="1">\'Second\'\'s\'!$6:$6</definedName>'), "the sheet's index, the apostrophe doubled");
+  assert.ok(!wb.includes('localSheetId="2"'));
+  assert.ok(wb.indexOf("</sheets>") < wb.indexOf("<definedNames>"), "after <sheets>");
+  assert.ok(!part(xlsx([["Plain", INCOME_ROWS]]), "xl/workbook.xml").includes("definedNames"));
+  assert.equal(sheetXml(INCOME_ROWS, false, { autoFilter: true }).includes('<autoFilter ref="A6:D9"/>'), true, "true: to the last data row");
+  assert.equal(sheetXml(INCOME_ROWS, false, { autoFilter: { lastRow: 5 } }).includes('<autoFilter ref="A6:D6"/>'), true, "no items: the header alone");
+});
+
+test("V815: the sheet name a defined name quotes is the name the workbook writes, escaped", () => {
+  const w = xlsx([["Faculty & <Arts> \"Q\"", INCOME_ROWS, { printTitles: true }]]);
+  const wb = part(w, "xl/workbook.xml");
+  assert.ok(wb.includes('<sheet name="Faculty &amp; &lt;Arts&gt; &quot;Q&quot;" sheetId="1"'));
+  assert.ok(wb.includes("'Faculty &amp; &lt;Arts&gt; &quot;Q&quot;'!$6:$6"));
+});

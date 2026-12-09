@@ -140,11 +140,13 @@ export async function printDocument(profileId: DocumentProfileId | string, spec:
   openAndPrint(documentHtml(inst, profileId, spec, institutionLogoAbsoluteUrl(inst)), opened);
 }
 
-/** the document as a page to look at before printing: the same HTML, without the print call */
-export async function previewDocument(profileId: DocumentProfileId | string, spec: PrintSpec): Promise<void> {
+/** the document as a page to look at before printing: the same HTML, without the print call. V815: a window already opened at the
+ *  click (a page that records the use before it builds the document) is written into, as printDocument's is */
+export async function previewDocument(profileId: DocumentProfileId | string, spec: PrintSpec, opened?: Window | null): Promise<void> {
   const inst = await getInstitution();
-  const w = window.open("", "_blank");
+  const w = opened ?? window.open("", "_blank");
   if (!w) return;
+  if (opened) w.document.open();
   w.document.write(documentHtml(inst, profileId, spec, institutionLogoAbsoluteUrl(inst)));
   w.document.close();
 }

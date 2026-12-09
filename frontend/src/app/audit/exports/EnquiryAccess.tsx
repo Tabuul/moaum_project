@@ -11,6 +11,7 @@ import { DTable } from "@/components/proto/DTable";
 import { Field } from "@/components/proto/blocks";
 import { useQueryNav } from "@/lib/query-nav";
 import { officeLabel } from "@/lib/offices";
+import { accessActionWords, isTakenOut } from "@/lib/income-report";
 import { lagosDateTime } from "@/lib/payment-enquiry";
 import { filtersLine } from "./ExportLog";
 
@@ -22,7 +23,7 @@ export interface EnquiryAccessView {
   rows: EnquiryAccessRow[]; total: number; page: number; size: number; kinds: string[]; offices: { code: string; label: string; uses: number }[];
 }
 
-const KIND_WORDS: Record<string, string> = { QUERY: "Query", SUMMARY: "Figures", OUTSTANDING: "Outstanding", DETAIL: "Payment viewed", EXPORT: "Export" };
+const KIND_WORDS: Record<string, string> = { QUERY: "Query", SUMMARY: "Figures", OUTSTANDING: "Outstanding", DETAIL: "Payment viewed", EXPORT: "Export", INCOME_REPORT: "Income report" };
 
 /** the two logs of /audit/exports: the portal's exports, and the payment enquiry's access */
 export function ExportTabs({ tab }: { tab: "exports" | "enquiry" | "cohorts" }) {
@@ -69,7 +70,10 @@ export function EnquiryAccess({ d, filters }: { d: EnquiryAccessView; filters: R
           <span className="tnum sub2" key="w">{lagosDateTime(r.at)}</span>,
           <Two key="p" a={r.name ?? r.person_id} b={r.staff_number ?? ""} />,
           <span className="sub2" key="o">{r.office_label ?? officeLabel(r.office)}</span>,
-          <Pil key="k" kind={r.kind === "EXPORT" ? "warn" : r.kind === "DETAIL" ? "info" : "grey"}>{KIND_WORDS[r.kind] ?? r.kind}{r.format ? ` · ${r.format}` : ""}</Pil>,
+          // V815: an income-report row names what was done (generated, printed, Excel, PDF); a print or a file is drawn as a warning, as an export is
+          <Pil key="k" kind={r.kind === "EXPORT" || (r.kind === "INCOME_REPORT" && isTakenOut(r.filters)) ? "warn" : r.kind === "DETAIL" ? "info" : "grey"}>
+            {KIND_WORDS[r.kind] ?? r.kind}{r.format ? ` · ${r.format}` : ""}{r.kind === "INCOME_REPORT" && accessActionWords(r.filters) ? ` · ${accessActionWords(r.filters)}` : ""}
+          </Pil>,
           <span className="sub2" key="f" style={{ maxWidth: 380, display: "inline-block" }}>{filtersLine(r.filters)}</span>,
           <span className="tnum" key="n">{r.row_count == null ? "" : Number(r.row_count).toLocaleString()}</span>,
           <span className="tnum sub2" key="r">{r.reference ?? ""}</span>,

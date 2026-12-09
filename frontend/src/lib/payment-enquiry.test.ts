@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EMPTY_FILTERS, EXPORT_HEADERS, OWED_ORDER, OWED_WORDS, STATUS_WORDS, apiQuery, appliedLines, applyPreset, cursorOf, drill, exportCells, exportRefusal,
-  gatewayWord, monthRange, outstandingHref, owedWord, pageHref, payerName, readFilters, receivedTotal, rowsSummary, statusWord, summaryLines, withFilters, type EnquiryRow } from "./payment-enquiry.ts";
+  FILTER_KEYS, defaultCategory, gatewayWord, monthRange, outstandingHref, owedWord, pageHref, payerName, readAsOf, readFilters, receivedTotal, rowsSummary, scopeTitle, scopeWords, statusWord, summaryLines,
+  walletCoveredWords, withFilters, type EnquiryRow } from "./payment-enquiry.ts";
 
 /** an invented row: a College student's school fees, part refunded */
 const row: EnquiryRow = {
@@ -159,4 +160,67 @@ test("V813: an old-portal E-Wallet fee's covered part is wallet money in an expo
   assert.deepEqual(lines[6], ["Paid from the old portal's wallet (not received)", "NGN 10,000.00"]);
   // a row from an API before V813 carries no covered part and counts whole
   assert.equal(receivedTotal([{ amount: "70000", received: true }]), 70000);
+});
+
+test("V815: item and received are filters of the enquiry (the report's drill-down): read, sent to the API and written into the address", () => {
+  assert.ok(FILTER_KEYS.includes("item") && FILTER_KEYS.includes("received"));
+  const f = readFilters({ item: "  SCHOOL FEES ", received: "true", from: "2026-12-01", to: "2026-12-08" });
+  assert.equal(f.item, "SCHOOL FEES");
+  assert.equal(f.received, "1");
+  assert.equal(readFilters({ received: "yes" }).received, "");
+  assert.equal(readFilters({ item: "x".repeat(300) }).item.length, 120);
+  const q = new URLSearchParams(apiQuery(f));
+  assert.equal(q.get("item"), "SCHOOL FEES");
+  assert.equal(q.get("received"), "1");
+  const href = pageHref("/finance/enquiry", f);
+  assert.equal(new URLSearchParams(href.split("?")[1]).get("received"), "1");
+  assert.deepEqual(readFilters(Object.fromEntries(new URLSearchParams(href.split("?")[1]))), f);
+  // an item with & and / survives the address
+  const odd = readFilters({ item: "A & B / C" });
+  assert.equal(new URLSearchParams(pageHref("/x", odd).split("?")[1]).get("item"), "A & B / C");
+  assert.deepEqual(withFilters(f, { item: "" }).item, "");
+  // the outstanding link never carries them
+  assert.ok(!/item|received/.test(outstandingHref("/finance/enquiry", f, "SCHOOL_FEES", null)));
+});
+
+test("V815: asOf is the page's, not a filter: read from the address, kept out of every filter list", () => {
+  assert.equal(readAsOf({ asOf: "2026-12-08T09:15:30.123456Z" }), "2026-12-08T09:15:30.123456Z");
+  assert.equal(readAsOf({ asOf: "2026-12-08T10:15:30+01:00" }), "2026-12-08T10:15:30+01:00");
+  assert.equal(readAsOf({ asOf: "tomorrow" }), null);
+  assert.equal(readAsOf({}), null);
+  assert.ok(!(FILTER_KEYS as string[]).includes("asOf"));
+  assert.ok(!("asOf" in EMPTY_FILTERS));
+  assert.ok(!/asOf/.test(pageHref("/finance/enquiry", readFilters({ asOf: "2026-12-08T09:15:30Z", item: "X" }))));
+});
+
+test("V815: the export's heading names a Faculty Financial Controller's faculty as the scope, and the report's item and received flag", () => {
+  const names = { faculties: { BAMS: "Basic Medical Sciences" } };
+  assert.deepEqual(appliedLines({ facultyBound: true, fac: "BAMS" }, names).slice(0, 2), [["Scope", "Basic Medical Sciences"]]);
+  assert.ok(!appliedLines({ facultyBound: true, fac: "BAMS" }, names).some(([k]) => k === "Faculty"));
+  assert.deepEqual(appliedLines({ college: true, facs: ["BAMS"] }, names)[0], ["Scope", "College: Basic Medical Sciences"]);
+  assert.deepEqual(appliedLines({}, names)[0], ["Scope", "The University"]);
+  assert.deepEqual(appliedLines({ fac: "BAMS" }, names).slice(0, 2), [["Scope", "The University"], ["Faculty", "Basic Medical Sciences"]]);
+  const lines = appliedLines({ item: "SCHOOL FEES", received: true }, names);
+  assert.ok(lines.some(([k, v]) => k === "Payment item" && v === "SCHOOL FEES"));
+  assert.ok(lines.some(([k, v]) => k === "Money received only" && /brought in money/.test(v)));
+  assert.ok(!appliedLines({}, names).some(([k]) => k === "Money received only" || k === "Payment item"));
+});
+
+test("V815: the scope words and the opening notice follow the office, the amount line names the wallet's part", () => {
+  const base = { college: false, collegeFaculties: [] as string[], faculties: [{ code: "BAMS", name: "Basic Medical Sciences" }] };
+  assert.equal(scopeWords(base), "The University");
+  assert.equal(scopeWords({ ...base, college: true, collegeFaculties: ["BAMS"] }), "The College: Basic Medical Sciences");
+  assert.equal(scopeWords({ ...base, scope: { kind: "FACULTY", label: "Faculty of Basic Medical Sciences" } }), "Faculty of Basic Medical Sciences");
+  assert.equal(scopeTitle(base), "Every payment of the University");
+  assert.equal(scopeTitle({ college: true }), "Held to the College's faculties");
+  assert.equal(scopeTitle({ college: false, scope: { kind: "FACULTY", label: "Faculty of X" } }), "Held to Faculty of X");
+  assert.equal(walletCoveredWords({ wallet_covered: "10000.00" }), "of which ₦10,000.00 from the wallet, not received");
+  assert.equal(walletCoveredWords({ wallet_covered: "0.00" }), null);
+  assert.equal(walletCoveredWords({}), null);
+});
+
+test("V815: the Outstanding page opens on the first obligation category the office may read, school fees when the API names none", () => {
+  assert.equal(defaultCategory({ outstandingCategories: ["GST", "SIWES"] }), "GST");
+  assert.equal(defaultCategory({ outstandingCategories: [] }), "SCHOOL_FEES");
+  assert.equal(defaultCategory({}), "SCHOOL_FEES");
 });
