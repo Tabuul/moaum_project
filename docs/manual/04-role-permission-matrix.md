@@ -67,7 +67,7 @@ Each office carries a **scope kind**, which says what a grant of that office is 
 | `platform` | The whole service; not tied to the University's structure | `super`, `admin`, `ict`, `ictagent` |
 | `institution` | The University as a whole | `vc`, `dvc`, `registrar`, `dregistrar`, `academic`, `records`, `bursar`, `audit`, `hrm`, `pgschool`, `pgsecretary`, `extexaminer`, `housing`, `student`, `applicant` |
 | `college` | One college (today the College of Health Sciences) | `provost`, `collegesecretary`, `financecontroller` |
-| `faculty` | One faculty | `dean`, `facultyofficer`, `facultyexams` |
+| `faculty` | One faculty | `dean`, `facultyofficer`, `facultyexams`, `facultyfinance` (V815) |
 | `department` | One department | `hod`, `siwes` |
 | `programme` | One programme | `exams` |
 | `course` | The courses the person is allocated | `lecturer` |
@@ -195,6 +195,7 @@ All 34 offices exist in `ref.office` (**IMPLEMENTED**). "Home" is where the port
 | `records` | Exams and Records | institution | Validation desk, broadsheets, Senate schedule, publication, graduation records, documents office, legacy migration; reads examination sessions (the Director of ICT's). | `/` Academic dashboard | 5 groups · 22 items | IMPLEMENTED |
 | `bursar` | Bursar | institution | Fees, confirmations, gateways, refunds, reconciliation, wallet/NELFUND, vouchers, budget, tenders, stores, payroll reads, financial clearance. | `/` Bursar dashboard | 5 groups · 32 items | IMPLEMENTED |
 | `financecontroller` | Finance Controller, College of Health Sciences | college | Reads the College's payment report and statistics. **Acts in nothing.** | `/college/dashboard` (renders the Payment Report) | 5 groups · 12 items | IMPLEMENTED (read-only); Fee Setup and Search items refused (§4) |
+| `facultyfinance` | Faculty Financial Controller (V815) | faculty | Reads the payment enquiry, Outstanding payments and the Income per line item report of **one faculty**, named by the grant (a grant with no faculty is refused; an unresolved faculty reads nothing; no fall-back to a staff record). **Acts in nothing.** | `/finance/income` | Overview, Me, Services and Finance (Faculty Income Report, Payment enquiry, Outstanding payments) | IMPLEMENTED (read-only) |
 | `audit` | Director of Internal Audit | institution | Payment vouchers (director's desk), reconciliation attestation, refunds/wallet/expenditure reads, audit trail, HR reads, revenue/assets/staff sub-desks. | `/vouchers` Payment Vouchers | 6 groups · 15 items | IMPLEMENTED |
 | `deputyaudit` | Deputy Director of Audit | unit | Voucher checking at the deputy's desk, reconciliation, expenditure and finance reads, audit trail. | `/` Audit dashboard | **no menu of its own → FALLBACK** (Search, Dashboard, Leave & Payslip) | PARTIALLY IMPLEMENTED — acts through the API (vouchers, reconciliation, reports) but the sidebar offers no route to those screens; the FALLBACK Search is itself refused (§4) |
 | `hrm` | Director of Human Resource Management | institution | Establishment, payroll runs, leave, movements, recruitment, appraisal; creates persons and loads non-academic staff. | `/` HR dashboard ("Movements") | 6 groups · 15 items | IMPLEMENTED |
@@ -271,6 +272,35 @@ The table states what each office **approves or decides**, which **reports** it 
 | Applicant | Own application, fee, acceptance, clearance documents | Own screening slip and score | Own password |
 
 > **Note:** "Approves" above is the guard's view. Several approvals are additionally constrained by stage, by ownership or by a two-person rule in SQL; §3.3 gives those rules module by module.
+
+#### 2.3.1 The payment enquiry and the income report (V811, V813, V815)
+
+One class (`IncomeAccess`) holds the readers of both screens and of the Outstanding payments page, and every endpoint refuses (403) unless
+the **acting** office (`X-Active-Office`, else the token's first office) is one of them. What each acting office is forced to is the API's
+(`EnquiryFilters`, `OfficeScope`), never a parameter.
+
+| Acting office | Payment enquiry, Outstanding payments | Income per line item (report, exports, consolidated) | Forced scope | Other forcing |
+|---|---|---|---|---|
+| `bursar` (the Deputy Bursar holds it) | reads | reads; sets the names of the lines; assigns a Students Account Officer's categories | the University | none |
+| `studentaccounts` (a Bursary Officer holds it) | reads | reads | the University | the categories the Bursar assigned (none assigned: every category); another category 422 `SCOPE_CATEGORY`, a payment of another category 403 |
+| `financecontroller` | reads | reads (*College Income Report*) | the College's faculties (`SCOPE_COLLEGE`, 422) | none |
+| `facultyfinance` (V815) | reads | reads (*Faculty Income Report*) | the faculty of the grant (`SCOPE_FACULTY`, 422; a cohort of another faculty too) | none |
+| `audit`, `deputyaudit` | reads | reads | the University, read only | none |
+| `super`, `ict`, `admin` | **refused** (V815 closes the bypass) | refused | none | `super` reads the enquiry's access log, without the search terms; `ict`, `admin` and `super` set the report names only |
+| every other office (`dean`, `facultyofficer`, `provost`, `collegesecretary`, `lecturer`, ...) | refused | refused | none | none |
+
+- **The pin.** A token that carries a finance office and `ict` (or `super`), acting as `ict` (`super`), reads nothing, and is not bound to the
+  College: the pin tests the acting office.
+- **The access log** (`GET /api/v1/audit/enquiry-access`) is read by `audit`, `deputyaudit` and `super` **acting as that office**; a token that
+  carries one of them and acts as another office is refused.
+- **The grant of a reader office.** A trigger on `iam.office_assignment` refuses `super`, `ict` or `admin` granting **themselves** `bursar`,
+  `studentaccounts`, `financecontroller` or `facultyfinance` (`OFFICE_SELF_GRANT`, 42501), recorded on the audit spine. The Registrar, the
+  Vice-Chancellor and ICT can still grant any office to another person, and the older desks (Payments Query, Financial Analytics, Master report)
+  still admit `ict`, `admin` and `super`: the brief's rule that system roles never reach financial data is met for the two finance screens and
+  for self-service only.
+- **`facultyfinance` and the Dean.** `iam.acting_faculty` and `iam.office_scope_state` are keyed by the acting office, so a person who is Dean
+  of one faculty and Faculty Financial Controller of another reads each desk's own faculty, and a Faculty Financial Controller's grant sets no
+  other office's faculty.
 
 ---
 
