@@ -95,7 +95,8 @@ final class IncomeFixture {
     /** a year in which nothing on the database was confirmed, refunded or credited: the window of a test of its own */
     private int freeWindowYear() {
         for (int i = 0; i < 400; i++) {
-            int y = ThreadLocalRandom.current().nextInt(1900, 1990);
+            // from 1925: Lagos has kept UTC+1 all year since 1919 (before it the zone was +00:13:35, +00:30 or GMT, and a boundary written as +01 would not be a Lagos boundary)
+            int y = ThreadLocalRandom.current().nextInt(1925, 1990);
             String a = (y - 1) + "-01-01 00:00:00+01";
             String b = (y + 2) + "-01-01 00:00:00+01";
             boolean used = jdbc.sql("""
@@ -246,7 +247,7 @@ final class IncomeFixture {
                     VALUES (:a, :s, :c, :j, :e, '08031810000', 'SET_ON_FIRST_LOGIN')
                     """).param("a", acct).param("s", session).param("c", cand).param("j", jamb).param("e", "zz.inc" + jambTail + "@example.com").update();
             jdbc.sql("INSERT INTO admissions.application (id, account_id, candidate_id, session, application_no) VALUES (:id, :a, :c, :s, :no)")
-                    .param("id", app).param("a", acct).param("c", cand).param("s", session).param("no", "APP/INC/" + jambTail).update();
+                    .param("id", app).param("a", acct).param("c", cand).param("s", session).param("no", String.format("APP/91/%06d", jambTail % 1_000_000L)).update();   // ck_app_no: APP/NN/NNNNNN
             jdbc.sql("""
                     INSERT INTO admissions.fee_reference (id, application_id, kind, reference, amount, expires_at, confirmed_at, confirmed_by, channel, receipt_no)
                     VALUES (gen_random_uuid(), :a, :k, :r, :amt, CAST(:at AS timestamptz) + interval '1 day', CAST(:at AS timestamptz), gen_random_uuid(), 'BANK', :rc)
