@@ -285,6 +285,14 @@ AND (qf.f).item IS NULL
 -- /V815
 AS ok FROM qf)$a$],
     ARRAY['(qf.f).item IS NULL']);
+/* a repair of V813's own text: the two scope readings behind the cards' apart lines (refunds that name no payment, the funders' credits),
+   `x.student_id IN (SELECT scope_st.id FROM scope_st)`, plan a nested loop of minutes over tens of thousands of students — more than a minute
+   University-wide on 60,000 students and 15,000 refunds, and half a minute for the College; one array, read once, answers the same rows in
+   about half a second (income_apart reads it so). Its own marker, so a function already carrying it is left as it is. */
+SELECT pg_temp.v815_restate('finance.enquiry_summary(jsonb,timestamptz)', $m$rf.student_id = ANY (ARRAY(SELECT scope_st.id FROM scope_st))$m$,
+    ARRAY[$a$rf.student_id IN (SELECT scope_st.id FROM scope_st)$a$, $a$we.student_id IN (SELECT scope_st.id FROM scope_st)$a$],
+    ARRAY[$a$rf.student_id = ANY (ARRAY(SELECT scope_st.id FROM scope_st))$a$, $a$we.student_id = ANY (ARRAY(SELECT scope_st.id FROM scope_st))$a$],
+    ARRAY['we.student_id = ANY (ARRAY(SELECT scope_st.id FROM scope_st))']);
 COMMENT ON FUNCTION finance.enquiry_summary(jsonb, timestamptz) IS
   'V811/V813/V815: the payment enquiry''s cards and breakdowns from one pass over finance.enquiry_base; received net of an old-wallet fee''s covered part (shown with the wallet); untied_refunds (refunds paid that name no source payment) and funders (NELFUND and sponsors'' credits into students'' wallets) shown apart on the cards — and not while an income-report line (item) is asked for: those two belong to no line.';
 
