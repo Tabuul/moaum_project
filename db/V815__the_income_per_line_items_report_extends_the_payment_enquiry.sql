@@ -198,13 +198,18 @@ BEGIN
            OR v_label ~ '(^|[^A-Z0-9])S[0-9]{3}([^A-Z0-9]|$)' OR v_label ~ '^[0-9 ]+$' THEN
             RAISE EXCEPTION 'REPORT_LABEL_INVALID: a line is named in 2 to 80 letters, digits and & / ( ) . , '' + - , starting with a letter or a digit, with no Pay Point code and not a number alone' USING ERRCODE = '22023';
         END IF;
+        -- the name as the report shows it (a trailing full stop or dash is no part of a name, a leading item code is not kept), and it must still be a name
+        v_label := finance.income_item_tidy(v_label);
+        IF length(v_label) < 2 OR v_label ~ '^[0-9 ]+$' THEN
+            RAISE EXCEPTION 'REPORT_LABEL_INVALID: a line is named in 2 to 80 letters, digits and & / ( ) . , '' + - , starting with a letter or a digit, with no Pay Point code and not a number alone' USING ERRCODE = '22023';
+        END IF;
         IF v_office <> 'bursar' AND EXISTS (SELECT 1 FROM finance.payment_category c
-                                             WHERE c.code <> v_code AND coalesce(nullif(btrim(c.report_label), ''), finance.income_item_tidy(c.label)) = v_label) THEN
+                                             WHERE c.code <> v_code AND finance.income_item_label(c.code, c.report_label, c.label, '') = v_label) THEN
             RAISE EXCEPTION 'REPORT_LABEL_COLLISION: that name is already another category''s; only the Bursar merges two categories into one line' USING ERRCODE = '22023';
         END IF;
     END IF;
     UPDATE finance.payment_category SET report_label = v_label, stated_by = v_actor, updated_at = now() WHERE code = v_code;
-    RETURN (SELECT coalesce(nullif(btrim(c.report_label), ''), finance.income_item_tidy(c.label)) FROM finance.payment_category c WHERE c.code = v_code);
+    RETURN (SELECT finance.income_item_label(c.code, c.report_label, c.label, '') FROM finance.payment_category c WHERE c.code = v_code);
 END $fn$;
 COMMENT ON FUNCTION finance.set_report_label(text, text, text) IS
   'V815: names a payment category''s line on the income report (upper case, no Pay Point code, 2 to 80 characters; NULL or blank puts it back to its label), for the Bursar (or ICT); a name another category already has is the Bursar''s alone (a deliberate merge); returns the name exactly as the report shows it.';
@@ -602,7 +607,8 @@ SELECT pg_temp.v815_restate('iam.office_assignment_scope()', $m$OFFICE_SELF_GRAN
                         USING ERRCODE = '42501', HINT = 'Another officer (the Registrar) grants it; the grant is recorded on the audit spine.';
                 END IF;
                 IF TG_OP = 'UPDATE' THEN
-                    IF OLD.office_code IS DISTINCT FROM NEW.office_code OR OLD.person_id IS DISTINCT FROM NEW.person_id THEN
+                    IF OLD.office_code IS DISTINCT FROM NEW.office_code OR OLD.person_id IS DISTINCT FROM NEW.person_id
+                       OR OLD.scope_kind IS DISTINCT FROM NEW.scope_kind OR OLD.scope_id IS DISTINCT FROM NEW.scope_id THEN
                         RAISE EXCEPTION 'OFFICE_SELF_GRANT: the % office cannot be granted to the person who is acting as %', NEW.office_code, current_setting('moaum.actor_office', true)
                             USING ERRCODE = '42501', HINT = 'Another officer (the Registrar) grants it; the grant is recorded on the audit spine.';
                     END IF;
@@ -617,6 +623,25 @@ SELECT pg_temp.v815_restate('iam.office_assignment_scope()', $m$OFFICE_SELF_GRAN
 DROP TRIGGER IF EXISTS trg_office_assignment_scope ON iam.office_assignment;
 CREATE TRIGGER trg_office_assignment_scope BEFORE INSERT OR UPDATE OF office_code, scope_kind, scope_id, person_id ON iam.office_assignment
     FOR EACH ROW EXECUTE FUNCTION iam.office_assignment_scope();
+/* the holder acting as super, ICT or admin does not lengthen a finance grant of their own either (a later end, no end, an earlier start): ending or
+   shortening it is theirs to do. A trigger of its own, on the two dates alone, so that ending a grant never re-reads the grant's scope. */
+CREATE OR REPLACE FUNCTION iam.office_assignment_self_extension() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+    IF NEW.office_code IN ('bursar', 'studentaccounts', 'financecontroller', 'facultyfinance')
+       AND coalesce(current_setting('moaum.actor_office', true), '') IN ('super', 'ict', 'admin')
+       AND NEW.person_id::text = nullif(current_setting('moaum.actor_id', true), '')
+       AND ((NEW.valid_to IS DISTINCT FROM OLD.valid_to AND (NEW.valid_to IS NULL OR (OLD.valid_to IS NOT NULL AND NEW.valid_to > OLD.valid_to)))
+            OR NEW.valid_from < OLD.valid_from) THEN
+        RAISE EXCEPTION 'OFFICE_SELF_GRANT: the % office cannot be extended by the person who holds it while acting as %', NEW.office_code, current_setting('moaum.actor_office', true)
+            USING ERRCODE = '42501', HINT = 'Another officer (the Registrar) extends it; the grant is recorded on the audit spine.';
+    END IF;
+    RETURN NEW;
+END $fn$;
+DROP TRIGGER IF EXISTS trg_office_assignment_self_extension ON iam.office_assignment;
+CREATE TRIGGER trg_office_assignment_self_extension BEFORE UPDATE OF valid_from, valid_to ON iam.office_assignment
+    FOR EACH ROW EXECUTE FUNCTION iam.office_assignment_self_extension();
+COMMENT ON FUNCTION iam.office_assignment_self_extension() IS
+  'V815: a person acting as super, ICT or admin cannot lengthen (a later end, no end, an earlier start) a finance reader grant of their own; ending or shortening it is allowed.';
 COMMENT ON FUNCTION iam.acting_faculty(uuid, text) IS
   'V325/V815: the faculty a person acts in for a faculty office — the faculty grant of the office (Dean, Faculty Officer, Faculty Examinations Officer; for the Faculty Financial Controller its own grant alone), else the faculty of the staff record''s home department (never for the Faculty Financial Controller).';
 COMMENT ON FUNCTION iam.office_scope_state(uuid, text) IS

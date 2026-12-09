@@ -50,6 +50,7 @@ export function IncomeSettings({ view }: { view: IncomeSettingsView }) {
       return;
     }
     notify(`Saved: ${String(r.data.effective ?? "")}`);
+    setReasons((all) => ({ ...all, [code]: "" }));
     go(BASE);
   }
 
@@ -63,6 +64,7 @@ export function IncomeSettings({ view }: { view: IncomeSettingsView }) {
     const r = await put(`/officers/${encodeURIComponent(personId)}/categories`, { categories: chosen, reason: (why[personId] ?? "").trim(), clear });
     if (!r.ok) { notifyProblem(r.problem, "The categories were not saved"); return; }
     notify(chosen.length ? "Categories saved" : "Restriction removed");
+    setWhy((all) => ({ ...all, [personId]: "" }));
     go(BASE);
   }
 

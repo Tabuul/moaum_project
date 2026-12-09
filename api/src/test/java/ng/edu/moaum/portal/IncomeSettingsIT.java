@@ -91,7 +91,7 @@ class IncomeSettingsIT {
     }
 
     @Test
-    void theBursarIctAdminAndSuperNameTheLinesAndNobodyElseDoesAndANameBelongsToOneCategoryUnlessTheBursarMergesThem() {
+    void theBursarAndIctNameTheLinesNobodyElseDoesAndANameBelongsToOneCategoryUnlessTheBursarMergesThem() {
         int n = it.freeDraw(1000, 10000, k -> List.of("ZZINCS" + k));
         String a = category("INCSA_" + n, "Settings alpha " + n, "^settings alpha " + n);
         String b = category("INCSB_" + n, "Settings beta " + n, "^settings beta " + n);
@@ -135,6 +135,9 @@ class IncomeSettingsIT {
         // another category's name: refused for ICT, the Bursar may merge two categories into one line on purpose
         String alphaName = ("Settings alpha " + n).toUpperCase();
         refused(http.put(ItSupport.token("ict"), url, Map.of("reportLabel", alphaName, "reason", "integration test")), 422, "REPORT_LABEL_COLLISION");
+        // the name is judged as the report shows it: the same name with a full stop is the same line, and a name that reads as a number alone is no name
+        refused(http.put(ItSupport.token("ict"), url, Map.of("reportLabel", alphaName + ".", "reason", "integration test")), 422, "REPORT_LABEL_COLLISION");
+        refused(http.put(ItSupport.token("ict"), url, Map.of("reportLabel", "1234-", "reason", "integration test")), 422, "REPORT_LABEL_INVALID");
         ResponseEntity<Map> merged = http.put(bursar, url, Map.of("reportLabel", alphaName, "reason", "the two are one line on the report"));
         assertThat(merged.getStatusCode().value()).as(String.valueOf(merged.getBody())).isEqualTo(200);
         assertThat(merged.getBody().get("effective")).isEqualTo(alphaName);

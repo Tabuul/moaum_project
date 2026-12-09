@@ -385,7 +385,7 @@ class IncomeReportIT {
         f.sO = it.student(f.oName, f.otherProgramme, "MOAUM/ADM/81/20" + f.n, "MOAUM/MTC/81/2" + f.n, 300);
         String today = String.valueOf(ok(http.get(bursar, INCOME + "/options")).get("today"));
         String school = "School fees " + f.session;
-        String opening = jdbc.sql("SELECT (now() - interval '30 seconds')::text").query(String.class).single();
+        String opening = jdbc.sql("SELECT (now() - interval '2 seconds')::text").query(String.class).single();
         f.pay(f.sO, school, 1100, opening);
         String q = "period=today&" + query("session", f.session);
         Map<String, Object> r = ok(http.get(bursar, INCOME + "/report?" + q));

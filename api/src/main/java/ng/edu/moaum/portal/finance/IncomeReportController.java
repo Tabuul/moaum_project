@@ -753,7 +753,8 @@ class IncomeReportController {
     /** the change in per cent of the previous figure, two decimals; null when there was nothing before */
     static BigDecimal percent(BigDecimal previous, BigDecimal current) {
         if (previous.signum() == 0) return null;
-        return current.subtract(previous).multiply(BigDecimal.valueOf(100)).divide(previous, 2, RoundingMode.HALF_UP);
+        // of the SIZE of the previous figure: a net that was negative (refunds above the money received) and is less negative now has risen
+        return current.subtract(previous).multiply(BigDecimal.valueOf(100)).divide(previous.abs(), 2, RoundingMode.HALF_UP);
     }
 
     /* ── the report's own check: what it states must add up ── */

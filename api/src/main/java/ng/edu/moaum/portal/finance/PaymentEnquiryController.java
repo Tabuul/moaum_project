@@ -524,21 +524,22 @@ class PaymentEnquiryController {
                    AND (CAST(:d2 AS date) IS NULL OR a.at < ((CAST(:d2 AS date) + 1)::timestamp AT TIME ZONE 'Africa/Lagos'))
                    AND (CAST(:o AS text) IS NULL OR a.office = CAST(:o AS text))
                    AND (CAST(:k AS text) IS NULL OR a.kind = CAST(:k AS text))
-                   AND (CAST(:q AS text) IS NULL OR a.reference ILIKE '%' || CAST(:q AS text) || '%' OR a.ip ILIKE '%' || CAST(:q AS text) || '%'
+                   AND (CAST(:q AS text) IS NULL OR (NOT CAST(:sup AS boolean) AND a.reference ILIKE '%' || CAST(:q AS text) || '%') OR a.ip ILIKE '%' || CAST(:q AS text) || '%'
                         OR coalesce(p.surname || ', ' || p.given_names, '') ILIKE '%' || CAST(:q AS text) || '%'
                         OR coalesce(p.staff_number, '') ILIKE '%' || CAST(:q AS text) || '%')
                 """;
         long total = jdbc.sql("SELECT count(*)" + where).param("d1", d1, Types.DATE).param("d2", d2, Types.DATE).param("o", o, Types.VARCHAR)
-                .param("k", k, Types.VARCHAR).param("q", w, Types.VARCHAR).query(Long.class).single();
+                .param("k", k, Types.VARCHAR).param("q", w, Types.VARCHAR).param("sup", "super".equals(access.office())).query(Long.class).single();
         List<Map<String, Object>> rows = jdbc.sql("""
                 SELECT a.id, a.at, a.person_id, p.surname || ', ' || p.given_names AS name, p.staff_number, a.office, ro.label AS office_label,
                        a.kind, a.filters::text AS filters, a.row_count, a.reference, a.export_id, a.format, a.ip
                 """ + where + " ORDER BY a.at DESC, a.id LIMIT :lim OFFSET :off")
                 .param("d1", d1, Types.DATE).param("d2", d2, Types.DATE).param("o", o, Types.VARCHAR).param("k", k, Types.VARCHAR)
-                .param("q", w, Types.VARCHAR).param("lim", sz).param("off", (long) (pg - 1) * sz).query().listOfRows();
+                .param("q", w, Types.VARCHAR).param("sup", "super".equals(access.office())).param("lim", sz).param("off", (long) (pg - 1) * sz).query().listOfRows();
         // the log holds the names and numbers people searched for: Super Administrator reads who used what, not whom they looked up
         if ("super".equals(access.office())) {
             for (Map<String, Object> row : rows) {
+                row.put("reference", null);   // the payment reference is the term 'ref' removed from the filters: not read through the column either
                 if (row.get("filters") instanceof String text && !text.isBlank()) {
                     Map<String, Object> kept = new LinkedHashMap<>(json.readValue(text, new TypeReference<Map<String, Object>>() { }));
                     for (String term : List.of("name", "number", "jamb", "q", "ref", "receipt")) kept.remove(term);

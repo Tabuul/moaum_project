@@ -66,7 +66,7 @@ Two procedures describe the Income per line item report for the offices that rea
 `{menu:t/incomesettings}`), so the portal shows each office's own label for the item (*Income per Line Item*, *College Income Report*,
 *Faculty Income Report*, *Income Report Settings*); the build check (`manual.test.ts`) refuses a reference that is not on the sidebar of every
 office a procedure is bound to, so the menu entries (`menus.ts`) and the procedures must land together. The procedure rows themselves are
-seeded in a migration, not by this file: the text below is what they say.
+not seeded by V815 (no migration of this change writes them): the text below is what they should say when the Quick Operational Manual's procedures are added.
 
 **Read the income per line item report** — category Reports; offices `bursar`, `studentaccounts`, `financecontroller`, `facultyfinance`
 (Internal Audit's offices may be bound to it too); purpose: see what the University has received, line by line, for a period.

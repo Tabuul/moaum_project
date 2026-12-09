@@ -58459,6 +58459,9 @@ BEGIN
         msg17 := msg17 || ' | ' || k || ' ' || (finance.income_item_label('GST', (SELECT report_label FROM finance.payment_category WHERE code = 'GST'), (SELECT label FROM finance.payment_category WHERE code = 'GST'), 'x'));
         -- a name another category already has: refused for ICT, a deliberate merge for the Bursar
         msg17 := msg17 || ' | ' || pg_temp.k815_err('SELECT finance.set_report_label(''GST'', ''SCHOOL FEES'', ''check V815 reason'')');
+        -- the same name with a full stop is the same name on the report: refused for ICT too; and a name that tidies to a number alone is no name
+        msg17 := msg17 || ' | ' || pg_temp.k815_err('SELECT finance.set_report_label(''GST'', ''SCHOOL FEES.'', ''check V815 reason'')')
+                       || ' | ' || pg_temp.k815_err('SELECT finance.set_report_label(''GST'', ''1234-'', ''check V815 reason'')');
         PERFORM set_config('moaum.actor_office', 'bursar', true);
         msg17 := msg17 || ' | ' || pg_temp.k815_err('SELECT finance.set_report_label(''GST'', ''SCHOOL FEES'', ''check V815 reason'')');
         msg17 := msg17 || ' ' || (SELECT count(DISTINCT finance.income_item_label(c.code, c.report_label, c.label, 'x')) FROM finance.payment_category c WHERE c.code IN ('GST', 'SCHOOL_FEES'));
@@ -58477,7 +58480,7 @@ BEGIN
         coalesce(msg1 = 'every input read', false), msg1);
     PERFORM pg_temp.assert('V815 (P17): a report name is set by the Bursar or ICT in 2 to 80 plain characters with no Pay Point code, a number, OTHER or a name another category has (the Bursar may merge); it returns what the report shows, can be put back, and is audited',
         coalesce(msg17 = '22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_CATEGORY: 22023:REPORT_LABEL_CATEGORY:'
-                        || ' | 22023:REPORT_LABEL_REASON: s | 42501:REPORT_LABEL_OFFICE: t | GST DUES GST DUES | 22023:REPORT_LABEL_COLLISION | OK 1 | GENERAL STUDIES (GST) FEE null | audit 3', false), msg17);
+                        || ' | 22023:REPORT_LABEL_REASON: s | 42501:REPORT_LABEL_OFFICE: t | GST DUES GST DUES | 22023:REPORT_LABEL_COLLISION | 22023:REPORT_LABEL_COLLISION | 22023:REPORT_LABEL_INVALID: | OK 1 | GENERAL STUDIES (GST) FEE null | audit 3', false), msg17);
 END $$;
 
 -- ── V815 (2): the filter keys, the access log's kind, the registered statements ──
@@ -58686,7 +58689,14 @@ BEGIN
         -- an update that turns a grant of one's own into a finance office is refused too (z holds a lecturer grant, and a bursar grant from the registrar)
         PERFORM set_config('moaum.actor_id', z::text, true); PERFORM set_config('moaum.actor_office', 'ict', true);
         msg31 := msg31 || ' | update ' || pg_temp.k815_err(format('UPDATE iam.office_assignment SET office_code = ''studentaccounts'', scope_kind = ''institution'', scope_id = NULL WHERE person_id = %L AND office_code = ''lecturer''', z))
-                  || ' | other update ' || pg_temp.k815_err(format('UPDATE iam.office_assignment SET valid_to = current_date + 1 WHERE person_id = %L AND office_code = ''bursar''', z));
+                  || ' | shorten ' || pg_temp.k815_err(format('UPDATE iam.office_assignment SET valid_to = current_date + 1 WHERE person_id = %L AND office_code = ''bursar''', z));
+        -- the holder lengthens the grant: refused; ends it: allowed; and a faculty grant of one's own is not re-pointed to another faculty
+        msg31 := msg31 || ' | extend ' || pg_temp.k815_err(format('UPDATE iam.office_assignment SET valid_to = current_date + 30 WHERE person_id = %L AND office_code = ''bursar''', z))
+                       || ' | end ' || pg_temp.k815_err(format('UPDATE iam.office_assignment SET valid_to = current_date WHERE person_id = %L AND office_code = ''bursar''', z));
+        PERFORM set_config('moaum.actor_id', reg::text, true); PERFORM set_config('moaum.actor_office', 'registrar', true);
+        INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), z, 'facultyfinance', 'faculty', f1, 'check', reg, current_date);
+        PERFORM set_config('moaum.actor_id', z::text, true); PERFORM set_config('moaum.actor_office', 'ict', true);
+        msg31 := msg31 || ' | rescope ' || pg_temp.k815_err(format('UPDATE iam.office_assignment SET scope_id = %L WHERE person_id = %L AND office_code = ''facultyfinance''', f2, z));
         RAISE EXCEPTION 'the V815 (4) check undoes its writes';
     EXCEPTION WHEN raise_exception THEN
         GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
@@ -58697,7 +58707,7 @@ BEGIN
                       || ' | no grant null dean ' || (SELECT f.code FROM ref.faculty f ORDER BY f.code LIMIT 1) || ' = ' || (SELECT f.code FROM ref.faculty f ORDER BY f.code LIMIT 1) || ' state NO_LIVE_GRANT:-'
                       || ' | keyed truetruetruetruetrue truetruetruetruetrue truetruetruetruetrue truetruetruetruetrue truetruetruetruetrue truetruetruetruetrue', false), msg20);
     PERFORM pg_temp.assert('V815 (P31): nobody acting as super, ICT or admin can grant THEMSELVES the Bursar, Student Accounts Officer, Finance Controller or Faculty Financial Controller office — by insert or by changing a grant — while a grant to another person, by a registrar or by the migration''s own actor, or a lecturer grant to oneself, stands',
-        coalesce(msg31 = 'super:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | ict:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | admin:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | other OK | self lecturer OK | registrar OK | migration OK | update 42501:OFFICE_SELF_GRANT: the | other update OK', false), msg31);
+        coalesce(msg31 = 'super:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | ict:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | admin:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | other OK | self lecturer OK | registrar OK | migration OK | update 42501:OFFICE_SELF_GRANT: the | shorten OK | extend 42501:OFFICE_SELF_GRANT: the | end OK | rescope 42501:OFFICE_SELF_GRANT: the', false), msg31);
 END $$;
 
 -- ── V815 (5): the report's money, read from a fixture of every kind of payment row (October to December 2815). The block undoes its writes. ──

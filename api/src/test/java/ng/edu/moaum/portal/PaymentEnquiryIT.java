@@ -318,6 +318,10 @@ class PaymentEnquiryIT {
         Map<String, Object> audit = body(at(auditor, "/api/v1/audit/enquiry-access?q=" + partRefunded));
         assertThat(((Number) audit.get("total")).longValue()).isGreaterThanOrEqualTo(1);
         assertThat(at(controller, "/api/v1/audit/enquiry-access").getStatusCode().value()).isEqualTo(403);
+        // Super Administrator reads the log without the payment references: a row carries none, and a reference finds nothing for Super
+        Map<String, Object> bySuper = body(at(ItSupport.token("super"), "/api/v1/audit/enquiry-access?q=" + partRefunded));
+        assertThat((List<?>) bySuper.get("rows")).isEmpty();
+        assertThat(((List<Map<String, Object>>) body(at(ItSupport.token("super"), "/api/v1/audit/enquiry-access")).get("rows"))).allSatisfy(r -> assertThat(r.get("reference")).isNull());
     }
 
     /**

@@ -95,7 +95,7 @@ export function IncomeReport({ options, query, report, problem, officer }: {
               </Field>
               {needs === "year" ? (
                 <Field id="inc-year" label="Year">
-                  <input id="inc-year" className="ctl" inputMode="numeric" maxLength={4} value={draft.year} placeholder={String(o.year)} onChange={(e) => setQ({ year: e.target.value.replace(/\D/g, "").slice(0, 4) })} />
+                  <input id="inc-year" className="ctl" inputMode="numeric" maxLength={4} value={draft.year} placeholder={/^[qh][1-4]?$/.test(draft.period) ? "Latest" : String(o.year)} onChange={(e) => setQ({ year: e.target.value.replace(/\D/g, "").slice(0, 4) })} />
                 </Field>
               ) : null}
               {needs === "session" ? (

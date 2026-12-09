@@ -209,7 +209,10 @@ calls `/report` and builds a file by hand without the audit call, is seen as a r
 
 ## API
 
-All under `/api/v1/finance/income`, all pinned to the acting reader office (403 otherwise). Errors: `INCOME_PERIOD`, `INCOME_PERIOD_FUTURE`,
+All under `/api/v1/finance/income`. The report, its options, the consolidated read and the audit post are pinned to the acting reader office
+(403 otherwise). The settings endpoints (`GET /settings`, `PUT /report-labels/{code}`, `PUT /officers/{personId}/categories`) are open to the offices that
+may set them (`@PreAuthorize`), and the database functions behind them judge the ACTING office themselves and refuse with 42501 otherwise (the Bursar alone
+assigns categories; the Bursar, and ICT, admin and super, name lines). Errors: `INCOME_PERIOD`, `INCOME_PERIOD_FUTURE`,
 `INCOME_SESSION_UNKNOWN`, `INCOME_STATUS`, `INCOME_AUDIT_ACTION`, `INCOME_AUDIT_UNKNOWN`, `INCOME_CONSOLIDATED_TOO_WIDE`, `ENQUIRY_FILTER`,
 `ENQUIRY_AS_OF`, `SCOPE_COLLEGE`, `SCOPE_FACULTY`, `SCOPE_CATEGORY`, `REPORT_LABEL_*`, `REPORT_GRANT_*`.
 
@@ -285,22 +288,34 @@ filters), `enquiry_summary` (an item leaves out the figures that belong to no it
 
 ## Measured
 
-> **PLACEHOLDER: the integrator pastes here, verbatim, the numbers of the DATABASE builder's report (`api/scripts/perf/income_volume.sql`,
-> generated volume, scratch PG18, warm, `jit = off`). Until then no figure of this section is a claim.**
+Measured by the DATABASE builder on a scratch PostgreSQL 18 database of **generated** volume (60,000 students, 438,100 payments, 70,000 applicant fees,
+five sessions; the generator is `api/scripts/perf/income_volume.sql`, the timings `income_volume_measure.sql`, the runner note `income_volume.md`), warm,
+`jit = off`, on a shared machine. These are timings of the SQL functions, not of the whole HTTP call, and the live ledger has not been measured (no
+live-shaped copy exists here); a live window may be faster or slower.
 
-The contract the numbers are held to (§4.6 of the spec), ≈ 50 microseconds per paid row plus 1.5 seconds fixed (the cost of the old wallet's
-cover, the reversals, the refunds and the CTE overheads), measured on a scratch database of 60,000 students, 5 sessions, about 400,000 payments:
+The contract the numbers are held to (§4.6 of the spec) is about 50 microseconds per paid row plus 1.5 seconds fixed (the old wallet's cover, the
+reversals, the refunds and the CTE overheads):
 
-| Window | `income_report`, every roll-up | Measured |
-|---|---|---|
-| the peak month | ≤ 5 s | _to be filled_ |
-| a quarter | ≤ 8 s | _to be filled_ |
-| a calendar year | ≤ 12 s | _to be filled_ |
-| the five sessions, no session filter (ALL and ITEM only) | ≤ 30 s | _to be filled_ |
-| `income_lines` | ≤ 70% of the same window's `income_report` | _to be filled_ |
-| the comparison (the previous period's `income_lines`) | ≤ the report's own `income_lines` | _to be filled_ |
-| the first page of a drill-down | ≤ 2 s | _to be filled_ |
-| the whole `/report?compare=1` call | ≤ report + lines of its two windows + 1 s (the portal's read limit is 90 s) | _to be filled_ |
+| Window | `income_report`, every roll-up | Limit | Measured |
+|---|---|---|---|
+| one day | | (floor) | 1.69 s |
+| the peak month | | ≤ 5 s | 2.78 s |
+| a quarter | | ≤ 8 s | 2.59 s |
+| a calendar year | | ≤ 12 s | 4.51 s |
+| the five sessions, no session filter | | ≤ 30 s | 18.05 s |
+| `income_lines` against `income_report` | | ≤ 70% of the same window's report | **not met**: about as costly (the roll-ups cost almost nothing) |
+| the comparison (the previous period's `income_lines`) | | ≤ the report's own `income_lines` | met |
+| the first page of a drill-down | | ≤ 2 s | **not met**: 2.3 to 3.1 s (it was 41 s before the date test was dropped from the outer filter when `received` or `paid` is asked) |
+| the whole `/report?compare=1` call | | ≤ report + lines of its two windows + 1 s | not measured over HTTP |
+
+Two more things the measurements showed:
+
+- **The gateway filter is slow.** A quarter filtered by gateway took 40 to 52 seconds, against 2.5 to 3 seconds unfiltered: the gateway of a row is read per
+  row. Filtering by gateway is allowed and correct, and slow on a large window; narrow the dates first.
+- **V813's payment-enquiry summary** read its scope as `student_id IN (SELECT …)`, which plans a nested loop of minutes over tens of thousands of students
+  (the College summary took about 30 seconds, the University's more than a minute on this volume). V815 repairs it in place (one array, read once, its own
+  marker in the migration): the College summary then took 6.8 seconds. The University's summary over **all sessions with no filter**, which is 511,000 rows
+  here, still took 108 seconds; the portal asks University readers for the current session when none is given, so the page does not make that call.
 
 ## Decisions the owner may change (the default is built)
 
