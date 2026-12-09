@@ -94,7 +94,7 @@ DO $$
 DECLARE d text;
 BEGIN
   d := replace(pg_get_functiondef('finance.enquiry_base(jsonb,timestamptz,boolean)'::regprocedure), E'\r', '');
-  EXECUTE replace(regexp_replace(d, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), 'FUNCTION finance.enquiry_base(', 'FUNCTION pg_temp.enquiry_base_pre815(');
+  EXECUTE replace(replace(regexp_replace(d, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), '(q.f).paid OR (q.f).received OR (z.at_key', '(z.at_key'), 'FUNCTION finance.enquiry_base(', 'FUNCTION pg_temp.enquiry_base_pre815(');
   d := replace(pg_get_functiondef('finance.enquiry_summary(jsonb,timestamptz)'::regprocedure), E'\r', '');
   d := replace(d, E'AND (qf.f).q IS NULL\n-- V815:\nAND (qf.f).item IS NULL\n-- /V815\nAS ok FROM qf)', 'AND (qf.f).q IS NULL AS ok FROM qf)');
   d := replace(d, 'FUNCTION finance.enquiry_summary(', 'FUNCTION pg_temp.enquiry_summary_pre815(');
@@ -186,7 +186,7 @@ DO $$
 DECLARE d text;
 BEGIN
   d := replace(pg_get_functiondef('finance.enquiry_base(jsonb,timestamptz,boolean)'::regprocedure), E'\r', '');
-  EXECUTE replace(regexp_replace(d, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), 'FUNCTION finance.enquiry_base(', 'FUNCTION pg_temp.enquiry_base_pre815(');
+  EXECUTE replace(replace(regexp_replace(d, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), '(q.f).paid OR (q.f).received OR (z.at_key', '(z.at_key'), 'FUNCTION finance.enquiry_base(', 'FUNCTION pg_temp.enquiry_base_pre815(');
 END $$;
 \echo '(the control timing of the cut-out function for the same day with paid, which it ignores: the rows are the day by the outer test)'
 SELECT count(*) FROM pg_temp.enquiry_base_pre815('{"from":"2024-11-12","to":"2024-11-12"}'::jsonb, now(), false);

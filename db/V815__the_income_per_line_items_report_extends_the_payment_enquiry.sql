@@ -222,8 +222,13 @@ COMMENT ON FUNCTION finance.enquiry_filter_of(jsonb) IS
   'V811/V815: the payment enquiry''s filters parsed from the jsonb the API sends — facs, fac, dept, prog, session, from, to, semester, level, cohort, adm, cats, purpose, status, channel, gateway, ref, receipt, amin, amax, name, number, jamb, sex, sstatus, src, q and, from V815, item (the income report''s line, upper case), received (only the rows that brought in money) and paid (internal: every row ever paid), the last two only for the text true.';
 
 /* the rows: item (A6) and the received / paid tests (A7) join the filters; with received or paid the date window is also asked of each
-   source table's confirmation date, a necessary condition equal to the outer Lagos-day test for a confirmed row (A1-A5), so the
-   partial indexes on confirmed_at serve a month's report. Every predicate is TRUE with the keys absent. */
+   source table's confirmation date (A1-A5), a condition EQUAL to the outer Lagos-day test for a confirmed row (Africa/Lagos has no
+   daylight saving: the Lagos day of an instant is inside d_from..d_to exactly when the instant is inside [d_from 00:00, d_to + 1 00:00)),
+   so the partial indexes on confirmed_at serve a month's report; and for those two keys the outer test, which says the same thing again,
+   is not asked (A10, A11): PostgreSQL multiplies the two, takes the rows of a month to be a few dozen instead of ten thousand and plans
+   every later join as a nested loop over a whole CTE (41 seconds for the rows of one line of a month on 440,000 payments, 3 with the
+   outer test left out). check.sql holds the two readings equal (the keyed rows against the rows with no key, on boundary days).
+   Every predicate is TRUE with the keys absent. */
 SELECT pg_temp.v815_restate('finance.enquiry_base(jsonb,timestamptz,boolean)', $m$-- V815:$m$,
     ARRAY[
       $a$AND ((q.f).src IS NULL OR (q.f).src = 'STUDENT')$a$,
@@ -232,7 +237,9 @@ SELECT pg_temp.v815_restate('finance.enquiry_base(jsonb,timestamptz,boolean)', $
       $a$AND ((q.f).src IS NULL OR (q.f).src = 'JUPEB')$a$,
       $a$AND ((q.f).src IS NULL OR (q.f).src = 'IUT')$a$,
       $a$AND ((q.f).purpose IS NULL OR coalesce(cat.purpose, 'OTHER') = (q.f).purpose)$a$,
-      $a$AND ((q.f).status IS NULL OR z.st = ANY ((q.f).status))$a$],
+      $a$AND ((q.f).status IS NULL OR z.st = ANY ((q.f).status))$a$,
+      $a$WHERE ((q.f).d_from IS NULL OR (z.at_key AT TIME ZONE 'Africa/Lagos')::date >= (q.f).d_from)$a$,
+      $a$AND ((q.f).d_to IS NULL OR (z.at_key AT TIME ZONE 'Africa/Lagos')::date <= (q.f).d_to)$a$],
     ARRAY[
       $a$AND ((q.f).src IS NULL OR (q.f).src = 'STUDENT')
 -- V815:
@@ -263,8 +270,10 @@ AND ((q.f).item IS NULL OR finance.income_item_label(w.cat, cat.report_label, ca
 -- V815:
 AND (NOT (q.f).received OR (finance.enquiry_received(z.st, z.revenue, z.channel) AND (coalesce(lw.covered, 0) = 0 OR z.amount > coalesce(lw.covered, 0))))
 AND (NOT (q.f).paid OR z.conf IS NOT NULL OR z.rv_conf IS NOT NULL)
--- /V815$a$],
-    ARRAY['(q.f).paid', '(q.f).received', '(q.f).item', 'income_item_label', 'rv.confirmed_at >=']);
+-- /V815$a$,
+      $a$WHERE ((q.f).d_from IS NULL OR (q.f).paid OR (q.f).received OR (z.at_key AT TIME ZONE 'Africa/Lagos')::date >= (q.f).d_from)$a$,
+      $a$AND ((q.f).d_to IS NULL OR (q.f).paid OR (q.f).received OR (z.at_key AT TIME ZONE 'Africa/Lagos')::date <= (q.f).d_to)$a$],
+    ARRAY['(q.f).paid', '(q.f).received', '(q.f).item', 'income_item_label', 'rv.confirmed_at >=', '(q.f).paid OR (q.f).received OR (z.at_key']);
 COMMENT ON FUNCTION finance.enquiry_base(jsonb, timestamptz, boolean) IS
   'V811/V813/V815: every payment row of the five payers, held to the enquiry''s filters as it stood at p_as_of, with its status, whether it is money received and the part of an old-portal E-Wallet fee the student''s imported top-ups cover (wallet_covered: wallet money, never received twice). V815 adds the keys item (the income report line, finance.income_item_label), received (the rows that brought in money: received and more than the wallet covers) and paid (internal: every row ever paid, a fee the Bursary reversed included); with received or paid the date window is asked of each source table''s confirmation date as well (a sargable, necessary condition equal to the Lagos-day test). A caller inside a function must pass an argument built of IMMUTABLE operators over literals and parameters only (never jsonb_build_object, which is STABLE) or the filter is not read once.';
 

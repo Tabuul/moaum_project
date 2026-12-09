@@ -58797,10 +58797,11 @@ BEGIN
         d2 := replace(pg_get_functiondef('finance.enquiry_summary(jsonb,timestamptz)'::regprocedure), E'\r', '');
         msg := msg || jsonb_build_object('fragments', (length(d) - length(replace(d, '-- V815:', ''))) / 8 || '/' || (length(d) - length(replace(d, '-- /V815', ''))) / 8
                                                        || ' ' || (length(d2) - length(replace(d2, '-- V815:', ''))) / 8 || '/' || (length(d2) - length(replace(d2, '-- /V815', ''))) / 8);
-        EXECUTE replace(regexp_replace(d, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), 'FUNCTION finance.enquiry_base(', 'FUNCTION pg_temp.enquiry_base_pre815(');
+        -- the fragments between the markers cut out, and the outer date test (A10, A11) as V813 wrote it
+        EXECUTE replace(replace(regexp_replace(d, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), '(q.f).paid OR (q.f).received OR (z.at_key', '(z.at_key'), 'FUNCTION finance.enquiry_base(', 'FUNCTION pg_temp.enquiry_base_pre815(');
         EXECUTE replace(regexp_replace(d2, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), 'FUNCTION finance.enquiry_summary(', 'FUNCTION pg_temp.enquiry_summary_pre815(');
         battery := ARRAY[W, W || jsonb_build_object('session', S), W || jsonb_build_object('facs', jsonb_build_array(cf)), W || '{"cats": ["SCHOOL_FEES", "ACCEPTANCE"]}'::jsonb,
-                         W || '{"status": ["SUCCESSFUL"]}'::jsonb, '{}'::jsonb, jsonb_build_object('session', S), '{"from": "2815-10-12", "to": "2815-10-12"}'::jsonb];
+                         W || '{"status": ["SUCCESSFUL"]}'::jsonb, '{}'::jsonb, jsonb_build_object('session', S), '{"from": "2815-10-12", "to": "2815-10-12"}'::jsonb, '{"from": "2815-12-01", "to": "2815-12-31"}'::jsonb];
         b_recv := ''; b_paid := ''; b_pre := ''; b_sum := '';
         FOREACH bat IN ARRAY battery LOOP
             b_recv := b_recv || ((SELECT coalesce(string_agg(x.reference, ',' ORDER BY x.reference), '') FROM finance.enquiry_base(bat || '{"received": true}'::jsonb, asof) x)
@@ -58872,7 +58873,7 @@ BEGIN
         LOOP
             SELECT a.untied::bigint || '/' || a.funders::bigint INTO t FROM finance.income_apart(bat, asof) a;
             SELECT x.untied_refunds::bigint || '/' || x.funders::bigint INTO d FROM finance.enquiry_summary(bat, asof) x WHERE x.dim = 'ALL';
-            b_apart := b_apart || CASE WHEN t = d THEN t ELSE t || '!=' || d END || ' ';
+            b_apart := b_apart || CASE WHEN t <> d THEN t || '!=' || d WHEN bat = '{}'::jsonb THEN 'same' ELSE t END || ' ';
         END LOOP;
         msg := msg || jsonb_build_object('p28', b_apart || '| report ' || (SELECT l.untied::bigint || '/' || l.funders::bigint FROM finance.income_report(W, asof, ARRAY['ALL']) l)
                  || ' | net ' || (SELECT (l.amount - l.refunded - l.untied)::bigint FROM finance.income_report(W, asof, ARRAY['ALL']) l) || ' = ' || (SELECT (x.received - x.net_refunded - x.untied_refunds)::bigint FROM finance.enquiry_summary(W, asof) x WHERE x.dim = 'ALL'));
@@ -58917,7 +58918,7 @@ BEGIN
     PERFORM pg_temp.assert('V815 (P10): a day is a Lagos day — a payment at midnight of the first day and one a microsecond before the last midnight are in, one a microsecond before the first day and one at the next midnight are out; the pushed-down window and the enquiry''s own test give the same rows',
         coalesce(msg ->> 'p10' = 'B1,B2,B5 | no key B1,B2,B5 | received B1,B2,B5 | report 3/38', false), msg ->> 'p10');
     PERFORM pg_temp.assert('V815 (P11): with received or paid the date window pushed into the confirmation indexes changes no row (every filter of a battery, the boundary days included), with the keys absent the rows and the cards are those of the function without V815''s fragments, and the report''s own argument is read once (the plan names the confirmation index and calls no filter parser)',
-        coalesce(msg ->> 'p11' = 'received ' || repeat('true ', 8) || '| paid ' || repeat('true ', 8) || '| as before ' || repeat('true ', 8) || '| summary as before ' || repeat('true ', 8) || '| plan index true parser false | argument false'
+        coalesce(msg ->> 'p11' = 'received ' || repeat('true ', 9) || '| paid ' || repeat('true ', 9) || '| as before ' || repeat('true ', 9) || '| summary as before ' || repeat('true ', 9) || '| plan index true parser false | argument false'
                  AND msg ->> 'fragments' = '7/7 1/1', false), (msg ->> 'p11') || ' ' || (msg ->> 'fragments'));
     PERFORM pg_temp.assert('V815 (P12): a fee the Bursary reversed is dated by the confirmation that was reversed — in the paid set and in the reversals on that day, in neither on any other',
         coalesce(msg ->> 'p12' = 'in 1 reversed 1/2000 | after 0 reversed 1/3000 | before 0 reversed 1/9000', false), msg ->> 'p12');
@@ -58940,7 +58941,7 @@ BEGIN
     PERFORM pg_temp.assert('V815 (P27): the old portal''s wallet is not counted twice — a fee part covered by the imported top-ups counts once with the part received, one wholly covered is in no line (its student still a payer) and in the wallet, a fee of nothing counts once, and a student''s payments add up to what was received plus the wallet',
         coalesce(msg ->> 'p27' = 'E-WALLET TOP-UP=2/14000,SCHOOL FEES=1/5000 | all 3/19000 wallet 2/14000 payers 1 | paid 33000 | only a covered fee n 0 amount 0 wallet 1/6000 payers 1 in no line 0 | nothing owed n 1 amount 0', false), msg ->> 'p27');
     PERFORM pg_temp.assert('V815 (P28): the refunds that name no payment and the funders'' credits are the enquiry''s own cards over a battery of filters (nothing where the enquiry shows nothing), the report''s net is the enquiry''s net',
-        coalesce(msg ->> 'p28' = '3000/7000 3000/7000 3000/7000 3000/7000 3000/7000 3000/0 0/7000 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 | report 3000/7000 | net 354586 = 354586', false), msg ->> 'p28');
+        coalesce(msg ->> 'p28' = '3000/7000 3000/7000 3000/7000 3000/7000 3000/7000 3000/0 0/7000 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 same | report 3000/7000 | net 354586 = 354586', false), msg ->> 'p28');
     PERFORM pg_temp.assert('V815 (P29): the enquiry opened from a line shows the line''s own cards — the refunds that name no payment and the funders'' credits, which belong to no line, are left out; without a line they are the enquiry''s own',
         coalesce(msg ->> 'p29' = '0/0/295000 | without 3000/7000 | line 295000', false), msg ->> 'p29');
     PERFORM pg_temp.assert('V815 (P30): a reference replaced by a later one is never in the report, the paid set or the received rows of the enquiry',
