@@ -312,7 +312,10 @@ class IncomePeriodsTest {
         Register r = new Register("2026/2027");
         assertThatThrownBy(() -> IncomePeriods.resolve("last_fortnight", null, null, null, null, TODAY, r))
                 .satisfies(t -> assertThat(codeOf(t)).isEqualTo("INCOME_PERIOD"));
-        assertThatThrownBy(() -> IncomePeriods.resolve(null, null, null, null, null, TODAY, r))
+        assertThatThrownBy(() -> IncomePeriods.resolve("", null, null, null, null, TODAY, r))
+                .satisfies(t -> assertThat(codeOf(t)).isEqualTo("INCOME_PERIOD"));
+        // the named-session preset with no session given
+        assertThatThrownBy(() -> IncomePeriods.resolve("session", null, null, null, null, TODAY, r))
                 .satisfies(t -> assertThat(codeOf(t)).isEqualTo("INCOME_PERIOD"));
     }
 
