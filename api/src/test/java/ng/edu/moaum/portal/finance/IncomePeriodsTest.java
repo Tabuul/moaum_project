@@ -349,7 +349,7 @@ class IncomePeriodsTest {
 
     @Test
     void overlappingSessionsKeepTheirOwnFirstDay() {
-        // 2027/2028 starts 2027-08-01, before 2027/2026 ended + 1 (2027-09-01): the overlap of V377, no gap to tile
+        // 2027/2028 starts 2027-08-01, before 2026/2027 ended + 1 (2027-09-01): the overlap of V377, no gap to tile
         LocalDate later = d("2028-01-15");
         IncomePeriods.Resolved s = IncomePeriods.resolve("session", null, "2027/2028", null, null, later, new Register("2027/2028"));
         window(s.current(), "2027-08-01", "2028-01-15", true);
