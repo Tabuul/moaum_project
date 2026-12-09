@@ -138,9 +138,22 @@ class IncomeSettingsIT {
         // the name is judged as the report shows it: the same name with a full stop is the same line, and a name that reads as a number alone is no name
         refused(http.put(ItSupport.token("ict"), url, Map.of("reportLabel", alphaName + ".", "reason", "integration test")), 422, "REPORT_LABEL_COLLISION");
         refused(http.put(ItSupport.token("ict"), url, Map.of("reportLabel", "1234-", "reason", "integration test")), 422, "REPORT_LABEL_INVALID");
+        // a name led by two item codes is judged as the report shows it, not as one tidy pass leaves it
+        refused(http.put(ItSupport.token("ict"), url, Map.of("reportLabel", "1234-5678-" + alphaName.toLowerCase(), "reason", "integration test")), 422, "REPORT_LABEL_COLLISION");
+        refused(http.put(ItSupport.token("ict"), url, Map.of("reportLabel", "123-456-7890-", "reason", "integration test")), 422, "REPORT_LABEL_INVALID");
         ResponseEntity<Map> merged = http.put(bursar, url, Map.of("reportLabel", alphaName, "reason", "the two are one line on the report"));
         assertThat(merged.getStatusCode().value()).as(String.valueOf(merged.getBody())).isEqualTo(200);
         assertThat(merged.getBody().get("effective")).isEqualTo(alphaName);
+    }
+
+    @Test
+    void theNamesAreReadWhereTheyAreSetNotInAnotherOfTheHoldersOffices() {
+        // one person holding ICT and an office that has nothing to do with the report reads the settings acting as ICT, and is refused acting as the other
+        String both = TestTokens.token(UUID.randomUUID(), List.of("ict", "lecturer"));
+        refused(http.getAs(both, "lecturer", INCOME + "/settings"), 403, null);
+        ok(http.getAs(both, "ict", INCOME + "/settings"));
+        // the Bursar's office reads the officers; ICT's does not
+        assertThat(ok(http.getAs(ItSupport.token("bursar"), "bursar", INCOME + "/settings")).get("canGrant")).isEqualTo(true);
     }
 
     @Test

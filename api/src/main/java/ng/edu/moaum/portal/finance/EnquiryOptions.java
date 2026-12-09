@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 class EnquiryOptions {
 
     /** how the report names the payments of a category: its report name, else its label tidied (finance.income_item_tidy) */
-    static final String ITEM_SQL = "coalesce(nullif(btrim(c.report_label), ''), finance.income_item_tidy(c.label))";
+    static final String ITEM_SQL = "finance.income_item_label(c.code, c.report_label, c.label, '')";
     /** the line that holds every payment no configured category names (category OTHER), said in words */
     static final String OTHER_WORDS = "Old-portal and unclassified payments";
 

@@ -193,7 +193,7 @@ calls `/report` and builds a file by hand without the audit call, is seen as a r
 ## Settings
 
 - **Report names** (the Bursar, ICT, admin and super): the name a category carries on the report. Capitals, 2–80 characters, letters, digits and
-  `& / ( ) . , ' + -`, no Pay Point code, not all digits, a reason of 3–300 characters; the Bursar's blank resets it. A name equal to **another
+  `& / ( ) . , ' + -`, no Pay Point code, not all digits, a reason of 3–300 characters; the Bursar's blank resets it. The name is tidied as the report tidies it, until nothing more changes (a trailing full stop or dash and a leading item code are dropped, however many codes lead), and what is stored, judged against the other categories and returned is that name, so the settings screen, the filter choices and the report line always read alike. A name equal to **another
   category's** is refused (`REPORT_LABEL_COLLISION`) unless the Bursar saves it: two categories that are one line on purpose are the Bursar's
   decision. The category `OTHER` is never named. A save takes as long as a category save (the classification memo is rebuilt over the ledger).
 - **Categories for Students Account Officers** (the Bursar only; never super or ICT): one set a person, replaced as a whole (the categories no
@@ -211,7 +211,8 @@ calls `/report` and builds a file by hand without the audit call, is seen as a r
 
 All under `/api/v1/finance/income`. The report, its options, the consolidated read and the audit post are pinned to the acting reader office
 (403 otherwise). The settings endpoints (`GET /settings`, `PUT /report-labels/{code}`, `PUT /officers/{personId}/categories`) are open to the offices that
-may set them (`@PreAuthorize`), and the database functions behind them judge the ACTING office themselves and refuse with 42501 otherwise (the Bursar alone
+may set them (`@PreAuthorize`). `GET /settings` is then pinned to the ACTING office (403 unless it is the Bursar, ICT, admin or super), and the
+two writes are judged again by the database functions behind them, which read the acting office and refuse with 42501 otherwise (the Bursar alone
 assigns categories; the Bursar, and ICT, admin and super, name lines). Errors: `INCOME_PERIOD`, `INCOME_PERIOD_FUTURE`,
 `INCOME_SESSION_UNKNOWN`, `INCOME_STATUS`, `INCOME_AUDIT_ACTION`, `INCOME_AUDIT_UNKNOWN`, `INCOME_CONSOLIDATED_TOO_WIDE`, `ENQUIRY_FILTER`,
 `ENQUIRY_AS_OF`, `SCOPE_COLLEGE`, `SCOPE_FACULTY`, `SCOPE_CATEGORY`, `REPORT_LABEL_*`, `REPORT_GRANT_*`.
@@ -222,7 +223,7 @@ assigns categories; the Bursar, and ICT, admin and super, name lines). Errors: `
 | `GET /report` | the report: `title`, `period`, `scope`, `filters`, `items`, `total`, `cards`, `apart`, `series`, `comparison`, `reconciliation`, `notes`, `applied`, `asOf`, `accessId` |
 | `GET /consolidated` | the same header, `overall`, `scopeKind`, `scopes`, `reconciliation`; logs EXPORT_CONSOLIDATED |
 | `POST /audit` | `{accessId, action}`: records a print or export from the stored read |
-| `GET /settings` | the names, the officers with their categories, the category choices (bursar, ict, admin, super) |
+| `GET /settings` | the names and the category choices (acting as the Bursar, ICT, admin or super); the officers with their categories only when acting as the Bursar |
 | `PUT /report-labels/{code}` | `{reportLabel, reason}` → `{code, effective}` |
 | `PUT /officers/{personId}/categories` | `{categories, reason, clear}` (the Bursar) |
 

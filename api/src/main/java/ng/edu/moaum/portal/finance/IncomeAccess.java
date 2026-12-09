@@ -33,6 +33,8 @@ class IncomeAccess {
     static final Set<String> READER_OFFICES = Set.of("bursar", "studentaccounts", "financecontroller", "facultyfinance", "audit", "deputyaudit");
     /** who names the lines of the report (the database checks the office again: REPORT_LABEL_OFFICE) */
     static final String LABEL_SETTERS = "hasAnyAuthority('OFFICE_bursar','OFFICE_ict','OFFICE_admin','OFFICE_super')";
+    /** the same offices, for the check of the acting office */
+    static final Set<String> SETTER_OFFICES = Set.of("bursar", "ict", "admin", "super");
     /** who assigns payment categories to a Students Account Officer (the database checks the office again: REPORT_GRANT_OFFICE) */
     static final String GRANTORS = "hasAnyAuthority('OFFICE_bursar')";
     /** who reads the access log of the enquiry and the report: Internal Audit, and Super Administrator (with the searched terms left out) */
@@ -56,6 +58,14 @@ class IncomeAccess {
         String o = office();
         if (o == null || !READER_OFFICES.contains(o)) {
             throw new AccessDeniedException("The payment reports are read in a Bursary, College or Faculty finance office or Internal Audit; switch to it.");
+        }
+    }
+
+    /** refuses (403) unless the acting office is one that names the lines of the report */
+    void pinSetters() {
+        String o = office();
+        if (o == null || !SETTER_OFFICES.contains(o)) {
+            throw new AccessDeniedException("The report names are read where they are set: in the Bursary, or as ICT, the Administrator or the Super Administrator; switch to that office.");
         }
     }
 

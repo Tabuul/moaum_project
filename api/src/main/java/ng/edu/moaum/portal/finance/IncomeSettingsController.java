@@ -53,12 +53,13 @@ class IncomeSettingsController {
     @PreAuthorize(IncomeAccess.LABEL_SETTERS)
     @Transactional(readOnly = true)
     Map<String, Object> settings() {
+        access.pinSetters();
         boolean bursar = "bursar".equals(access.office());
         Map<String, Object> out = new LinkedHashMap<>();
         List<Map<String, Object>> labels = new ArrayList<>();
         for (Map<String, Object> r : jdbc.sql("""
                 SELECT c.code, c.label, c.report_label, c.active, c.revenue, c.ord,
-                       coalesce(nullif(btrim(c.report_label), ''), finance.income_item_tidy(c.label)) AS effective
+                       finance.income_item_label(c.code, c.report_label, c.label, '') AS effective
                   FROM finance.payment_category c WHERE c.code <> 'OTHER' ORDER BY c.ord, c.code
                 """).query().listOfRows()) {
             Map<String, Object> m = new LinkedHashMap<>();

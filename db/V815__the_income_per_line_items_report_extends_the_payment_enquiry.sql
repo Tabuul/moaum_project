@@ -176,7 +176,7 @@ RETURNS text LANGUAGE plpgsql AS $fn$
 DECLARE v_actor uuid := nullif(current_setting('moaum.actor_id', true), '')::uuid;
         v_office text := nullif(current_setting('moaum.actor_office', true), '');
         v_code text := upper(btrim(coalesce(p_code, '')));
-        v_label text; v_reason text := btrim(coalesce(p_reason, ''));
+        v_label text; v_next text; v_i int; v_reason text := btrim(coalesce(p_reason, ''));
 BEGIN
     IF v_actor IS NULL OR v_office IS NULL THEN
         RAISE EXCEPTION 'REPORT_LABEL_ACTOR: a report name is set by a person acting in an office' USING ERRCODE = '42501';
@@ -198,9 +198,15 @@ BEGIN
            OR v_label ~ '(^|[^A-Z0-9])S[0-9]{3}([^A-Z0-9]|$)' OR v_label ~ '^[0-9 ]+$' THEN
             RAISE EXCEPTION 'REPORT_LABEL_INVALID: a line is named in 2 to 80 letters, digits and & / ( ) . , '' + - , starting with a letter or a digit, with no Pay Point code and not a number alone' USING ERRCODE = '22023';
         END IF;
-        -- the name as the report shows it (a trailing full stop or dash is no part of a name, a leading item code is not kept), and it must still be a name
-        v_label := finance.income_item_tidy(v_label);
-        IF length(v_label) < 2 OR v_label ~ '^[0-9 ]+$' THEN
+        -- the name as the report shows it (a trailing full stop or dash is no part of a name, a leading item code is not kept): tidied until nothing
+        -- more changes, because a name led by two item codes loses one a pass; what is stored is then a name the tidy leaves as it is, so the stored
+        -- name, the name the collision test judges and the name the report shows are one, and it must still be a name
+        FOR v_i IN 1 .. 40 LOOP
+            v_next := finance.income_item_tidy(v_label);
+            EXIT WHEN v_next = v_label;
+            v_label := v_next;
+        END LOOP;
+        IF length(v_label) < 2 OR v_label ~ '^[0-9 ]+$' OR finance.income_item_tidy(v_label) <> v_label THEN
             RAISE EXCEPTION 'REPORT_LABEL_INVALID: a line is named in 2 to 80 letters, digits and & / ( ) . , '' + - , starting with a letter or a digit, with no Pay Point code and not a number alone' USING ERRCODE = '22023';
         END IF;
         IF v_office <> 'bursar' AND EXISTS (SELECT 1 FROM finance.payment_category c
