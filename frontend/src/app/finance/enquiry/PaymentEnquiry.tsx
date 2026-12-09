@@ -9,27 +9,19 @@
 import { useState } from "react";
 import type { Problem } from "@/lib/api";
 import { Btn, Note, Panel, PBody, Pil, Tiles, Two } from "@/components/proto/ui";
-import { Field, Modal, money } from "@/components/proto/blocks";
-import { SearchSelect } from "@/components/proto/SearchSelect";
+import { Modal, money } from "@/components/proto/blocks";
 import { Donut, HBars, VZ } from "@/components/proto/vz";
 import { notify, notifyProblem } from "@/components/proto/Toast";
 import { useQueryNav } from "@/lib/query-nav";
 import { useJson } from "@/lib/use-json";
 import { brandedPrint, brandedXlsx, docSerial, downloadBlob } from "@/lib/exportbrand";
 import {
-  EMPTY_FILTERS, EXPORT_HEADERS, PRESETS, STATUS_KIND, STATUS_WORDS, apiQuery, appliedLines, applyPreset, drill, exportCells, gatewayWord, lagosDateTime,
-  outstandingHref, pageHref, payerName, receivedTotal, rowsSummary, statusWord, withFilters, type EnquiryFilters, type EnquiryRow,
+  EMPTY_FILTERS, EXPORT_HEADERS, STATUS_KIND, STATUS_WORDS, apiQuery, appliedLines, drill, exportCells, gatewayWord, lagosDateTime,
+  outstandingHref, pageHref, payerName, receivedTotal, rowsSummary, statusWord, withFilters, type EnquiryFilters, type EnquiryOptions, type EnquiryRow,
 } from "@/lib/payment-enquiry";
+import { EnquiryFilterBar } from "./EnquiryFilterBar";
 
-interface Code { code: string; name: string; faculty_code?: string; dept_code?: string }
-export interface EnquiryOptions {
-  college: boolean; collegeFaculties: string[]; currentSession: string | null; sessions: string[];
-  faculties: Code[]; departments: Code[]; programmes: Code[];
-  cohorts: { id: string; code: string; name: string; programme_code: string; status: string; entry_session: string; level: number }[];
-  categories: { code: string; label: string; purpose: string | null; revenue: boolean; obligation: boolean }[];
-  purposes: { code: string; label: string }[]; statuses: string[]; sources: string[]; channels: string[]; gateways: string[];
-  studentStatuses: string[]; levels: number[];
-}
+export type { EnquiryOptions };
 export interface PaymentsPage {
   rows: EnquiryRow[]; matchCount: number | null; matchTotal: number | string | null; next: string | null; asOf: string; sort: string; limit: number;
   applied: Record<string, unknown>; exportId?: string; queryId?: string;
@@ -60,26 +52,6 @@ const STATUS_COLOUR: Record<string, string> = { SUCCESSFUL: VZ.good, PART_REFUND
 const naira = (v: number | string | null | undefined) => money(Number(v ?? 0));
 const n = (v: number | string | null | undefined) => Number(v ?? 0);
 
-/** a multi-select of short codes, as checkboxes in a fold */
-function Many({ id, label, all, value, options, onChange }: { id: string; label: string; all: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) {
-  const chosen = value.split(",").filter(Boolean);
-  const toggle = (v: string) => onChange((chosen.includes(v) ? chosen.filter((x) => x !== v) : [...chosen, v]).join(","));
-  return (
-    <Field id={id} label={label}>
-      <details className="ctl" id={id} style={{ position: "relative" }}>
-        <summary style={{ cursor: "pointer" }}>{chosen.length ? options.filter((o) => chosen.includes(o.value)).map((o) => o.label).join(", ") : all}</summary>
-        <div style={{ display: "grid", gap: 4, marginTop: 6, maxHeight: 220, overflowY: "auto" }}>
-          {options.map((o) => (
-            <label key={o.value} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <input type="checkbox" className="pchk" checked={chosen.includes(o.value)} onChange={() => toggle(o.value)} /> {o.label}
-            </label>
-          ))}
-        </div>
-      </details>
-    </Field>
-  );
-}
-
 export function PaymentEnquiry({ filters, options, page, summary, officer }: { filters: EnquiryFilters; options: EnquiryOptions; page: PaymentsPage; summary: SummaryView; officer: string | null }) {
   const go = useQueryNav();
   const [draft, setDraft] = useState<EnquiryFilters>(filters);
@@ -94,8 +66,6 @@ export function PaymentEnquiry({ filters, options, page, summary, officer }: { f
     programmes: Object.fromEntries(o.programmes.map((x) => [x.code, x.name])), cohorts: Object.fromEntries(o.cohorts.map((x) => [x.id, `${x.code} · ${x.name}`])),
     categories: Object.fromEntries(o.categories.map((x) => [x.code, x.label])),
   };
-  const depts = o.departments.filter((x) => !draft.faculty || x.faculty_code === draft.faculty);
-  const progs = o.programmes.filter((x) => (!draft.faculty || x.faculty_code === draft.faculty) && (!draft.dept || x.dept_code === draft.dept));
   const c = summary.cards;
   const by = (dim: string) => summary.by[dim] ?? [];
   const label = (b: Breakdown) => (b.dim === "LEVEL" ? (b.key ? `${b.key} Level` : "No level") : b.dim === "STATUS" ? statusWord(b.key) : b.label ?? b.key ?? "None");
@@ -110,110 +80,8 @@ export function PaymentEnquiry({ filters, options, page, summary, officer }: { f
         from an earlier session and a NELFUND wallet settlement are shown apart, never added to it.{o.college ? " Another faculty's payments are never read here." : ""}
       </Note>
 
-      <Panel title="Filters" right={<span className="row row--inline">
-        <Btn kind="ghost" onClick={() => apply(EMPTY_FILTERS)}>Clear filters</Btn>
-        <Btn kind="primary" onClick={() => apply(draft)}>Apply filters</Btn>
-      </span>}>
-        <PBody>
-          <div className="eyebrow">Date and session</div>
-          <div className="grid grid--4">
-            <Field id="pe-pre" label="Date">
-              <select id="pe-pre" className="ctl" value={draft.preset} onChange={(e) => setDraft(applyPreset(draft, e.target.value, o.currentSession))}>
-                {PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-              </select>
-            </Field>
-            <div className="grid grid--2" style={{ gap: "var(--s-2)" }}>
-              <Field id="pe-from" label="From"><input id="pe-from" type="date" className="ctl" value={draft.from} onChange={(e) => set({ from: e.target.value })} /></Field>
-              <Field id="pe-to" label="To"><input id="pe-to" type="date" className="ctl" value={draft.to} onChange={(e) => set({ to: e.target.value })} /></Field>
-            </div>
-            <Field id="pe-ses" label="Session">
-              <SearchSelect id="pe-ses" value={draft.session} allLabel={o.college || draft.from || draft.to ? "All sessions" : "The current session"} placeholder="Search a session…"
-                options={o.sessions.map((s) => ({ value: s, label: s }))} onChange={(v) => set({ session: v })} />
-            </Field>
-            <Field id="pe-sem" label="Semester">
-              <select id="pe-sem" className="ctl" value={draft.semester} onChange={(e) => set({ semester: e.target.value })}>
-                <option value="">Any semester</option><option value="1">First</option><option value="2">Second</option><option value="3">Summer</option>
-              </select>
-            </Field>
-          </div>
-          <div className="eyebrow" style={{ marginTop: "var(--s-3)" }}>Academic</div>
-          <div className="grid grid--4">
-            <Field id="pe-fac" label="Faculty">
-              <SearchSelect id="pe-fac" value={draft.faculty} allLabel={o.college ? "All the College's faculties" : "All faculties"} placeholder="Search a faculty…"
-                options={o.faculties.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ faculty: v })} />
-            </Field>
-            <Field id="pe-dept" label="Department">
-              <SearchSelect id="pe-dept" value={draft.dept} allLabel="All departments" placeholder="Search a department…"
-                options={depts.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ dept: v })} />
-            </Field>
-            <Field id="pe-prog" label="Programme">
-              <SearchSelect id="pe-prog" value={draft.programme} allLabel="All programmes" placeholder="Search a programme…"
-                options={progs.map((x) => ({ value: x.code, label: x.name }))} onChange={(v) => set({ programme: v })} />
-            </Field>
-            <Field id="pe-lvl" label="Level">
-              <select id="pe-lvl" className="ctl" value={draft.level} onChange={(e) => set({ level: e.target.value })}>
-                <option value="">All levels</option>{o.levels.map((l) => <option key={l} value={l}>{l} Level</option>)}
-              </select>
-            </Field>
-            <Field id="pe-coh" label="MBBS cohort">
-              <SearchSelect id="pe-coh" value={draft.cohort} allLabel="Any cohort" placeholder="Search a cohort…"
-                options={o.cohorts.map((x) => ({ value: x.id, label: `${x.code} · ${x.name}` }))} onChange={(v) => set({ cohort: v })} />
-            </Field>
-            <Field id="pe-adm" label="Admission year">
-              <SearchSelect id="pe-adm" value={draft.adm} allLabel="Any year" placeholder="Entry session…"
-                options={o.sessions.map((s) => ({ value: s, label: s }))} onChange={(v) => set({ adm: v })} />
-            </Field>
-          </div>
-          <div className="eyebrow" style={{ marginTop: "var(--s-3)" }}>Payment</div>
-          <div className="grid grid--4">
-            <Many id="pe-cat" label="Categories" all="Every category" value={draft.category} onChange={(v) => set({ category: v })}
-              options={o.categories.map((x) => ({ value: x.code, label: x.label }))} />
-            <Field id="pe-pur" label="Purpose">
-              <SearchSelect id="pe-pur" value={draft.purpose} allLabel="Any purpose" placeholder="Search a purpose…"
-                options={o.purposes.map((x) => ({ value: x.code, label: x.label }))} onChange={(v) => set({ purpose: v })} />
-            </Field>
-            <Many id="pe-st" label="Status" all="Every status" value={draft.status} onChange={(v) => set({ status: v })}
-              options={o.statuses.map((s) => ({ value: s, label: statusWord(s) }))} />
-            <Field id="pe-ch" label="Channel">
-              <SearchSelect id="pe-ch" value={draft.channel} allLabel="Any channel" placeholder="Search a channel…"
-                options={o.channels.map((x) => ({ value: x, label: x }))} onChange={(v) => set({ channel: v })} />
-            </Field>
-            <Field id="pe-gw" label="Gateway">
-              <select id="pe-gw" className="ctl" value={draft.gateway} onChange={(e) => set({ gateway: e.target.value })}>
-                <option value="">Any gateway</option>{o.gateways.map((g) => <option key={g} value={g}>{gatewayWord(g)}</option>)}
-              </select>
-            </Field>
-            <Field id="pe-ref" label="Transaction reference"><input id="pe-ref" className="ctl" value={draft.ref} onChange={(e) => set({ ref: e.target.value })} placeholder="Portal or gateway reference" /></Field>
-            <Field id="pe-rc" label="Receipt number"><input id="pe-rc" className="ctl" value={draft.receipt} onChange={(e) => set({ receipt: e.target.value })} /></Field>
-            <div className="grid grid--2" style={{ gap: "var(--s-2)" }}>
-              <Field id="pe-amin" label="Amount from"><input id="pe-amin" className="ctl" inputMode="decimal" value={draft.amin} onChange={(e) => set({ amin: e.target.value })} /></Field>
-              <Field id="pe-amax" label="Amount to"><input id="pe-amax" className="ctl" inputMode="decimal" value={draft.amax} onChange={(e) => set({ amax: e.target.value })} /></Field>
-            </div>
-          </div>
-          <div className="eyebrow" style={{ marginTop: "var(--s-3)" }}>Student</div>
-          <div className="grid grid--4">
-            <Field id="pe-nm" label="Name"><input id="pe-nm" className="ctl" value={draft.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-            <Field id="pe-no" label="Matric or admission number"><input id="pe-no" className="ctl" value={draft.number} onChange={(e) => set({ number: e.target.value })} /></Field>
-            <Field id="pe-jb" label="JAMB number"><input id="pe-jb" className="ctl" value={draft.jamb} onChange={(e) => set({ jamb: e.target.value })} /></Field>
-            <Field id="pe-sx" label="Gender">
-              <select id="pe-sx" className="ctl" value={draft.sex} onChange={(e) => set({ sex: e.target.value })}>
-                <option value="">Any</option><option value="F">Female</option><option value="M">Male</option>
-              </select>
-            </Field>
-            <Field id="pe-ss" label="Student status">
-              <select id="pe-ss" className="ctl" value={draft.sstatus} onChange={(e) => set({ sstatus: e.target.value })}>
-                <option value="">Any status</option>{o.studentStatuses.map((s) => <option key={s} value={s}>{s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ")}</option>)}
-              </select>
-            </Field>
-            <Field id="pe-src" label="Payer">
-              <select id="pe-src" className="ctl" value={draft.src} onChange={(e) => set({ src: e.target.value })}>
-                <option value="">Every payer</option><option value="STUDENT">Students</option><option value="APPLICANT">Applicants</option>
-                <option value="PG">Postgraduate applicants</option><option value="JUPEB">JUPEB</option><option value="IUT">Transfer applicants</option>
-              </select>
-            </Field>
-          </div>
-        </PBody>
-      </Panel>
+      <EnquiryFilterBar draft={draft} set={set} setDraft={setDraft} options={o} apply={() => apply(draft)} clear={() => apply(EMPTY_FILTERS)}
+        sessionAllLabel={o.college || draft.from || draft.to ? "All sessions" : "The current session"} />
 
       <Tiles items={[
         ["Total received", naira(c.received), "var(--green-ink)", `net of refunds ${naira(c.net)}`, pageHref(BASE, withFilters(filters, { status: "SUCCESSFUL,PART_REFUNDED,REFUNDED" }))],
