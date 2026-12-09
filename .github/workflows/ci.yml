@@ -90,7 +90,9 @@ jobs:
     runs-on: ubuntu-24.04
     # 25, not 15: by November 2026 the job took 14 minutes on a fast runner (the property suite 6–8 of them, the demo accounts 3–4)
     # and a slow one passed 15 with nothing failing (2f453237: the suite 609 s against 471 s the run before)
-    timeout-minutes: 25
+    # 40, not 25: by 9 December 2026 the job took 17 to 20 minutes on an ordinary runner (the property suite 12 to 15 of them) and a slow one
+    # was cancelled at 25 with every step green up to the last (49732b07: the suite 19.1 minutes, the demo accounts then running)
+    timeout-minutes: 40
 
     services:
       postgres:
