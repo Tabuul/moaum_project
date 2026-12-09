@@ -93,8 +93,10 @@ A batch and its rows are never deleted (a trigger refuses it). A row's values ar
   is told once (`told_at`; event key `pg-migrated:<application>`), by email and SMS. The notice gives the new and old numbers and
   says how to sign in. A new applicant's stored password is a sealed cost-12 hash of a secret nobody holds, but since V709 they
   sign in on the old number, the new number or the email, with either number as the first password, and choose their own at once;
-  an admitted one opens the student portal on the admission number first (docs/pg-migrated-applicant-first-sign-in.md). An
-  applicant the migration links keeps their own password and is told to use "Forgot password" if they have not set one.
+  an admitted one opens the student portal on the admission number first (docs/pg-migrated-applicant-first-sign-in.md). The
+  password they then choose on the applicant portal reaches the student account whichever way it was reached (V817), and ICT
+  Support may reset an admitted one to that first password. An applicant the migration links keeps their own password and is told
+  to use "Forgot password" if they have not set one.
 
 ## Application fee payments uploaded in the Old Fees History layout (V786)
 

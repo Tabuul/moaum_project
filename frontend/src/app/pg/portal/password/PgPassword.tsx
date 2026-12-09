@@ -49,7 +49,7 @@ export function PgPassword({ state }: { state: PgPasswordState }) {
           <Field id="pgp-cur" label={state.mustChange ? "The number you signed in with" : "Current password"} hint={state.mustChange ? "Your application number, or the old portal's" : undefined} required>
             <PasswordInput id="pgp-cur" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} />
           </Field>
-          <Field id="pgp-new" label="New password" required hint="Eight characters or more; not your application number, old or new">
+          <Field id="pgp-new" label="New password" required hint="Eight characters or more; not your application number, old or new; once you have them, not your admission number or your matriculation number, nor a password that contains one of them">
             <PasswordInput id="pgp-new" autoComplete="new-password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} />
           </Field>
           <Field id="pgp-again" label="New password again" required error={f.again && f.again !== f.next ? "The two do not match" : undefined}>

@@ -80,7 +80,7 @@ export function LoginTicketReset({ first, summary }: { first: TicketPage; summar
   return (
     <>
       <PageHead title="Bulk password reset" eyebrow="ICT Support Desk"
-        description="The open Login Issues tickets — a student's own, and those asked from the sign-in page with the student who holds the number given. Select the eligible, all at once, and reset them together: each student is reset once to the matriculation number and must change it at the next sign-in, and every ticket of theirs is resolved with it. A ticket that cannot be reset says why and stays on the desk. No password is shown or recorded."
+        description="The open Login Issues tickets — a student's own, and those asked from the sign-in page with the student who holds the number given. Select the eligible, all at once, and reset them together: each student is reset once to the matriculation number (a postgraduate student just admitted signs in with the admission number) and must change it at the next sign-in, and every ticket of theirs is resolved with it. A ticket that cannot be reset says why and stays on the desk. No password is shown or recorded."
         actions={<><LinkBtn href="/helpdesk/password-reset">One student</LinkBtn><LinkBtn href="/helpdesk/password-reset/bulk/students">Students without a ticket</LinkBtn>
           <LinkBtn href="/helpdesk/password-reset/tickets">Resets from tickets</LinkBtn><LinkBtn href="/helpdesk/password-reset/history">Password reset history</LinkBtn></>} />
 

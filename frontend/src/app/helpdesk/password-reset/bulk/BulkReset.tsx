@@ -141,7 +141,7 @@ export function BulkReset({ f, list, summary, history }: { f: Filters; list: Can
   return (
     <>
       <PageHead title="Bulk password reset" eyebrow="ICT Support Desk — students without a ticket"
-        description="Choose the students — by search or by filter — and reset them together; the Login Issues tickets are reset from Bulk Password Reset. Each is reset to the matriculation number and must change it at the next sign-in; each is checked against your scope and the desk's policy, and a student who cannot be reset is named with the reason. No password is shown or recorded."
+        description="Choose the students — by search or by filter — and reset them together; the Login Issues tickets are reset from Bulk Password Reset. Each is reset to the matriculation number (a postgraduate student just admitted signs in with the admission number) and must change it at the next sign-in; each is checked against your scope and the desk's policy, and a student who cannot be reset is named with the reason. No password is shown or recorded."
         actions={<><LinkBtn href="/helpdesk/password-reset/bulk">Login Issues tickets</LinkBtn><LinkBtn href="/helpdesk/password-reset">One student</LinkBtn><LinkBtn href="/helpdesk/password-reset/history">Password reset history</LinkBtn></>} />
 
       {summary ? (

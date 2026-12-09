@@ -23,7 +23,8 @@ someone with the `ictagent` office who either was never posted or still has a li
 | `VIEW_LEVEL_HISTORY` | read the Level Change History |
 | `VIEW_RESET_HISTORY` | read the Password Reset History |
 
-The default credential is the matriculation number, which the student must change at the next sign-in. No e-mail is sent
+The default credential is the matriculation number (the admission number, for a postgraduate student on the register who has
+no matriculation number yet, V817), which the student must change at the next sign-in. No e-mail is sent
 and the password is never shown.
 
 The Head of the ICT Support Desk, the Director of ICT, admin and super already held every desk capability.

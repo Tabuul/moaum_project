@@ -43,7 +43,7 @@ export function Forgot() {
           ) : (
             <>
               <div className="field">
-                <label htmlFor="ident">Staff number, matriculation number, application number, email or JAMB number</label>
+                <label htmlFor="ident">Staff number, matriculation number, admission number, application number (postgraduate included), email or JAMB number</label>
                 <input id="ident" value={identifier} placeholder="e.g. MOAUM/STAFF/1234, MOAUM/SCI/24/0001, APP/26/000123 or you@example.com" autoComplete="username" onChange={(e) => setIdentifier(e.target.value)} />
               </div>
               {problem ? <ProblemNotice problem={problem} /> : null}

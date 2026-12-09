@@ -2,7 +2,9 @@
 
 ICT Support resets a student's portal password at the desk without e-mail. The default student credential is the
 **matriculation number**: it is the username, and until the student chooses a password it is also the password. The change
-is forced at the next sign-in, and the server enforces it.
+is forced at the next sign-in, and the server enforces it. A postgraduate student admitted on the old portal and put on the
+register, who has no matriculation number yet, signs in on the **admission number**, and the admission number is then the default
+credential (V817, the last section).
 
 ## What was already there, and what was reused
 
@@ -31,8 +33,8 @@ The server checks each of these in order:
 7. `iam.student_reset_check(student)` allows the reset:
    - `RESET_DISABLED`: the policy is switched off.
    - `RESET_MERGED_RECORD`: the record was merged into another (V431).
-   - `RESET_NO_MATRIC`: the record has no matriculation number. The answer reads "THIS STUDENT DOES NOT HAVE A VALID MATRICULATION NUMBER. PASSWORD RESET USING THE DEFAULT STUDENT CREDENTIAL POLICY IS NOT AVAILABLE." No number is ever invented.
-   - `RESET_STATUS`: the student's status is not one the policy allows. Withdrawn, expelled, transferred-out, deceased and rusticated students, and students not yet matriculated, are never reached.
+   - `RESET_NO_MATRIC`: the record has no matriculation number, except a postgraduate student on the register with an admission number and the status ADMITTED (V817: such a student signs in on the admission number). The answer reads "THIS STUDENT DOES NOT HAVE A VALID MATRICULATION NUMBER. PASSWORD RESET USING THE DEFAULT STUDENT CREDENTIAL POLICY IS NOT AVAILABLE." No number is ever invented.
+   - `RESET_STATUS`: the student's status is not one the policy allows. Withdrawn, expelled, transferred-out, deceased and rusticated students, and students not yet matriculated, are never reached, except the same postgraduate student (V817: the exception stands beside the policy's list, which cannot name ADMITTED).
 
 When all of these pass, the server:
 - Holds the student row, so a second click within a minute is the same reset (`alreadyDone`, nothing written twice).
@@ -43,7 +45,8 @@ When all of these pass, the server:
 - E-mails the student, if an address is on record, that ICT Support reset the password. The e-mail never says what the password is.
 - Answers with the outcome only. No password, hash or number is ever in the answer.
 
-**The matriculation number is never written anywhere, not even as a hash.** The sign-in door grants it while the account is in
+**The number the student signs in with is never written anywhere, not even as a hash** (the matriculation number, or the
+admission number of a student who has none yet, V817). The sign-in door grants it while the account is in
 the first-password state, exactly as it already did for a first sign-in. This meets the requirement that no plaintext be
 stored, and it is stronger than storing a hash of a guessable number.
 
@@ -66,7 +69,7 @@ The public sign-in page no longer says that the number is the first password (`A
 ## Screens
 
 - **ICT Support Desk → Student Password Reset** (`/helpdesk/password-reset`, menus of `ictagent`, `helpdeskhead`, `ict`, `admin`, `super`):
-  - server search by matriculation, JAMB or application number, name or phone, within the agent's reach;
+  - server search by matriculation, admission, JAMB or application number, name or phone, within the agent's reach;
   - the student's details and account state;
   - method, reason, ticket and unlock;
   - RESET STUDENT PASSWORD, a confirmation, RESETTING PASSWORD… while the server works, then PASSWORD RESET SUCCESSFUL or PASSWORD RESET FAILED with the reason.
@@ -76,11 +79,11 @@ The public sign-in page no longer says that the number is the first password (`A
   - V528: for the Head of the desk (and the Director of ICT, admin, super), **Resets by agent** above the list: each agent's resets today and in the last seven days (Lagos days), the daily average and the last one (`helpdesk.reset_counts`, `GET /api/v1/helpdesk/admin/password-resets/by-agent`), an agent at or past the alert figure marked.
 - **ICT Support Settings → Student support password reset**:
   - can be changed: on or off, unlock by default, ticket optional or required, the hourly limit per agent (none by default, V526), the statuses reached, and (V528) the day's count of one agent's resets at which the Head is told — once an agent a day, by e-mail and on the portal (`SUPPORT_RESET_ALERT`; the Director of ICT where no Head is in office); empty tells no one, and nothing is refused;
-  - fixed, not settings: the default password is the matriculation number, the change is always forced, and a reason is always required.
+  - fixed, not settings: the default password is the matriculation number (the admission number of a postgraduate student just admitted who has none, V817), the change is always forced, and a reason is always required.
 
 ## Bulk password reset (V559)
 
-Many students reset in one operation, by the same service as the single reset. There is no second reset system: each student is put on the first password by `StudentAuthService.resetToDefault`, the sign-in door accepts the matriculation number while `must_change` holds, and `PasswordChangeGate` forces the change.
+Many students reset in one operation, by the same service as the single reset. There is no second reset system: each student is put on the first password by `StudentAuthService.resetToDefault`, the sign-in door accepts the number the student signs in with (the matriculation number, or the admission number before one is issued) while `must_change` holds, and `PasswordChangeGate` forces the change.
 
 - **Who.**
   - The capability is `BULK_RESET_PASSWORD`. A Head of the posting grants it like any other capability; it is not in the V500 baseline.
@@ -96,7 +99,7 @@ Many students reset in one operation, by the same service as the single reset. T
   - The operation's record (`/bulk/{id}`) and **Bulk reset history** (`/bulk/history`, filterable by date, status, reference, officer or ticket number) are linked from the single reset and its history.
 - **Each student, failing alone** (`BulkPasswordResets`, its own transaction a student):
   - the item is locked first, so a cancel that reached it leaves it alone;
-  - checked again by `helpdesk.bulk_reset_check`: NOT_FOUND, OUT_OF_SCOPE ("ACCESS NOT AUTHORIZED"), RESET_DISABLED, RESET_MERGED_RECORD, RESET_NO_MATRIC ("MATRICULATION NUMBER NOT AVAILABLE") or RESET_STATUS ("STUDENT NOT ELIGIBLE");
+  - checked again by `helpdesk.bulk_reset_check`: NOT_FOUND, OUT_OF_SCOPE ("ACCESS NOT AUTHORIZED"), RESET_DISABLED, RESET_MERGED_RECORD, RESET_NO_MATRIC ("MATRICULATION NUMBER NOT AVAILABLE") or RESET_STATUS ("STUDENT NOT ELIGIBLE"), neither of which applies to the postgraduate student of V817;
   - the ticket rule of the policy applied;
   - reset, with its sessions ended;
   - recorded on the support ledger as a PASSWORD_RESET (method DEFAULT_CREDENTIAL) that names the BPR reference, plus the unlock where one was made;
@@ -123,8 +126,8 @@ Many students reset in one operation, by the same service as the single reset. T
   - For each student who is reset (or was reset moments before), `helpdesk.resolve_for_reset` takes the ticket through the desk's own steps: submitted → opened → in progress → resolved. Each step goes on the timeline in the agent's name. The requester receives the usual resolution e-mail, so the separate "password was reset" e-mail is not sent to that student.
   - A ticket already resolved or closed is left alone. A student who is not reset keeps the ticket open.
 - **Reset links for students without a matriculation number.**
-  - These students sign in with their admission or JAMB number. On the result and on the operation's record, **Send reset links (N)** sends each of them the single reset's one-hour link (V485's LINK method) to the e-mail and phone on their record, or to the login ticket's e-mail where the record has none.
-  - Each student is checked again first: still within scope and still without a number. One who has since been given a number is told to retry instead.
+  - These students sign in with their admission or JAMB number (a postgraduate student on the register with an admission number and no matriculation number is not among them since V817: the bulk reset puts such a student on the first password, the admission number, like any other). On the result and on the operation's record, **Send reset links (N)** sends each of them the single reset's one-hour link (V485's LINK method) to the e-mail and phone on their record, or to the login ticket's e-mail where the record has none.
+  - Each student is checked again first: still within scope and still refused for want of a number. One who can now be reset (given a matriculation number since, or, as a postgraduate student just admitted, reset to the admission number since V817) is told to retry the failed students instead.
   - The result is kept on the item: where the link went (masked), or why it was not sent, for example "NO E-MAIL OR PHONE ON RECORD". Each link goes on the support ledger and the ticket, and is never sent twice.
 - **Bulk resets apart in the Head's oversight.**
   - Every support act made inside a bulk reset names it (`helpdesk.support_action.bulk_id`). The API sets this from the transaction's `moaum.bulk_reset` for each student, and the `trg_support_action_bulk` trigger records it.
@@ -200,7 +203,7 @@ is a second reset. The user's word of 30 November 2026: "add password reset for 
 | | ICT Support | Students Account Officer, Bursar |
 |---|---|---|
 | Whose students | within the posting's scope (the Head, the Director of ICT, Admin and Super: every student) | every student (`SupportAccess.access`: the office reaches the University, as the Officer does on the level desk since V591); the office must be the one acted in (`SupportAccess.bursaryActing`: a person who holds a Bursary office and acts in another office is refused, so the ledger and the Bursary's list always say Bursary) |
-| Methods | `DEFAULT` (the matriculation number, change forced), `LINK`, `TEMPORARY` (on a ticket) | `DEFAULT` and `LINK`; `TEMPORARY` is refused (`SUPPORT_RESET_METHOD`): it is issued only on a ticket, and the Bursary holds no queue |
+| Methods | `DEFAULT` (the matriculation number, or the admission number of a postgraduate student with none yet, change forced), `LINK`, `TEMPORARY` (on a ticket) | `DEFAULT` and `LINK`; `TEMPORARY` is refused (`SUPPORT_RESET_METHOD`): it is issued only on a ticket, and the Bursary holds no queue |
 | Ticket | optional, or required by the policy | none: a ticket named is not taken, and the policy's ticket rule (ICT Support's) does not stop the Bursary |
 | Reason | ten characters or more (`SUPPORT_REASON_SHORT`) | the same |
 | The policy | the switch (`enabled`), the statuses, the unlock default and the hourly limit of ICT Support Settings | the same: a switched-off desk is off for the Bursary, and an hourly limit counts each officer's own resets |
@@ -229,7 +232,7 @@ migration: the ledger, the capability and the reset were already the desk's.
 
 Left to the University:
 
-- **The reset to the matriculation number is a way into the student's account until the student changes it.** ICT Support has had
+- **The reset to the matriculation number (or, for a postgraduate student with none yet, the admission number) is a way into the student's account until the student changes it.** ICT Support has had
   that power since V485; it holds no money-out powers. The Bursary's offices raise and approve refunds, and a student's refund account
   (source STUDENT) is recorded from the student's own screens, so an officer who resets and signs in as the student could name an account
   of their own, and nothing ties a Bursary reset to a later refund account. The ledger, the notice to the student, the ended sessions and the
@@ -239,3 +242,37 @@ Left to the University:
 - The ICT Support Settings' "Support ticket: Required" and the hourly limit are ICT Support's rules for its agents; the Bursary's offices reset on no ticket and under the policy's switch and statuses.
 - A reset link or a reset to the default credential still says in its refusals ("issue a temporary password on the student's ticket") what only ICT Support may do; the Bursary asks ICT Support then.
 - The list of the Bursary's resets shows the latest 100 of the last 30 days and says so when it is full.
+
+## A postgraduate student admitted on the old portal (V817, 9 December 2026)
+
+The owner's word of 9 December 2026, "pdg admitted student cant login nor change password" (docs/pg-migrated-applicant-first-sign-in.md,
+section "V817 (9 December 2026)"). A postgraduate applicant the old portal admitted, put on the register by V712, has an
+admission number and no matriculation number, and the status ADMITTED. The sign-in door already opened such a student on the
+admission number as the first password; the desk refused to reset them (`RESET_NO_MATRIC`, and `RESET_STATUS` because ADMITTED is
+not a status the policy lists, and the policy cannot list it).
+
+- **Who.** Only a postgraduate student (`entry_mode` POSTGRADUATE) with an admission number, no matriculation number and the status
+  ADMITTED passes the two checks now, in `iam.student_reset_check` (the single reset, the Bursary's) and `helpdesk.bulk_reset_check`
+  (the bulk reset and the reset from tickets). Every other student with no matriculation number, and every other status the policy
+  does not list, is refused as before; the switched-off policy, the merged record, the scope, the capability, the reason, the ticket
+  rule and the hourly limit apply to this student like any other. ICT Support Settings' list of statuses is not changed. So the
+  reset to the admission number is for postgraduate students just admitted only: an undergraduate, a JUPEB student or a
+  postgraduate student whose status is not ADMITTED, with no matriculation number, is still refused (`RESET_NO_MATRIC`) and goes
+  by the one-hour link or a temporary password on a ticket, and a student who has a matriculation number is reset to it.
+- **What the reset does** is the reset's own, unchanged: the account is put on the first password (a hash of a secret nobody
+  holds, must change on, any temporary password withdrawn), sessions end, the lock clears when asked, `support_reset_at` is set, and
+  the sign-in door accepts the admission number, as username and as password, until the student chooses their own at the forced
+  change. Nothing about the number is written.
+- **What the desk says.** The single reset's answer note and its ledger entry's summary say, for a student with no
+  matriculation number, that the student has none yet and signs in with the admission number; for every other student they say
+  what they said before. The words the desk uses for every student do not name the matriculation number alone, because one set of
+  words serves a student with a matriculation number and one without: the resolution a login ticket receives when it is reset,
+  the bulk reset's confirmation, its result words for a student who can be reset, and the descriptions on the reset screens
+  speak of the number the student signs in with, and say which number it is for a student with none yet; the reset policy's
+  panel says that the default credential is the matriculation number, the admission number before one is issued. The number
+  itself is never in an answer.
+- **A password chosen on the applicant portal afterwards is not carried over the reset.** While the account stays on the first
+  password the reset gave it, the applicant's password does not replace it (`admissions.pg_applicant_password_carried` leaves an
+  account with `support_reset_at` set while it must change).
+- **Once matriculated** (a matriculation number issued, the status changed) the student is reset to the matriculation number like
+  any other.

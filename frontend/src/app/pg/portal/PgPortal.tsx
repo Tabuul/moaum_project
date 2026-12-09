@@ -18,6 +18,7 @@ import { ProblemNotice } from "@/components/ProblemNotice";
 import { PayByCard } from "@/app/applicant/common";
 import { ReceiptCheck } from "@/components/ReceiptCheck";
 import { applicantReceiptTitle } from "@/lib/applicant-receipt";
+import { studentSignInWords } from "@/lib/pg-student-signin";
 
 interface Referee { name: string; email: string | null; phone: string | null; institution: string | null; position: string | null; submitted_at: string | null }
 interface PriorDegree { kind: string; institution: string | null; award: string | null; field?: string | null; class_of_degree: string | null; cgpa: number | null; year: number | null }
@@ -37,7 +38,15 @@ interface Me {
   /** the application's own history (V255) — each turn it took, the decisions' words sealed until the checking fee */
   history?: { kind: string; note: string | null; at: string }[];
   /** once admitted: the student record the applicant has become */
-  student?: { admission_no: string; matric_no: string | null; status: string } | null;
+  student?: {
+    admission_no: string; matric_no: string | null; status: string;
+    /** V817: the student account's password, in three states. onFirstPassword true: still on its first password (the number itself is the password,
+     *  and the student chooses their own at once). passwordIsHere true: the password chosen on this portal is the student's. Both false: the account
+     *  holds another password (one the student chose on the student portal or through a reset link, or a temporary one ICT Support issued).
+     *  Each is absent from an older answer, which reads as the password chosen here */
+    onFirstPassword?: boolean;
+    passwordIsHere?: boolean;
+  } | null;
   decisionLocked?: boolean; checkingConfirmedAt: string | null; acceptanceConfirmedAt: string | null;
   biodata: { sex: string | null; dateOfBirth: string | null; stateOfOrigin: string | null; lga: string | null; nationality?: string | null; contactAddress?: string | null };
   prior: { institution: string | null; award: string | null; classOfDegree: string | null; cgpa: number | null; year: number | null };
@@ -537,7 +546,7 @@ export function PgPortal() {
       {me.state === "ADMITTED" && me.student ? (
         <Note kind="ok" title="You are now a student of the University" action={<LinkBtn kind="primary" href="/login">Go to the Student Sign-in</LinkBtn>}>
           Your admission number is <b className="tnum">{me.student.admission_no}</b>{me.student.matric_no ? <>, and your matriculation number <b className="tnum">{me.student.matric_no}</b></> : null}.
-          Sign in to the student portal with the admission number and the password you chose here.
+          {" "}{studentSignInWords(me.student)}
           {oldAdmitted ? " You were admitted on the University's old portal: pay your school fees there. The fees you paid on the old portal are recorded from its payments; nothing more is asked of you here." : null}
         </Note>
       ) : null}

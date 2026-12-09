@@ -154,7 +154,8 @@ export function BulkConfirm({ preview, ids, tickets, retryOf, onClose, onEnded }
             the decision. Each student is checked again when it runs. The figure is in ICT Support Settings.
           </Note>
         ) : null}
-        <Note kind="info" title="Each student's temporary password will be their matriculation number">
+        <Note kind="info" title="Each student's temporary password will be the number they sign in with">
+          That is the matriculation number; a postgraduate student just admitted, who has none yet, signs in with the admission number.
           Every student reset must change the password at the next sign-in before anything else opens, and any open session is ended.
           {resolve && withTicket ? " A student whose ticket is resolved reads it there; the others are told by e-mail that ICT Support reset the password — never what it is."
             : " The student is told by e-mail that ICT Support reset the password — never what it is."}

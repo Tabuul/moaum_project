@@ -78,9 +78,11 @@ export function whole(op: Pick<Operation, "status" | "total" | "succeeded" | "fa
   };
 }
 
-/** what the students read on their resolved login ticket, unless the agent words it otherwise */
-export const DEFAULT_RESOLUTION = "Your portal password has been reset by ICT Support. Sign in with your matriculation number as your username and as your password; "
-  + "the portal will ask you at once to choose your own password. If you still cannot sign in, reopen this ticket and say what happens.";
+/** what the students read on their resolved login ticket, unless the agent words it otherwise (V817: a postgraduate student just admitted has
+ *  no matriculation number yet and signs in with the admission number, so the words name both and suit every student the reset reaches) */
+export const DEFAULT_RESOLUTION = "Your portal password has been reset by ICT Support. Sign in with your matriculation number (your admission number if you have no "
+  + "matriculation number yet) as your username and as your password; you choose a new password at once. "
+  + "If you still cannot sign in, reopen this ticket and say what happens.";
 
 /** an operation the server is still working through (its progress is read until it ends) */
 export function running(status: string): boolean {

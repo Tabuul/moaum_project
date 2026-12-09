@@ -48,8 +48,8 @@ class TicketPasswordResetController {
 
     static final String CAPABILITY = "BULK_RESET_FROM_TICKETS";
     static final int MAX = 10_000;
-    static final String DEFAULT_RESOLUTION = "Student portal password was reset successfully. Sign in with your matriculation number as the username and as the "
-            + "temporary password; you must choose a new password at once.";
+    static final String DEFAULT_RESOLUTION = "Student portal password was reset successfully. Sign in with your matriculation number (your admission number if you have no "
+            + "matriculation number yet) as the username and as the temporary password; you must choose a new password at once.";
 
     private final JdbcClient jdbc;
     private final SupportAccess support;
@@ -295,7 +295,7 @@ class TicketPasswordResetController {
         SupportAccess.Access a = support.access(auth);
         return jdbc.sql("""
                 SELECT b.reference, t.number, upper(btrim(s.surname)) || coalesce(', ' || nullif(btrim(s.other_names), ''), '') AS full_name, s.matric_no,
-                       'Default credential (matriculation number), from the ticket' AS reset_type, x.status AS result, coalesce(x.note, i.failure_words) AS reason,
+                       'Default credential (the number the student signs in with), from the ticket' AS reset_type, x.status AS result, coalesce(x.note, i.failure_words) AS reason,
                        helpdesk.person_name(b.initiated_by) AS actor, coalesce(x.resolved_at, i.processed_at, b.created_at) AS at
                   FROM helpdesk.bulk_reset_ticket x
                   JOIN helpdesk.bulk_reset b ON b.id = x.bulk_id

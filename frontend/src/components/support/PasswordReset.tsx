@@ -3,7 +3,8 @@
 /**
  * A student's password reset at the ICT Support Desk (V346, V485) — the one reset screen, used on the Student Password Reset page
  * and from the student's support record. The student and the account as the server reads them (never a hash, never a password);
- * the method: the default student credential where the record allows it (the matriculation number, changed at the next sign-in),
+ * the method: the default student credential where the record allows it (the number the student signs in with — the matriculation
+ * number, or, for a postgraduate student just admitted who has none yet, the admission number — changed at the next sign-in),
  * a reset link to the student's address, or a temporary password on the student's ticket; the reason, the ticket, the unlock
  * choice; RESET STUDENT PASSWORD, confirmed, RESETTING PASSWORD… while the server works, then the outcome in words. The server
  * decides every part of it again — the capability, the scope, the record, the policy — and keeps the record of it.
@@ -14,7 +15,7 @@ import { notify } from "@/components/proto/Toast";
 import { Btn, Note, Pil } from "@/components/proto/ui";
 import { Field, Modal } from "@/components/proto/blocks";
 import {
-  PASSWORD_STATUS_WORD, RESET_REASON_MIN, accountWord, failureWords, methodsFor, reasonOk, resetBody,
+  PASSWORD_STATUS_WORD, RESET_REASON_MIN, accountWord, defaultResetNote, failureWords, methodsFor, reasonOk, resetBody,
   type ResetMethod, type ResetProblem, type ResetState,
 } from "@/lib/password-reset";
 
@@ -22,7 +23,7 @@ export interface TicketRef { id: string; number: string; subject?: string }
 interface TicketRow { id: string; number: string; subject: string; status: string }
 
 const METHOD_LABEL: Record<ResetMethod, string> = {
-  DEFAULT: "Reset to the default student credential — the student signs in with the matriculation number and must change the password at once",
+  DEFAULT: "Reset to the default student credential — the student signs in with the matriculation number (a postgraduate student just admitted signs in with the admission number) and must change the password at once",
   LINK: "Send a secure reset link to the student's email and phone",
   TEMPORARY: "Issue a temporary password at the desk — random, one sign-in, 24 hours, changed at once",
 };
@@ -179,7 +180,7 @@ export function PasswordReset({ studentId, ticket, inline, onClose, onDone }: {
         ) : r.method === "RESET_LINK" ? <Note kind="ok" title="PASSWORD RESET SUCCESSFUL">A one-hour, single-use link went to {String(r.sentTo)}. The student sets the new password; {bursary ? "the Bursary" : "ICT Support"} never sees it.</Note>
         : (
           <Note kind="ok" title="PASSWORD RESET SUCCESSFUL">
-            Student password has been reset successfully. The student will be required to change the password at next login.
+            {defaultResetNote(r.note)}
             {r.unlocked ? <span className="sub2" style={{ display: "block" }}>The account was unlocked.</span> : null}
             {Number(r.sessionsEnded ?? 0) > 0 ? <span className="sub2" style={{ display: "block" }}>{String(r.sessionsEnded)} open session{Number(r.sessionsEnded) === 1 ? "" : "s"} ended.</span> : null}
           </Note>

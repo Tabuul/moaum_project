@@ -134,6 +134,15 @@ export function failureWords(p: ResetProblem | null | undefined): string {
   return "PASSWORD RESET COULD NOT BE COMPLETED. PLEASE TRY AGAIN OR CONTACT THE ICT DIRECTOR.";
 }
 
+/** the words the desk's outcome box says after a reset to the default credential when the server gave none */
+export const DEFAULT_RESET_NOTE = "Student password has been reset successfully. The student will be required to change the password at next login.";
+
+/** V817: the server's own note on a reset to the default credential, shown as it came — it says which number the student signs in with when the
+ *  student has no matriculation number yet (the admission number); the plain sentence where the answer carries none */
+export function defaultResetNote(note: unknown): string {
+  return typeof note === "string" && note.trim() ? note.trim() : DEFAULT_RESET_NOTE;
+}
+
 /** the body the reset is sent with: the method, the reason, the ticket where there is one, and the unlock choice */
 export function resetBody(method: ResetMethod, reason: string, ticket: string | null, unlock: boolean): Record<string, unknown> {
   return { method, reason: reason.trim(), ticket: ticket || null, ...(method === "DEFAULT" ? { unlock } : {}) };

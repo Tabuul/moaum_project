@@ -46,7 +46,7 @@ password ticket can never be reached this way.
 | `TICKET_IN_OPERATION` | the ticket is in another reset that has not finished |
 | `TICKET_RESET_DONE` | the ticket's reset is done already (a reopened ticket may be reset again) |
 | `OUT_OF_SCOPE` | the student is outside the agent's `BULK_RESET_FROM_TICKETS` scope |
-| `NOT_FOUND`, `RESET_NO_MATRIC`, `RESET_STATUS`, `RESET_MERGED_RECORD`, `RESET_DISABLED` | the student's own checks, as for every reset (V559) |
+| `NOT_FOUND`, `RESET_NO_MATRIC`, `RESET_STATUS`, `RESET_MERGED_RECORD`, `RESET_DISABLED` | the student's own checks, as for every reset (V559); since V817 a postgraduate student with an admission number, no matriculation number and the status ADMITTED is not refused `RESET_NO_MATRIC` or `RESET_STATUS` (the same check, `helpdesk.bulk_reset_check`, serves this reset) |
 
 The ticket is checked when it is ticked, again under lock when the reset starts, and again by the worker just before its
 student is reset. Two agents ticking the same ticket reset its student once: a ticket can be in only one unfinished operation
@@ -66,8 +66,9 @@ of them asked from the sign-in page.
   student whose matriculation number, admission number or former matriculation number (V579) is the number given. The number is
   read as the sign-in help reads it: upper case, no spaces. When no student holds the number, or more than one does, there is no
   match (`TICKET_NO_STUDENT`). A request about the applicant portal or a staff account is never matched.
-- **It is reset like a student's own ticket.** It goes through the same checks and is reset to the matriculation number, which
-  the student changes at the next sign-in. The ticket is resolved, and its requester is e-mailed at the address given.
+- **It is reset like a student's own ticket.** It goes through the same checks and is reset to the matriculation number (to the
+  admission number for a postgraduate student on the register who has none yet, V817), which the student changes at the next
+  sign-in. The ticket is resolved, and its requester is e-mailed at the address given.
 - **The Head of the ICT Support Desk chose this on 20 October 2026.** What the person typed is not proven. Someone who typed another
   student's number could sign in as that student before the student does. Each reset stays on the ticket it was made from, which
   keeps the name, number, e-mail and phone given.
@@ -152,7 +153,8 @@ The reset is the same one the single reset and the student bulk reset make (V485
 a transaction of its own:
 
 - The student's account is put on its first password. The student signs in with the matriculation number as both username
-  and temporary password, and must choose a new password at once.
+  and temporary password (the admission number, for a postgraduate student on the register who has no matriculation number yet,
+  V817), and must choose a new password at once.
 - The matriculation number is never hashed or stored, open sessions end, and the account is unlocked when asked.
 - One support act (`PASSWORD_RESET`, method `DEFAULT_CREDENTIAL`) is filed on the newest of the student's tickets and names
   the operation. The audit trail carries the operation as its correlation.

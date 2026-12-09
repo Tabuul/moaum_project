@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linkable, needsApproval, notReset, partsOf, resultNote, resultWord, running, ticketsOf, whole, type OpItem } from "./bulk-reset.ts";
+import { DEFAULT_RESOLUTION, linkable, needsApproval, notReset, partsOf, resultNote, resultWord, running, ticketsOf, whole, type OpItem } from "./bulk-reset.ts";
 
 const item = (over: Partial<OpItem>): OpItem => ({
   student_id: "s", name: "ZZ, Student", number: null, programme: null, faculty: null, level: 100, status: "RESET", failure_code: null, failure_words: null,
@@ -52,4 +52,11 @@ test("a result reads in words, with what was done since", () => {
   assert.equal(resultNote(item({ status: "FAILED", failure_words: "MATRICULATION NUMBER NOT AVAILABLE", link_failure: "NO E-MAIL OR PHONE ON RECORD" })),
     "MATRICULATION NUMBER NOT AVAILABLE · No link sent: NO E-MAIL OR PHONE ON RECORD");
   assert.equal(resultNote(item({ ticket_resolved_at: "x" })), "Ticket resolved");
+});
+
+test("V817: the standing words of a resolved login ticket name both numbers, so they are true for a student with no matriculation number yet", () => {
+  assert.match(DEFAULT_RESOLUTION, /Sign in with your matriculation number \(your admission number if you have no matriculation number yet\) as your username and as your password; you choose a new password at once\./);
+  assert.doesNotMatch(DEFAULT_RESOLUTION, /with your matriculation number as your username/);
+  // the screen asks for twenty characters or more of what the students read
+  assert.ok(DEFAULT_RESOLUTION.trim().length >= 20);
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountWord, failureWords, methodsFor, reasonOk, resetBody } from "./password-reset.ts";
+import { DEFAULT_RESET_NOTE, accountWord, defaultResetNote, failureWords, methodsFor, reasonOk, resetBody } from "./password-reset.ts";
 
 test("the Bursary's offices are offered the default credential and the link, and no temporary password, ticket or not", () => {
   assert.deepEqual(methodsFor({ eligible: true, bursary: true }, false).map((m) => [m.method, m.enabled]), [["DEFAULT", true], ["LINK", true]]);
@@ -46,4 +46,16 @@ test("the account in a few words", () => {
   assert.deepEqual(accountWord({ has_account: false, locked: false, status: "ACTIVE" }), ["NOT YET OPENED", "grey"]);
   assert.deepEqual(accountWord({ has_account: true, locked: false, status: "ACTIVE" }), ["ACTIVE", "ok"]);
   assert.deepEqual(accountWord({ has_account: true, locked: false, status: "GRADUATED" }), ["GRADUATED", "info"]);
+});
+
+test("V817: the outcome box says the server's own note on a reset to the default credential, and the plain sentence where it gave none", () => {
+  const noMatric = "Student password has been reset successfully. This student has no matriculation number yet, so the student signs in with the admission number, and will be required to change the password at next login.";
+  assert.equal(defaultResetNote(noMatric), noMatric);
+  assert.equal(defaultResetNote(`  ${noMatric} `), noMatric);
+  assert.equal(defaultResetNote(undefined), DEFAULT_RESET_NOTE);
+  assert.equal(defaultResetNote(null), DEFAULT_RESET_NOTE);
+  assert.equal(defaultResetNote(""), DEFAULT_RESET_NOTE);
+  assert.equal(defaultResetNote("   "), DEFAULT_RESET_NOTE);
+  assert.equal(defaultResetNote(42), DEFAULT_RESET_NOTE);
+  assert.equal(DEFAULT_RESET_NOTE, "Student password has been reset successfully. The student will be required to change the password at next login.");
 });

@@ -49,7 +49,7 @@ export function ResetPolicyPanel({ policy }: { policy: ResetPolicy }) {
         <div className="stack">
           <label className="row row--tight"><input type="checkbox" className="chk" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> <span>Enabled: ICT Support may reset a student&rsquo;s password to the default credential</span></label>
           <div className="grid grid--2">
-            <div className="kv"><span className="k">Default student password</span><span className="v">Matriculation number</span></div>
+            <div className="kv"><span className="k">Default student password</span><span className="v">Matriculation number (a postgraduate student just admitted signs in with the admission number)</span></div>
             <div className="kv"><span className="k">Force password change</span><span className="v">Yes, always</span></div>
             <div className="kv"><span className="k">Require support reason</span><span className="v">Yes, always (10 characters or more)</span></div>
           </div>
@@ -81,7 +81,7 @@ export function ResetPolicyPanel({ policy }: { policy: ResetPolicy }) {
               ))}
             </div>
           </Field>
-          <Note kind="info" title="Never reached by a desk reset">A withdrawn, expelled, transferred-out, deceased or rusticated student, or one not yet matriculated. Such a student goes to the Registry.</Note>
+          <Note kind="info" title="Never reached by a desk reset">A withdrawn, expelled, transferred-out, deceased or rusticated student, or one not yet matriculated (except a postgraduate student just admitted, who signs in on the admission number). Such a student goes to the Registry.</Note>
           <div className="row"><Btn kind="primary" disabled={bad} busyLabel="SAVING..." onClick={() => save()}>Save the reset policy</Btn>{!statuses.length ? <span className="sub2">Choose at least one status.</span> : null}</div>
         </div>
       </PBody>

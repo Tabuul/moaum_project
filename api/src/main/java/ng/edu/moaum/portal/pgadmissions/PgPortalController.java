@@ -112,6 +112,30 @@ class PgPortalController {
                 """).param("me", applicant).query(String.class).list();
     }
 
+    /** V817: the numbers of the student record the applicant's application became — the admission number and, once issued, the
+     *  matriculation number. The student portal takes the password chosen here once it is carried to the student account, and
+     *  refuses for ever (AUTH_FIRST_PASSWORD_RETIRED) a password that is the student's own number; so none of them may be chosen */
+    private List<String> studentNumbersOf(UUID applicant) {
+        return jdbc.sql("""
+                SELECT st.admission_no FROM admissions.pg_application ap JOIN people.student st ON st.id = ap.student_id
+                 WHERE ap.applicant_id = :me AND st.admission_no IS NOT NULL
+                UNION ALL
+                SELECT st.matric_no FROM admissions.pg_application ap JOIN people.student st ON st.id = ap.student_id
+                 WHERE ap.applicant_id = :me AND st.matric_no IS NOT NULL
+                """).param("me", applicant).query(String.class).list();
+    }
+
+    /** V817: a password that is one of the numbers, or carries one of six characters or more (the student's own rule, V485), whatever its case */
+    static boolean holdsANumber(String password, List<String> numbers) {
+        String p = password == null ? "" : password.trim().toUpperCase();
+        if (p.isEmpty()) return false;
+        for (String n : numbers) {
+            String own = n == null ? "" : n.trim().toUpperCase();
+            if (!own.isEmpty() && (p.equals(own) || (own.length() >= 6 && p.contains(own)))) return true;
+        }
+        return false;
+    }
+
     /** V709: while the applicant is to choose their own password (a reset, V706; or an applicant the old portal's migration created),
      *  either number opens the account — this portal's application number or the old portal's — however its letters and spaces are typed */
     static boolean aNumberOpens(String password, List<String> numbers) {
@@ -226,6 +250,11 @@ class PgPortalController {
         if (own.stream().anyMatch(n -> n != null && !n.isBlank() && n.trim().equalsIgnoreCase(next.trim()))) {
             throw new DomainRuleViolation("AUTH_PASSWORD_IS_NUMBER", "Your application number cannot be your password.",
                     new DomainRuleViolation.Remedy("Choose a password that is not your application number.", "You"));
+        }
+        // V817: once on the register the applicant signs in to the student portal with this password too — never the student's own number, or one that carries it
+        if (holdsANumber(next, studentNumbersOf(me))) {
+            throw new DomainRuleViolation("AUTH_PASSWORD_IS_NUMBER", "Your admission or matriculation number cannot be your password, or part of it.",
+                    new DomainRuleViolation.Remedy("Choose a password that does not contain your admission number or your matriculation number.", "You"));
         }
         if (encoder.matches(next, hash)) {
             throw new DomainRuleViolation("AUTH_PASSWORD_SAME", "The new password is the one you have now.", new DomainRuleViolation.Remedy("Choose a different password.", "You"));
@@ -560,11 +589,20 @@ class PgPortalController {
         if (a.get("acceptance_confirmed_at") != null) {
             out.put("offerCode", codes.sign(ng.edu.moaum.portal.shared.CheckCodes.Kind.PG_OFFER, String.valueOf(a.get("application_no")).toUpperCase()));
         }
-        // once admitted, the student record the applicant has become: the number that opens the student portal
+        // once admitted, the student record the applicant has become: the number that opens the student portal; V817: and which password
+        // opens it — onFirstPassword: the student account is still on its first password (must change, no temporary password), so the
+        // number itself is the password until the student chooses one; passwordIsHere: the account holds the very password chosen here
+        // (nothing to change, no temporary password, the applicant's own hash); both false: it holds another password — one the student
+        // chose on the student portal or through a reset link, or a temporary password ICT Support issued
         if (a.get("student_id") != null) {
             out.put("student", firstOrNull(jdbc.sql("""
-                    SELECT admission_no, matric_no, status FROM people.student WHERE id = :s
-                    """).param("s", a.get("student_id")).query().listOfRows()));
+                    SELECT st.admission_no, st.matric_no, st.status,
+                           coalesce((SELECT sa.must_change AND sa.temp_expires_at IS NULL FROM iam.student_account sa WHERE sa.student_id = st.id), false) AS "onFirstPassword",
+                           coalesce((SELECT NOT sa.must_change AND sa.temp_expires_at IS NULL
+                                            AND sa.password_hash = (SELECT p.password_hash FROM admissions.pg_applicant p WHERE p.id = :me)
+                                       FROM iam.student_account sa WHERE sa.student_id = st.id), false) AS "passwordIsHere"
+                      FROM people.student st WHERE st.id = :s
+                    """).param("s", a.get("student_id")).param("me", me).query().listOfRows()));
         }
         return out;
     }

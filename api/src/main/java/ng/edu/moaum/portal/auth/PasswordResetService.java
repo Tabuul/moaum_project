@@ -271,7 +271,22 @@ public class PasswordResetService {
         // V428: the person's own number is never the new password; V745: an applicant's old-portal number neither, and a number is
         // compared whatever its case and its spaces ("opt/ 845243568/1" is OPT/845243568/1)
         String chosen = bare(password);
-        if (identifiers(kind, subject).stream().anyMatch(n -> n != null && !n.isBlank() && chosen.equalsIgnoreCase(bare(n)))) {
+        boolean ownNumber = identifiers(kind, subject).stream().anyMatch(n -> n != null && !n.isBlank() && chosen.equalsIgnoreCase(bare(n)));
+        // V817: and a postgraduate applicant's password is the student portal's too once they are on the register — never the admission or
+        // matriculation number of the student record the application became, nor a password that carries one (six characters or more).
+        // These numbers are read as the change page (POST /pg/me/password) and the student door read them — trimmed, whatever the case,
+        // the spaces inside left where they are — so one password is never taken by one door and refused by the other; a password
+        // that merely carries a number is refused in the change page's words
+        if (!ownNumber && "PGAPPLICANT".equals(kind)) {
+            java.util.List<String> numbers = pgStudentNumbers(subject);
+            if (studentNumberIn(password, numbers, true)) {
+                ownNumber = true;
+            } else if (studentNumberIn(password, numbers, false)) {
+                throw new DomainRuleViolation("AUTH_PASSWORD_IS_NUMBER", "Your admission or matriculation number cannot be your password, or part of it.",
+                        new DomainRuleViolation.Remedy("Choose a password that does not contain your admission number or your matriculation number.", "You"));
+            }
+        }
+        if (ownNumber) {
             throw new DomainRuleViolation("AUTH_PASSWORD_IS_NUMBER", "Your own number cannot be your password.",
                     new DomainRuleViolation.Remedy("Choose a password that is not your matriculation, admission, staff, JAMB or application number"
                             + " (this portal's, or the old portal's application number).", "You"));
@@ -308,6 +323,29 @@ public class PasswordResetService {
     /** a number or a password without its spaces, compared whatever its case */
     private static String bare(String v) {
         return v == null ? "" : v.replaceAll("\\s+", "");
+    }
+
+    /** V817: the admission and matriculation numbers of the student record a postgraduate applicant's application became */
+    private java.util.List<String> pgStudentNumbers(UUID applicant) {
+        return jdbc.sql("""
+                SELECT n FROM admissions.pg_application ap JOIN people.student st ON st.id = ap.student_id,
+                     LATERAL unnest(ARRAY[st.admission_no, st.matric_no]) AS n
+                 WHERE ap.applicant_id = :a AND n IS NOT NULL
+                """).param("a", applicant).query(String.class).list();
+    }
+
+    /** V817: the password (trimmed, whatever its case) is one of the student's numbers — {@code whole} — or carries one of six
+     *  characters or more (the student's own rule, V485) without being it; the same reading as PgPortalController.holdsANumber, which the
+     *  change page uses: the spaces inside a password or a number are not taken out */
+    private static boolean studentNumberIn(String password, java.util.List<String> numbers, boolean whole) {
+        String p = password == null ? "" : password.trim().toUpperCase();
+        if (p.isEmpty()) return false;
+        for (String n : numbers) {
+            String own = n == null ? "" : n.trim().toUpperCase();
+            if (own.isEmpty()) continue;
+            if (whole ? p.equals(own) : (own.length() >= 6 && p.contains(own) && !p.equals(own))) return true;
+        }
+        return false;
     }
 
     /** V428: the numbers that name the account — none of them may be its password; V745: a preliminary applicant brought from the old

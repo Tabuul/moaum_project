@@ -415,8 +415,8 @@ public class StudentAuthService {
     }
 
     /**
-     * V485: ICT Support resets the student's one account to the default credential — the matriculation number, as username and,
-     * until the student chooses their own, as password. Nothing about the number is written: the account is put on its first
+     * V485: ICT Support resets the student's one account to the default credential — the matriculation number (V817: the admission
+     * number of a postgraduate student on the register with none yet), as username and, until the student chooses their own, as password. Nothing about the number is written: the account is put on its first
      * password (a hash of a secret nobody holds, must-change on, any temporary password withdrawn), the state in which the sign-in
      * door accepts the number the student signs in with and forces the change before anything else. The student is held while
      * it is made, so a second click within a minute is the same reset; every session the student holds is ended; the lockout is

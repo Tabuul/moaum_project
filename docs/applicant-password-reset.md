@@ -122,6 +122,16 @@ Operators among them.
 Every reset is written once on `admissions.pg_applicant_password_reset`: the application number, the reason, whether the account was
 locked, the sessions ended, the officer and the office.
 
+**An applicant who is now a student (V817).** This desk's reset changes the applicant's sign-in only; it never touches the student
+account that was opened when the School admitted the applicant. The password the applicant chooses afterwards (on the change page
+the reset opens first, or by the reset link) is carried to the student account while that account is still on its first password
+(V709, widened by V817), so what the application page tells the student about signing in to the student portal holds; a password
+that is the student's own admission or matriculation number is never carried (the student door refuses it), and the account then
+stays as it is. A student who has already chosen a password on the student portal keeps it, and one ICT Support reset to the
+default credential stays on that. To put the student portal's password back to the number, use ICT Support's Student Password Reset
+(docs/student-password-reset.md), which since V817 reaches a postgraduate student on the register who has no matriculation number
+yet. See docs/pg-migrated-applicant-first-sign-in.md, section "V817 (9 December 2026)".
+
 ## Underneath (V706)
 
 | Piece | What it is |

@@ -31,8 +31,14 @@ School's offer, and left them to finish on this portal:
   note sends them to the student portal for school fees.
 - **Signing in to pay school fees.** The student portal, on the admission number:
   - an applicant who has not chosen a password signs in with the admission number as the first password (V709);
-  - one who chose a password on the applicant portal uses it there too (V709 carries it to the student account);
-  - an applicant who had applied on this portal before the migration linked them keeps their own password.
+  - one who chose a password on the applicant portal uses it there too (V709 carries it to the student account; V817 carries it
+    to every student account still on its first password, whether the School or ICT Support had reset the applicant's password
+    first or the student had signed in on the admission number and left without choosing; neither carries a password that is the
+    student's own admission or matriculation number, which the student door refuses: the account then stays as it is);
+  - an applicant who had applied on this portal before the migration linked them keeps their own password;
+  - ICT Support may reset such a student to the first password, the admission number, as it resets any student to the
+    matriculation number: until V817 the desk refused a student with no matriculation number yet. See
+    docs/pg-migrated-applicant-first-sign-in.md, section "V817 (9 December 2026)".
 - **Those already migrated** are put on the register when V712 runs; the deploy log names how many, and how many a screening
   decided here keeps back. No notice is sent: the applicant portal shows the admission number at the next sign-in.
 
@@ -47,3 +53,5 @@ School's offer, and left them to finish on this portal:
   student account on the admission number, the others' on their own password); one already admitted unchanged.
 - `PgMigrationIT`: the admitted applicants are on the register at the import; the applicant portal reads `oldPortalAdmitted` and
   the acceptance fee reference is refused `PG_FEE_NOT_NEEDED`.
+- V817 (9 December 2026): a student admitted this way who could not sign in with the password chosen on the applicant portal, or
+  be reset by ICT Support, now can: docs/pg-migrated-applicant-first-sign-in.md.

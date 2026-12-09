@@ -773,10 +773,13 @@ class StudentSupportController {
                 StudentAuthService.DefaultReset r = studentAuth.resetToDefault(id, unlock, null, by);
                 out.put("method", "DEFAULT_CREDENTIAL");
                 out.put("alreadyDone", r.alreadyDone());
+                // V817: a postgraduate student on the register with no matriculation number yet signs in on the admission number, the number the door accepts
+                boolean noMatric = jdbc.sql("SELECT nullif(btrim(matric_no), '') IS NULL FROM people.student WHERE id = :s").param("s", id).query(Boolean.class).single();
                 if (!r.alreadyDone()) {
                     support.act(id, ticket, "PASSWORD_RESET", null, null, null, reason, null, null,
                             Map.of("method", "DEFAULT_CREDENTIAL", "authEventId", r.eventId().toString(),
-                                   "summary", "Password reset to the default student credential: the student signs in with the matriculation number and must change the password at once"
+                                   "summary", "Password reset to the default student credential: the student signs in with "
+                                    + (noMatric ? "the admission number (no matriculation number is issued yet)" : "the matriculation number") + " and must change the password at once"
                                     + (r.opened() ? "; the portal account was opened" : "") + (r.sessionsEnded() > 0 ? "; " + r.sessionsEnded() + " open session" + (r.sessionsEnded() == 1 ? "" : "s") + " ended" : "")));
                     if (r.unlocked()) {
                         support.act(id, ticket, "ACCOUNT_UNLOCKED", null, null, null, reason, null, null,
@@ -789,7 +792,9 @@ class StudentSupportController {
                 out.put("unlocked", r.unlocked());
                 out.put("wasLocked", r.wasLocked());
                 out.put("sessionsEnded", r.sessionsEnded());
+                // the number itself is never in the answer (it is the default credential); the note says which number the student signs in with
                 out.put("note", r.alreadyDone() ? "This student's password was reset moments ago; nothing more was done."
+                        : noMatric ? "Student password has been reset successfully. This student has no matriculation number yet, so the student signs in with the admission number, and will be required to change the password at next login."
                         : "Student password has been reset successfully. The student will be required to change the password at next login.");
             }
             case "LINK", "RESET_LINK" -> {

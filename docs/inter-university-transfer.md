@@ -163,7 +163,9 @@ Points to look at: `APPLICANT_LINKED` (an applicant under the JAMB number become
   application (V766) is not changed by this: the student signs in with the number and the application's own password, carried over at the
   first sign-in. A record that already has an applicant's account on its candidate keeps that password too. Transfer students approved
   before V780 and still without an account were given theirs when V780 was applied (`people.open_transfer_student_account`). A student
-  who cannot sign in despite this: ICT Support's reset (Student password reset) acts on the account that now exists.
+  who cannot sign in despite this: ICT Support's reset (Student password reset) acts on the account that now exists, by the one-hour
+  link or a temporary password on a ticket; the reset to the default credential still refuses a student with no matriculation number
+  yet, and V817 lets only a postgraduate student through that check.
 - **Incoming, an existing record.** Nothing on the record changes; the transfer is recorded on it.
 
 ## Who

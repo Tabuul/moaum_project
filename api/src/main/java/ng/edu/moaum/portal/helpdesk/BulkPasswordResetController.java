@@ -31,7 +31,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * V559: bulk student password reset at the ICT Support Desk. The agent finds the students (the desk's search, or the students
  * with an open Login Issues ticket), chooses many, sees which may be reset and why not, gives the reason, and the students are
- * reset to the default student credential — the matriculation number, changed at the next sign-in — by the one reset service of
+ * reset to the default student credential — the matriculation number (V817: the admission number of a postgraduate student on the
+ * register with none yet), changed at the next sign-in — by the one reset service of
  * the single reset (BulkPasswordResets). Everything is decided on the server from the students' ids: the agent's
  * BULK_RESET_PASSWORD and its scope (the Head of the Support Desk, the Director of ICT and the administrators over the
  * University), the policy, each student's record. No password is ever sent, shown or recorded. V563: the login tickets resolved
@@ -60,7 +61,7 @@ class BulkPasswordResetController {
     /** what a result means, in the desk's words */
     static String words(String code, String status) {
         return switch (code == null ? "" : code) {
-            case "ELIGIBLE" -> "Will be reset to the matriculation number";
+            case "ELIGIBLE" -> "Will be reset to the number the student signs in with";
             case "NOT_FOUND" -> "STUDENT RECORD NOT FOUND";
             case "OUT_OF_SCOPE" -> "ACCESS NOT AUTHORIZED — the student is outside your support scope";
             case "RESET_NO_MATRIC" -> "MATRICULATION NUMBER NOT AVAILABLE — send a reset link or issue a temporary password instead";

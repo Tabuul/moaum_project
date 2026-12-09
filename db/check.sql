@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1275
+\set EXPECTED 1288
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -58966,6 +58966,184 @@ BEGIN
         coalesce(msg ->> 'p29' = '0/0/295000 | without 3000/7000 | line 295000', false), msg ->> 'p29');
     PERFORM pg_temp.assert('V815 (P30): a reference replaced by a later one is never in the report, the paid set or the received rows of the enquiry',
         coalesce(msg ->> 'p30' = 'paid set -R7 | rows 0 | in the base SUPERSEDED | line 1/100000', false), msg ->> 'p30');
+END $$;
+
+-- ── V817. A postgraduate student admitted on the old portal signs in with the password chosen on the applicant portal, and ICT Support may reset the
+--          student (the owner's word of 9 December 2026, with the screenshot of a PG applicant's page "You are now a student of the University … Sign in to the
+--          student portal with the admission number and the password you chose here": "pdg admitted student cant login nor change password"). Made-up
+--          applicants the old portal's migration created, put on the register as admissions.pg_admit puts them (the student account opened on the applicant's
+--          hash, then flagged first-password by the applicant's number). A password the applicant chooses on the applicant portal reaches the student account
+--          while it is still on its first password: straight after the admission (V709's case), after the School reset the applicant's password at the desk,
+--          after the student signed in on the admission number and left without choosing; it is not carried over a password the student chose, a temporary
+--          password or an ICT reset to the default credential; a lock the failed tries left is cleared. The accounts already diverged are repaired once
+--          (admissions.pg_repair_student_passwords) and a second call finds none; and the default-credential reset is no longer refused for an admitted
+--          postgraduate student with an admission number and no matriculation number, in the one-student check and in the bulk check, while an undergraduate
+--          with no matriculation number is refused as before and a matriculated student is judged as before. The block undoes its writes ──
+CREATE OR REPLACE FUNCTION pg_temp.v817_admit(n int, s text) RETURNS jsonb LANGUAGE plpgsql AS $g$
+DECLARE a uuid; p uuid; st uuid;
+BEGIN
+    -- written while the old portal's migration runs: sealed, and flagged to choose its own password
+    PERFORM set_config('moaum.pg_migration', 'CHECK-V817', true);
+    SELECT x.application_id INTO a FROM admissions.pg_apply(jsonb_build_object('session', s, 'programme', 'C96817', 'surname', 'CHECKV817', 'otherNames', 'Migrated ' || n,
+           'dob', (DATE '1980-01-01' + n)::text, 'phone', '0803081' || lpad(n::text, 4, '0'), 'email', 'check.v817.' || substr(md5(n::text), 1, 10) || '@example.test', 'passwordHash', crypt(gen_random_uuid()::text, gen_salt('bf', 12)))) x;
+    PERFORM set_config('moaum.pg_migration', '', true);
+    SELECT applicant_id INTO p FROM admissions.pg_application WHERE id = a;
+    -- on the register as admissions.pg_admit puts them: the student account opened with the applicant's hash, then the student named
+    INSERT INTO people.student (id, admission_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status)
+    VALUES (gen_random_uuid(), people.next_admission_no('17', s), 'CHECKV817', 'Migrated ' || n, 'C96817', 'POSTGRADUATE', s, 800, 800, 'ADMITTED') RETURNING id INTO st;
+    INSERT INTO iam.student_account (id, student_id, password_hash, must_change) SELECT gen_random_uuid(), st, q.password_hash, false FROM admissions.pg_applicant q WHERE q.id = p;
+    UPDATE admissions.pg_application SET state = 'ADMITTED', admitted_at = now(), student_id = st WHERE id = a;
+    RETURN jsonb_build_object('a', a, 'p', p, 'st', st);
+END $g$;
+CREATE OR REPLACE FUNCTION pg_temp.v817_acct(st uuid, h text) RETURNS text LANGUAGE sql AS $g$
+    SELECT CASE WHEN a.password_hash = h THEN 'chosen' ELSE 'other' END || '/' || CASE WHEN a.must_change THEN 'first' ELSE 'own' END || '/' || a.failed_attempts || '/' || (a.locked_until IS NOT NULL)::text
+      FROM iam.student_account a WHERE a.student_id = st $g$;
+
+DO $$
+DECLARE s text := '2817/2818'; dept text; fac text; who uuid := gen_random_uuid(); v jsonb; h text; v_err text := NULL;
+        m_start text; m_base text; m_reset text; m_signed text; m_own text; m_temp text; m_ict text; m_lock text; m_fix text; m_fixed_n int; m_again int; m_keep text;
+        m_chk text; m_bulk text;
+        m_ownnum text; x14 jsonb; x15 jsonb; x16 jsonb; x17 jsonb; x18 jsonb; x19 jsonb; h19 text; a19 text; h14 text; h15 text; h16 text; h17 text; h18 text; a14 text; a15 text; a16 text; a17 text; a18 text; x1 jsonb; x2 jsonb; x3 jsonb; x4 jsonb; x5 jsonb; x6 jsonb; x7 jsonb; x8 jsonb; x9 jsonb; x10 jsonb; x11 jsonb; x12 jsonb; x13 jsonb;
+        c1 uuid; c2 uuid; c3 uuid; h1 text; h2 text; h3 text; h4 text; h5 text; h6 text; h7 text; h8 text; h9 text; h10 text; h11 text; h12 text; h13 text;
+BEGIN
+  BEGIN
+    PERFORM set_config('moaum.reason', 'check V817', true);
+    PERFORM set_config('moaum.actor_id', who::text, true);
+    PERFORM set_config('moaum.actor_office', 'pgschool', true);
+    INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (who, 'ZZ-V817-CHK', 'CHECKV817', 'Officer');
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on) VALUES (gen_random_uuid(), s, DATE '2817-10-01', DATE '2818-08-31');
+    SELECT d.code, d.faculty_code INTO dept, fac FROM ref.department d ORDER BY d.code LIMIT 1;
+    INSERT INTO ref.programme (code, name, dept_code, faculty_code, category, min_score, pg_award, pg_research) VALUES ('C96817', 'M.Sc. Password Check', dept, fac, 'POST GRADUATE', 0, 'MSC', false);
+
+    -- the state straight after the admission: the student account is on its first password (the admission number opens it)
+    x1 := pg_temp.v817_admit(1, s);
+    m_start := (SELECT a.must_change::text FROM iam.student_account a WHERE a.student_id = (x1 ->> 'st')::uuid);
+    -- 1 · straight after the admission: V709's case
+    h1 := crypt('Chosen-pass-817-1', gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x1 ->> 'p')::uuid, h1);
+    m_base := pg_temp.v817_acct((x1 ->> 'st')::uuid, h1);
+    -- 2 · the School resets the applicant's password at the desk, then the applicant chooses their own: the student account follows
+    x2 := pg_temp.v817_admit(2, s);
+    PERFORM admissions.pg_applicant_password_default((x2 ->> 'p')::uuid, 'Applicant forgot the password; identity checked at the School');
+    h2 := crypt('Chosen-pass-817-2', gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x2 ->> 'p')::uuid, h2);
+    m_reset := pg_temp.v817_acct((x2 ->> 'st')::uuid, h2);
+    -- 3 · the student signed in on the admission number and left without choosing, then the applicant chooses
+    x3 := pg_temp.v817_admit(3, s);
+    UPDATE iam.student_account SET last_signed_in_at = now() WHERE student_id = (x3 ->> 'st')::uuid;
+    h3 := crypt('Chosen-pass-817-3', gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x3 ->> 'p')::uuid, h3);
+    m_signed := pg_temp.v817_acct((x3 ->> 'st')::uuid, h3);
+    -- 4 · the student chose a student password of their own: a later applicant password is not carried over it
+    x4 := pg_temp.v817_admit(4, s);
+    UPDATE iam.student_account SET password_hash = crypt('Student-own-817', gen_salt('bf', 12)), must_change = false, last_signed_in_at = now() WHERE student_id = (x4 ->> 'st')::uuid;
+    h4 := crypt('Chosen-pass-817-4', gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x4 ->> 'p')::uuid, h4);
+    m_own := pg_temp.v817_acct((x4 ->> 'st')::uuid, h4);
+    -- 5 · a temporary password from ICT Support stands: not carried over it
+    x5 := pg_temp.v817_admit(5, s);
+    UPDATE iam.student_account SET temp_expires_at = now() + interval '1 hour', temp_issued_by = who WHERE student_id = (x5 ->> 'st')::uuid;
+    h5 := crypt('Chosen-pass-817-5', gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x5 ->> 'p')::uuid, h5);
+    m_temp := pg_temp.v817_acct((x5 ->> 'st')::uuid, h5);
+    -- 6 · ICT reset the account to the default credential: the student signs in on the admission number; not carried over it
+    x6 := pg_temp.v817_admit(6, s);
+    UPDATE iam.student_account SET password_hash = crypt(gen_random_uuid()::text, gen_salt('bf', 12)), must_change = true, support_reset_at = now() WHERE student_id = (x6 ->> 'st')::uuid;
+    h6 := crypt('Chosen-pass-817-6', gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x6 ->> 'p')::uuid, h6);
+    m_ict := pg_temp.v817_acct((x6 ->> 'st')::uuid, h6);
+    -- 7 · the failed tries of the days before locked the account: the carry clears the lock
+    x7 := pg_temp.v817_admit(7, s);
+    UPDATE iam.student_account SET failed_attempts = 5, locked_until = now() + interval '10 minutes' WHERE student_id = (x7 ->> 'st')::uuid;
+    h7 := crypt('Chosen-pass-817-7', gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x7 ->> 'p')::uuid, h7);
+    m_lock := pg_temp.v817_acct((x7 ->> 'st')::uuid, h7);
+
+    -- the repair: accounts already diverged (the applicant signed in and chose a password; the student account stayed on its first password)
+    x8 := pg_temp.v817_admit(8, s);   h8 := crypt('Chosen-pass-817-8', gen_salt('bf', 12));
+    PERFORM admissions.pg_applicant_password_set((x8 ->> 'p')::uuid, h8);
+    UPDATE admissions.pg_applicant SET last_signed_in_at = now() WHERE id = (x8 ->> 'p')::uuid;
+    UPDATE iam.student_account SET password_hash = crypt('sealed-817-8', gen_salt('bf', 12)), must_change = true, failed_attempts = 5, locked_until = now() + interval '10 minutes' WHERE student_id = (x8 ->> 'st')::uuid;
+    -- left alone: the applicant never signed in; the student chose a password of their own; the applicant has been reset and has not chosen; ICT reset the account; a temporary password stands
+    x9 := pg_temp.v817_admit(9, s);   h9 := crypt('Chosen-pass-817-9', gen_salt('bf', 12));
+    PERFORM admissions.pg_applicant_password_set((x9 ->> 'p')::uuid, h9);
+    UPDATE iam.student_account SET password_hash = crypt('sealed-817-9', gen_salt('bf', 12)), must_change = true WHERE student_id = (x9 ->> 'st')::uuid;
+    x10 := pg_temp.v817_admit(10, s); h10 := crypt('Chosen-pass-817-10', gen_salt('bf', 12));
+    PERFORM admissions.pg_applicant_password_set((x10 ->> 'p')::uuid, h10);
+    UPDATE admissions.pg_applicant SET last_signed_in_at = now() WHERE id = (x10 ->> 'p')::uuid;
+    UPDATE iam.student_account SET password_hash = crypt('Student-own-817-10', gen_salt('bf', 12)), must_change = false WHERE student_id = (x10 ->> 'st')::uuid;
+    x11 := pg_temp.v817_admit(11, s); h11 := crypt('Chosen-pass-817-11', gen_salt('bf', 12));
+    PERFORM admissions.pg_applicant_password_set((x11 ->> 'p')::uuid, h11);
+    UPDATE admissions.pg_applicant SET last_signed_in_at = now(), must_change_password = true WHERE id = (x11 ->> 'p')::uuid;
+    UPDATE iam.student_account SET password_hash = crypt('sealed-817-11', gen_salt('bf', 12)), must_change = true WHERE student_id = (x11 ->> 'st')::uuid;
+    x12 := pg_temp.v817_admit(12, s); h12 := crypt('Chosen-pass-817-12', gen_salt('bf', 12));
+    PERFORM admissions.pg_applicant_password_set((x12 ->> 'p')::uuid, h12);
+    UPDATE admissions.pg_applicant SET last_signed_in_at = now() WHERE id = (x12 ->> 'p')::uuid;
+    UPDATE iam.student_account SET password_hash = crypt('sealed-817-12', gen_salt('bf', 12)), must_change = true, support_reset_at = now() WHERE student_id = (x12 ->> 'st')::uuid;
+    x13 := pg_temp.v817_admit(13, s); h13 := crypt('Chosen-pass-817-13', gen_salt('bf', 12));
+    PERFORM admissions.pg_applicant_password_set((x13 ->> 'p')::uuid, h13);
+    UPDATE admissions.pg_applicant SET last_signed_in_at = now() WHERE id = (x13 ->> 'p')::uuid;
+    UPDATE iam.student_account SET password_hash = crypt('sealed-817-13', gen_salt('bf', 12)), must_change = true, temp_expires_at = now() + interval '1 hour', temp_issued_by = who WHERE student_id = (x13 ->> 'st')::uuid;
+    -- a password chosen before the applicant portal refused it that IS the student's own number (as typed, or in small letters): not carried, and the repair leaves it
+    x14 := pg_temp.v817_admit(14, s); SELECT admission_no INTO a14 FROM people.student WHERE id = (x14 ->> 'st')::uuid;
+    h14 := crypt(a14, gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x14 ->> 'p')::uuid, h14);
+    UPDATE admissions.pg_applicant SET last_signed_in_at = now() WHERE id = (x14 ->> 'p')::uuid;
+    x15 := pg_temp.v817_admit(15, s); SELECT admission_no INTO a15 FROM people.student WHERE id = (x15 ->> 'st')::uuid;
+    h15 := crypt(lower(a15), gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x15 ->> 'p')::uuid, h15);
+    x16 := pg_temp.v817_admit(16, s); SELECT admission_no INTO a16 FROM people.student WHERE id = (x16 ->> 'st')::uuid;
+    h16 := crypt(initcap(lower(a16)), gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x16 ->> 'p')::uuid, h16);
+    x17 := pg_temp.v817_admit(17, s); SELECT admission_no INTO a17 FROM people.student WHERE id = (x17 ->> 'st')::uuid;
+    h17 := crypt(a17 || ' ', gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x17 ->> 'p')::uuid, h17);
+    x18 := pg_temp.v817_admit(18, s); SELECT admission_no INTO a18 FROM people.student WHERE id = (x18 ->> 'st')::uuid;
+    h18 := crypt(' ' || a18, gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x18 ->> 'p')::uuid, h18);
+    x19 := pg_temp.v817_admit(19, s); SELECT admission_no INTO a19 FROM people.student WHERE id = (x19 ->> 'st')::uuid;
+    h19 := crypt(upper(left(a19, 1)) || lower(substr(a19, 2)), gen_salt('bf', 12)); PERFORM admissions.pg_applicant_password_set((x19 ->> 'p')::uuid, h19);
+    m_ownnum := 'carried: x14 ' || pg_temp.v817_acct((x14 ->> 'st')::uuid, h14) || ' x15 ' || pg_temp.v817_acct((x15 ->> 'st')::uuid, h15)
+                || ' x16 ' || pg_temp.v817_acct((x16 ->> 'st')::uuid, h16) || ' x17 ' || pg_temp.v817_acct((x17 ->> 'st')::uuid, h17) || ' x18 ' || pg_temp.v817_acct((x18 ->> 'st')::uuid, h18) || ' x19 ' || pg_temp.v817_acct((x19 ->> 'st')::uuid, h19);
+    m_fixed_n := admissions.pg_repair_student_passwords();
+    m_ownnum := m_ownnum || ' | repaired: x14 ' || pg_temp.v817_acct((x14 ->> 'st')::uuid, h14);
+    m_fix := 'x8 ' || pg_temp.v817_acct((x8 ->> 'st')::uuid, h8)
+          || ' | kept: x9 ' || (SELECT (password_hash = h9)::text || '/' || must_change::text FROM iam.student_account WHERE student_id = (x9 ->> 'st')::uuid)
+          || ' x10 ' || (SELECT (password_hash = h10)::text || '/' || must_change::text FROM iam.student_account WHERE student_id = (x10 ->> 'st')::uuid)
+          || ' x11 ' || (SELECT (password_hash = h11)::text || '/' || must_change::text FROM iam.student_account WHERE student_id = (x11 ->> 'st')::uuid)
+          || ' x12 ' || (SELECT (password_hash = h12)::text || '/' || must_change::text FROM iam.student_account WHERE student_id = (x12 ->> 'st')::uuid)
+          || ' x13 ' || (SELECT (password_hash = h13)::text || '/' || must_change::text FROM iam.student_account WHERE student_id = (x13 ->> 'st')::uuid);
+    m_again := admissions.pg_repair_student_passwords();
+
+    -- the default-credential reset of an admitted postgraduate student with no matriculation number
+    INSERT INTO people.student (id, admission_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status)
+    VALUES (gen_random_uuid(), people.next_admission_no('17', s), 'CHECKV817', 'Admitted PG', 'C96817', 'POSTGRADUATE', s, 800, 800, 'ADMITTED') RETURNING id INTO c1;
+    INSERT INTO people.student (id, admission_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status)
+    VALUES (gen_random_uuid(), people.next_admission_no('17', s), 'CHECKV817', 'Admitted UG', 'C96817', 'UTME', s, 100, 100, 'ADMITTED') RETURNING id INTO c2;
+    INSERT INTO people.student (id, admission_no, matric_no, matriculated_at, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status)
+    VALUES (gen_random_uuid(), people.next_admission_no('17', s), 'MOAU/ZPV/17/810001', now(), 'CHECKV817', 'Matriculated PG', 'C96817', 'POSTGRADUATE', s, 800, 800, 'ACTIVE') RETURNING id INTO c3;
+    m_chk := 'PG ' || (SELECT x.eligible::text || '/' || coalesce(x.refusal, '-') FROM iam.student_reset_check(c1) x)
+          || ' | UG ' || (SELECT x.eligible::text || '/' || coalesce(x.refusal, '-') FROM iam.student_reset_check(c2) x)
+          || ' | PG matriculated ' || (SELECT x.eligible::text || '/' || coalesce(x.refusal, '-') FROM iam.student_reset_check(c3) x);
+    m_bulk := 'PG ' || (SELECT x.eligible::text || '/' || x.code FROM helpdesk.bulk_reset_check(who, true, ARRAY[c1]) x)
+          || ' | UG ' || (SELECT x.eligible::text || '/' || x.code FROM helpdesk.bulk_reset_check(who, true, ARRAY[c2]) x)
+          || ' | PG matriculated ' || (SELECT x.eligible::text || '/' || x.code FROM helpdesk.bulk_reset_check(who, true, ARRAY[c3]) x);
+    RAISE EXCEPTION 'the V817 check undoes its writes';
+  EXCEPTION WHEN raise_exception THEN GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT; IF v_err = 'the V817 check undoes its writes' THEN v_err := NULL; END IF; END;
+  PERFORM pg_temp.assert('V817: a postgraduate applicant the old portal migrated and V712 put on the register has a student account on its first password: the admission number opens it',
+      coalesce(m_start = 'true', false), coalesce(m_start, 'null') || coalesce(' / ' || v_err, ''));
+  PERFORM pg_temp.assert('V817: the password the applicant chooses straight after the admission reaches the student account (V709''s case)',
+      coalesce(m_base = 'chosen/own/0/false', false), coalesce(m_base, 'null'));
+  PERFORM pg_temp.assert('V817: the password the applicant chooses after the School reset the applicant''s password at the desk reaches the student account',
+      coalesce(m_reset = 'chosen/own/0/false', false), coalesce(m_reset, 'null'));
+  PERFORM pg_temp.assert('V817: the password the applicant chooses after the student signed in on the admission number and left without choosing reaches the student account',
+      coalesce(m_signed = 'chosen/own/0/false', false), coalesce(m_signed, 'null'));
+  PERFORM pg_temp.assert('V817: the lock the failed tries left on the student account is cleared when the chosen password is carried',
+      coalesce(m_lock = 'chosen/own/0/false', false), coalesce(m_lock, 'null'));
+  PERFORM pg_temp.assert('V817: a password the student chose is never replaced by one the applicant chooses later',
+      coalesce(m_own = 'other/own/0/false', false), coalesce(m_own, 'null'));
+  PERFORM pg_temp.assert('V817: a temporary password from ICT Support is never replaced by the applicant''s chosen password',
+      coalesce(m_temp = 'other/first/0/false', false), coalesce(m_temp, 'null'));
+  PERFORM pg_temp.assert('V817: an account ICT reset to the default credential is never replaced by the applicant''s chosen password',
+      coalesce(m_ict = 'other/first/0/false', false), coalesce(m_ict, 'null'));
+  PERFORM pg_temp.assert('V817: the repair gives a diverged first-password account the password its applicant chose and clears its lock, and leaves alone an applicant who never signed in, a password the student chose, an applicant reset and not yet chosen, an ICT reset and a temporary password',
+      coalesce(m_fix = 'x8 chosen/own/0/false | kept: x9 false/true x10 false/false x11 false/true x12 false/true x13 false/true' AND m_fixed_n >= 1, false),
+      coalesce(m_fix, 'null') || ' / ' || coalesce(m_fixed_n::text, 'null'));
+  PERFORM pg_temp.assert('V817: a password the applicant chose that is the student''s own admission number, as typed, in small letters, with the first letter capitalised (Moaum/adm/…), every word capitalised or with a space before or after it, is not carried and the repair leaves it: the admission number still opens the account',
+      coalesce(m_ownnum = 'carried: x14 other/first/0/false x15 other/first/0/false x16 other/first/0/false x17 other/first/0/false x18 other/first/0/false x19 other/first/0/false | repaired: x14 other/first/0/false', false), coalesce(m_ownnum, 'null'));
+  PERFORM pg_temp.assert('V817: the repair run again finds nothing to repair', coalesce(m_again = 0, false), coalesce(m_again::text, 'null'));
+  PERFORM pg_temp.assert('V817: ICT Support''s default-credential reset is open to an admitted postgraduate student with an admission number and no matriculation number, and refused as before to an undergraduate with none',
+      coalesce(m_chk = 'PG true/- | UG false/RESET_NO_MATRIC | PG matriculated true/-', false), coalesce(m_chk, 'null'));
+  PERFORM pg_temp.assert('V817: the bulk reset judges the same students the same way',
+      coalesce(m_bulk = 'PG true/ELIGIBLE | UG false/RESET_NO_MATRIC | PG matriculated true/ELIGIBLE', false), coalesce(m_bulk, 'null'));
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────

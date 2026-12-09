@@ -25,7 +25,7 @@ export const CAPABILITIES: Record<string, [string, string]> = {
   ALLOCATE_COURSES: ["Allocate and reassign lecturers", "Allocate a class's lead lecturer, reassign it with a reason, add a co-lecturer, name the second examiner — through the allocation engine's checks"],
   REMOVE_ALLOCATIONS: ["Remove a co-lecturer", "Take a co-lecturer off a class, with a reason; the history keeps that they taught it"],
   BULK_ALLOCATE: ["Bulk course allocation", "Validate and import an allocation spreadsheet, each row held to the posting's scope"],
-  BULK_RESET_PASSWORD: ["Bulk password reset", "Reset many students at once to the matriculation number, changed at the next sign-in — only students within the posting's scope, each checked, with a reason"],
+  BULK_RESET_PASSWORD: ["Bulk password reset", "Reset many students at once to the matriculation number (a postgraduate student just admitted: the admission number), changed at the next sign-in — only students within the posting's scope, each checked, with a reason"],
   BULK_RESET_FROM_TICKETS: ["Password reset from tickets", "Tick login and password tickets on the queue and reset their students together — one reset a student, the tickets resolved with it; only tickets of students within the posting's scope"],
   VIEW_PROGRAMME_STRUCTURE: ["View the programme structure", "The programmes' structures and the courses of the posting's faculty or department — read only"],
   EDIT_COURSES: ["Edit courses", "A course's title, code, units, level and semester; end or restore it — within the posting's faculty or department, on a ticket where there is one"],

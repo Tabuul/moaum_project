@@ -192,7 +192,7 @@ class BulkPasswordResets {
         UUID action = support.act(student, onTicket, "PASSWORD_RESET", null, null, null, reason, null, null,
                 Map.of("method", "DEFAULT_CREDENTIAL", "authEventId", r.eventId().toString(), "bulkReference", reference,
                        "summary", "Password reset to the default student credential in bulk reset " + reference
-                               + ": the student signs in with the matriculation number and must change the password at once"
+                               + ": the student signs in with the matriculation number (the admission number until one is issued) and must change the password at once"
                                + (r.opened() ? "; the portal account was opened" : "")
                                + (r.sessionsEnded() > 0 ? "; " + r.sessionsEnded() + " open session" + (r.sessionsEnded() == 1 ? "" : "s") + " ended" : "")));
         if (r.unlocked()) {
@@ -276,7 +276,7 @@ class BulkPasswordResets {
                             .param("a", agent).param("h", head).param("s", student).query().singleRow();
                     String code = (String) check.get("code");
                     if ("ELIGIBLE".equals(code)) {
-                        throw new DomainRuleViolation("BULK_LINK_HAS_NUMBER", "NOW HAS A MATRICULATION NUMBER — try the failed students again instead",
+                        throw new DomainRuleViolation("BULK_LINK_HAS_NUMBER", "CAN NOW BE RESET — try the failed students again instead",
                                 new DomainRuleViolation.Remedy("Retry the failed students.", "ICT Support"));
                     }
                     if (!"RESET_NO_MATRIC".equals(code)) {

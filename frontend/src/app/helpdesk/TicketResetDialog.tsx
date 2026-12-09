@@ -94,7 +94,7 @@ export function TicketResetDialog({ ticketIds, onClose }: { ticketIds: string[];
             ["Duplicate tickets consolidated", check.consolidated], ["Already reset or in a reset", check.alreadyDone], ["Not eligible", check.notEligible],
           ]} />
           <Note kind="info" title={`You are about to reset the passwords of ${check.students} student${check.students === 1 ? "" : "s"}`}>
-            Each signs in with the matriculation number as username and temporary password, and must choose a new password at once; open sessions end.
+            Each signs in with the matriculation number (a postgraduate student just admitted, with none yet, with the admission number) as username and temporary password, and must choose a new password at once; open sessions end.
             Every eligible ticket of theirs is resolved with the reset. No password is shown or sent.
             {check.policy.approval_over != null && check.students > check.policy.approval_over ? ` More than ${check.policy.approval_over} students: the reset waits for a Head's approval.` : ""}
           </Note>
