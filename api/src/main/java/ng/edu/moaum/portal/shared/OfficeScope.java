@@ -303,8 +303,9 @@ public class OfficeScope {
         bound(null, dept, null);
     }
 
-    /** the offices that work within a single faculty: the Dean, the Faculty Officer and, since V318, the Faculty Examinations Officer */
-    private static final java.util.Set<String> FACULTY_OFFICES = java.util.Set.of("dean", "facultyofficer", "facultyexams");
+    /** the offices that work within a single faculty: the Dean, the Faculty Officer, since V318 the Faculty Examinations Officer and,
+     *  since V815, the Faculty Financial Controller (whose grant names its faculty; iam.acting_faculty reads that grant alone for it) */
+    private static final java.util.Set<String> FACULTY_OFFICES = java.util.Set.of("dean", "facultyofficer", "facultyexams", "facultyfinance");
 
     /**
      * True when a department, a programme or a faculty is within the acting office's bound (V318): the
