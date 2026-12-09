@@ -309,6 +309,16 @@ reversals, the refunds and the CTE overheads):
 | the first page of a drill-down | | ≤ 2 s | **not met**: 2.3 to 3.1 s (it was 41 s before the date test was dropped from the outer filter when `received` or `paid` is asked) |
 | the whole `/report?compare=1` call | | ≤ report + lines of its two windows + 1 s | not measured over HTTP |
 
+Measured again on 9 December 2026, after the review fixes, on the same generated volume, warm, `jit = off`. The SQL statements ran on a **shared** server
+(another session was working on it, so they are noisier than the table above; the three runs of each statement are given): one day 3.0, 1.6, 1.1 s; the peak
+month 3.1, 6.9, 15.5 s; a quarter 5.8, 5.5, 5.6 s; a calendar year 9.6, 26.0, 9.5 s; the five sessions 23.3, 22.2, 25.7 s; the table and cards of a window
+(`income_lines`) 2.2 to 3.5 s for a day, month or quarter and 20 to 43 s for the five sessions with the comparison; the first page of a drill-down 2.2 to
+6.8 s; the gateway filter over a quarter 35 to 43 s. The peak month and the year swung most between runs: read them as "within the limit when the server is
+quiet". The whole HTTP call (`GET /report`, the Bursar, a quiet server and the same volume) took: a month 3 s (with the comparison 5 to 6 s), a quarter 4 s, a
+calendar year 4 s (8 s), a session 3 to 5 s (9 s). A first run of the HTTP calls, made while the integration tests were running on the same server, took 58 to 86 s for
+a month and ran past the portal's 90-second limit with the comparison: the report is as slow as the server is busy, and the live ledger, which has not been
+measured, may differ.
+
 Two more things the measurements showed:
 
 - **The gateway filter is slow.** A quarter filtered by gateway took 40 to 52 seconds, against 2.5 to 3 seconds unfiltered: the gateway of a row is read per
