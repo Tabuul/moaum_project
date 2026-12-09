@@ -24,6 +24,8 @@ export const OFFICE_HOME: Readonly<Record<string, string>> = {
   collegesecretary: "/college/dashboard",
   financecontroller: "/college/dashboard",
   mbbscoordinator: "/college/coordinator",
+  /* V815: a Faculty Financial Controller works from the income report of their faculty (menus.ts home t/incomereport) */
+  facultyfinance: "/finance/income",
   /* the ICT Support Agent's home is the desk's queue (V251) */
   ictagent: "/helpdesk",
   /* an external examiner's home is their own workspace (V254) */

@@ -1,4 +1,4 @@
-/** The twenty-five offices in ref.office (db/V001), by code. */
+/** The offices of ref.office (db/V001 and every office a later migration added), by code. */
 export const OFFICE_LABELS: Record<string, string> = {
   lecturer: "Lecturer",
   hod: "Head of Department",
@@ -24,6 +24,7 @@ export const OFFICE_LABELS: Record<string, string> = {
   collegesecretary: "College Secretary",
   mbbscoordinator: "MBBS Coordinator",
   financecontroller: "Finance Controller, College of Health Sciences",
+  facultyfinance: "Faculty Financial Controller",
   library: "Librarian",
   security: "Chief Security Officer",
   services: "Support Services",
@@ -105,6 +106,7 @@ export const ROLE_LABELS: Record<string, [string, string]> = {
   collegesecretary: ["College Secretary", "College of Health Sciences"],
   mbbscoordinator: ["MBBS Coordinator", "College of Health Sciences"],
   financecontroller: ["Finance Controller", "College of Health Sciences"],
+  facultyfinance: ["Faculty Financial Controller", "Faculty"],
 };
 
 /** What the shell calls an office: the prototype's label where it has one, the database's otherwise. */

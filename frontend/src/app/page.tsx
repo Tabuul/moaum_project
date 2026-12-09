@@ -97,7 +97,7 @@ export default async function DashboardPage() {
   const hodHome = office === "hod" ? await api<HodHome>(`/api/v1/hod/dashboard?session=${encodeURIComponent(session)}`) : null;
   /* V325: for a desk bound to a department or a faculty, the scope explained — what the grant holds, what the desk
      reads and through which source, and when the grant did not answer, why */
-  const scopeState = office && ["hod", "exams", "facultyexams", "siwes", "dean", "facultyofficer"].includes(office) ? await api<OfficeScopeState>("/api/v1/iam/me/scope") : null;
+  const scopeState = office && ["hod", "exams", "facultyexams", "siwes", "dean", "facultyofficer", "facultyfinance"].includes(office) ? await api<OfficeScopeState>("/api/v1/iam/me/scope") : null;
   const scope = scopeState && scopeState.ok ? scopeState.data : null;
   /* the history of teaching allocation: the lecturer's own; the department's for the Head and the Examinations Officer */
   const allocHistory = office === "lecturer" ? await api<AllocationRow[]>("/api/v1/allocation/history?scope=me")

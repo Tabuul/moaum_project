@@ -102,7 +102,7 @@ test("everything typed by staff is escaped: an item, a note, a filter value, the
     filters: [["Faculty", evil]],
     apart: { ...base.apart, otherLines: [{ ...base.apart.otherLines[0], item: evil }] },
     comparison: { ...(base.comparison as { available: true }), available: true, currentPartial: true, previous: { key: "k", label: evil, from: "2026-11-01", to: "2026-11-30" },
-      cards: (base.comparison as { cards: never }).cards, total: (base.comparison as { total: never }).total,
+      cards: (base.comparison as unknown as { cards: never }).cards, total: (base.comparison as unknown as { total: never }).total,
       items: [{ item: evil, previous: { count: 1, amount: 1 }, current: { count: 1, amount: 1 }, difference: { count: 0, amount: 0 }, percent: { count: 0, amount: 0 } }] } as never,
   });
   // the evil items break the sums on purpose only where it matters: make the figures reconcile again
