@@ -177,8 +177,14 @@ class PaymentEnquiryIT {
         // the Bursar reads both faculties
         assertThat(statuses(body(at(bursar, "/api/v1/finance/enquiry/payments?session=" + enc(SESSION) + "&name=" + oName)))).containsEntry(otherRef, "SUCCESSFUL");
         assertThat(statuses(body(at(bursar, "/api/v1/finance/enquiry/payments?session=" + enc(SESSION) + "&name=" + cName)))).hasSize(5);
+        // V815: the income report's two keys — received (the payments that brought in money) and item (a line of the report) — narrow the list
+        assertThat(statuses(body(at(bursar, "/api/v1/finance/enquiry/payments?session=" + enc(SESSION) + "&name=" + cName + "&received=1")))).containsOnlyKeys(partRefunded, refunded);
+        assertThat(statuses(body(at(bursar, "/api/v1/finance/enquiry/payments?session=" + enc(SESSION) + "&name=" + cName + "&received=1&item=" + enc("SCHOOL FEES"))))).containsOnlyKeys(partRefunded);
         // an office outside the readers is refused
         assertThat(at(ItSupport.token("lecturer"), "/api/v1/finance/enquiry/payments?session=" + enc(SESSION)).getStatusCode().value()).isEqualTo(403);
+        // V815: the Super Administrator is no reader of the payments (the bypass is closed), nor is ICT
+        assertThat(at(ItSupport.token("super"), "/api/v1/finance/enquiry/payments?session=" + enc(SESSION)).getStatusCode().value()).isEqualTo(403);
+        assertThat(at(ItSupport.token("ict"), "/api/v1/finance/enquiry/summary?session=" + enc(SESSION)).getStatusCode().value()).isEqualTo(403);
 
         // ── the figures: money received (refunds shown apart, the reversal never received), the College's alone ──
         Map<String, Object> cards = (Map<String, Object>) body(at(controller, "/api/v1/finance/enquiry/summary?session=" + enc(SESSION) + "&name=" + cName)).get("cards");
@@ -312,5 +318,83 @@ class PaymentEnquiryIT {
         Map<String, Object> audit = body(at(auditor, "/api/v1/audit/enquiry-access?q=" + partRefunded));
         assertThat(((Number) audit.get("total")).longValue()).isGreaterThanOrEqualTo(1);
         assertThat(at(controller, "/api/v1/audit/enquiry-access").getStatusCode().value()).isEqualTo(403);
+    }
+
+    /**
+     * V815: the enquiry reads in the acting office only (a token that carries a finance office and ICT, acting as ICT, reads nothing),
+     * the Super Administrator reads none of it, a Faculty Financial Controller reads its faculty's payments alone, and the access log is
+     * the auditors' — the Super Administrator reads it without the search terms of the people searched for.
+     */
+    @Test
+    void theEnquiryReadsInTheActingOfficeAloneAndSuperReadsNoneOfItAndTheFacultyFinanceControllerReadsItsFacultyAlone() {
+        IncomeHttp http = new IncomeHttp(port);
+        int n = it.freeDraw(1000, 10000, k -> List.of("MOAUM/ADM/82/10" + k, "MOAUM/MED/82/1" + k, "ZZENQP" + k, "MOAUM/ADM/82/20" + k, "MOAUM/MTC/82/2" + k, "ZZENQQ" + k));
+        String cName = "ZZENQP" + n;
+        String oName = "ZZENQQ" + n;
+        UUID college = it.student(cName, "C00061", "MOAUM/ADM/82/10" + n, "MOAUM/MED/82/1" + n, 300);
+        UUID other = it.student(oName, "C00023", "MOAUM/ADM/82/20" + n, "MOAUM/MTC/82/2" + n, 300);
+        String collegeRef = confirmed(college, 8000, "Other payment (integration test) " + n);
+        String otherRef = confirmed(other, 6000, "Other payment (integration test) " + n);
+        String otherFaculty = jdbc.sql("SELECT faculty_code FROM ref.programme WHERE code = 'C00023'").query(String.class).single();
+        String collegeFaculty = jdbc.sql("SELECT faculty_code FROM ref.programme WHERE code = 'C00061'").query(String.class).single();
+        String list = "/api/v1/finance/enquiry/payments?session=" + enc(SESSION);
+
+        // the Super Administrator, ICT and the administrator read none of the enquiry
+        for (String office : List.of("super", "ict", "admin")) {
+            String t = ItSupport.token(office);
+            for (String url : List.of(list, "/api/v1/finance/enquiry/summary?session=" + enc(SESSION), "/api/v1/finance/enquiry/options",
+                    "/api/v1/finance/enquiry/outstanding?category=SCHOOL_FEES", "/api/v1/finance/enquiry/payments/" + collegeRef)) {
+                assertThat(at(t, url).getStatusCode().value()).as(office + " " + url).isEqualTo(403);
+            }
+        }
+
+        // a token that carries a finance office and ICT, acting as ICT, reads nothing; acting as the finance office, the College's alone
+        String both = TestTokens.token(UUID.randomUUID(), List.of("financecontroller", "ict"));
+        assertThat(http.getAs(both, "ict", list).getStatusCode().value()).isEqualTo(403);
+        assertThat(http.getAs(both, "ict", "/api/v1/finance/enquiry/payments/" + collegeRef).getStatusCode().value()).isEqualTo(403);
+        assertThat(http.getAs(both, "ict", "/api/v1/finance/enquiry/options").getStatusCode().value()).isEqualTo(403);
+        assertThat(http.getAs(both, "financecontroller", list + "&name=" + oName).getStatusCode().value()).isEqualTo(200);
+        assertThat((List<?>) body(http.getAs(both, "financecontroller", list + "&name=" + oName)).get("rows")).isEmpty();
+        assertThat(statuses(body(http.getAs(both, "financecontroller", list + "&name=" + cName)))).containsKey(collegeRef);
+
+        // the Faculty Financial Controller of the other faculty: its payments, its detail, its words — and nothing of the College's
+        UUID person = it.person(it.freeNumber("ZZ-ENQ-FF-", 6), "ZZENQFF");
+        it.db(() -> jdbc.sql("""
+                INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from)
+                VALUES (gen_random_uuid(), :p, 'facultyfinance', 'faculty', :f, 'integration test', :p, current_date)
+                """).param("p", person).param("f", otherFaculty).update());
+        String ff = TestTokens.token(person, List.of("facultyfinance"));
+        assertThat(statuses(body(at(ff, list + "&name=" + oName)))).containsKey(otherRef);
+        assertThat((List<?>) body(at(ff, list + "&name=" + cName)).get("rows")).isEmpty();
+        ResponseEntity<Map> wrongFaculty = at(ff, list + "&faculty=" + collegeFaculty);
+        assertThat(wrongFaculty.getStatusCode().value()).isEqualTo(422);
+        assertThat(String.valueOf(wrongFaculty.getBody())).contains("SCOPE_FACULTY");
+        assertThat(at(ff, "/api/v1/finance/enquiry/payments/" + otherRef).getStatusCode().value()).isEqualTo(200);
+        assertThat(at(ff, "/api/v1/finance/enquiry/payments/" + collegeRef).getStatusCode().value()).isEqualTo(403);
+        Map<String, Object> scope = (Map<String, Object>) body(at(ff, "/api/v1/finance/enquiry/options")).get("scope");
+        assertThat(scope.get("kind")).isEqualTo("FACULTY");
+        assertThat(scope.get("label")).isEqualTo(jdbc.sql("SELECT name FROM ref.faculty WHERE code = :c").param("c", otherFaculty).query(String.class).single());
+        // the keys the income report opens its lines with: the line's own rows, as the report counted them
+        String item = ("Other payment (integration test) " + n).toUpperCase();
+        Map<String, Object> line = body(at(bursar, list + "&name=" + oName + "&received=1&item=" + enc(item)));
+        assertThat(((Number) line.get("matchCount")).longValue()).isEqualTo(1);
+        assertThat(((Number) line.get("matchTotal")).doubleValue()).isEqualTo(6000.0);
+        assertThat(((Number) body(at(bursar, list + "&name=" + oName + "&received=1&item=" + enc("NO SUCH LINE " + n))).get("matchCount")).longValue()).isZero();
+
+        // the access log: a search by name is recorded with the name; the Super Administrator reads the log without the search terms,
+        // Internal Audit with them, and a token that carries super acting as another office reads none of it
+        String ip = "203.0.113." + (100 + n % 100);
+        assertThat(it.callWith(bursar, HttpMethod.GET, "/api/v1/finance/enquiry/payments?session=" + SESSION + "&name=" + cName, null, Map.of("X-Forwarded-For", ip))
+                .getStatusCode().value()).isEqualTo(200);
+        Map<String, Object> asAudit = body(at(auditor, "/api/v1/audit/enquiry-access?q=" + ip));
+        assertThat((List<String>) asAudit.get("kinds")).contains("INCOME_REPORT");
+        assertThat(((List<Map<String, Object>>) asAudit.get("rows")).stream().map(r -> String.valueOf(r.get("filters")))).anyMatch(f -> f.contains(cName));
+        Map<String, Object> asSuper = body(at(ItSupport.token("super"), "/api/v1/audit/enquiry-access?q=" + ip));
+        assertThat(((List<Map<String, Object>>) asSuper.get("rows"))).isNotEmpty();
+        assertThat(((List<Map<String, Object>>) asSuper.get("rows")).stream().map(r -> String.valueOf(r.get("filters")))).noneMatch(f -> f.contains(cName));
+        for (String carried : List.of("super", "audit")) {
+            String lecturer = TestTokens.token(UUID.randomUUID(), List.of(carried, "lecturer"));
+            assertThat(http.getAs(lecturer, "lecturer", "/api/v1/audit/enquiry-access").getStatusCode().value()).as(carried + " acting lecturer").isEqualTo(403);
+        }
     }
 }
