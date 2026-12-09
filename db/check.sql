@@ -276,7 +276,7 @@ END $$;
 
 
 CREATE TEMP TABLE ran (name text);
-\set EXPECTED 1244
+\set EXPECTED 1275
 
 -- ── 1. no application role holds DELETE, anywhere ─────────────────────────
 DO $$
@@ -308,7 +308,7 @@ DECLARE n int;
 BEGIN
     SELECT count(*) INTO n FROM ref.office;
     PERFORM pg_temp.assert('The office register carries every office',
-                           n = 49, n || ' offices (46 staff offices incl. the SIWES Coordinator V156, the School of Postgraduate Studies'' Dean and Secretary V201, the College Finance Controller V227, the MBBS Coordinator V250, the ICT Support Agent V251, the External Examiner V254, the Dean of Student Affairs V290, the GST and EPS offices V314, the Head of ICT Support Desk V328, the JUPEB Office V339, the Centre for Continuing Education V379, the Alumni Relations Office V415, the Preliminary Science Office V446, the Sandwich Programme Office V469 and the Students Account Officer V520, the Database Operator V640, the Director, Linkages & Partnerships and the University Legal Officer V658, the Vocational and Technical Office V701; the applicant V021, the student V026 and the Post-UTME CBT candidate V385)');
+                           n = 50, n || ' offices (47 staff offices incl. the SIWES Coordinator V156, the School of Postgraduate Studies'' Dean and Secretary V201, the College Finance Controller V227, the MBBS Coordinator V250, the ICT Support Agent V251, the External Examiner V254, the Dean of Student Affairs V290, the GST and EPS offices V314, the Head of ICT Support Desk V328, the JUPEB Office V339, the Centre for Continuing Education V379, the Alumni Relations Office V415, the Preliminary Science Office V446, the Sandwich Programme Office V469 and the Students Account Officer V520, the Database Operator V640, the Director, Linkages & Partnerships and the University Legal Officer V658, the Vocational and Technical Office V701, the Faculty Financial Controller V815; the applicant V021, the student V026 and the Post-UTME CBT candidate V385)');
 END $$;
 
 -- ── 4. a state change with no audit context is REFUSED ────────────────────
@@ -58198,6 +58198,736 @@ BEGIN
       coalesce(msg = 'decision stands:true reversed:true phrase:true reversal-stands:true wont:true settled:GATEWAY_STANDS_NOT_REVERSAL'
                   || ' | cover CHK813-W1:0,CHK813-W2:10000,CHK813-WT:0 = CHK813-W1:0,CHK813-W2:10000,CHK813-WT:0 | received 19000 wallet 10000'
                   || ' | export 19000/19000 | superseded SUPERSEDED/SUPERSEDED/0', false), msg);
+END $$;
+
+-- ── V815. The University-wide income per line item report: the lines' names (the seeded report names, the item of every kind of raw text,
+-- set_report_label), the filter keys item, received and paid, the access log's kind, the registered statements, the categories a Student
+-- Accounts Officer reads and the door on them, the Faculty Financial Controller and the self-grant guard, and the report's money read from a
+-- fixture of every kind of payment row (October to December 2815) against the enquiry's own cards. Every block undoes its own writes. ──
+CREATE OR REPLACE FUNCTION pg_temp.k815_student(p_n int, p_s text, p_prog text, p_level int) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE id uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO people.student (id, admission_no, matric_no, surname, other_names, programme_code, entry_mode, entry_session, entry_level, current_level, status, matriculated_at, sex)
+    VALUES (id, 'MOAUM/ADM/00/98' || (1500 + p_n), 'MOAUM/CHK/00/' || (8150 + p_n), 'CHECKV815', 'Income ' || p_n, p_prog, 'UTME', p_s, 100, p_level, 'ACTIVE', now(),
+            CASE WHEN p_n % 2 = 0 THEN 'F' ELSE 'M' END);
+    RETURN id;
+END $f$;
+-- a confirmed payment of a student, placed at an instant (generated an hour before unless given)
+CREATE OR REPLACE FUNCTION pg_temp.k815_pay(p_st uuid, p_s text, p_ref text, p_purpose text, p_amt numeric, p_at timestamptz, p_channel text DEFAULT 'Quickteller · Bank',
+                                            p_note text DEFAULT NULL, p_gen timestamptz DEFAULT NULL) RETURNS text LANGUAGE plpgsql AS $f$
+BEGIN
+    INSERT INTO finance.payment_reference (id, student_id, session, reference, purpose, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, note, receipt_no)
+    VALUES (gen_random_uuid(), p_st, p_s, p_ref, p_purpose, p_amt, coalesce(p_gen, p_at - interval '1 hour'), p_at + interval '1 day', p_at, gen_random_uuid(), p_channel, p_note, 'RC-' || p_ref);
+    RETURN p_ref;
+END $f$;
+-- an unconfirmed reference: still payable at the as-of time (pending) or already expired
+CREATE OR REPLACE FUNCTION pg_temp.k815_open(p_st uuid, p_s text, p_ref text, p_purpose text, p_amt numeric, p_gen timestamptz, p_expired boolean) RETURNS text LANGUAGE plpgsql AS $f$
+BEGIN
+    INSERT INTO finance.payment_reference (id, student_id, session, reference, purpose, amount, generated_at, expires_at)
+    VALUES (gen_random_uuid(), p_st, p_s, p_ref, p_purpose, p_amt, p_gen, CASE WHEN p_expired THEN p_gen + interval '1 day' ELSE timestamptz '2999-12-31 00:00:00+01' END);
+    RETURN p_ref;
+END $f$;
+CREATE OR REPLACE FUNCTION pg_temp.k815_keys(m jsonb, pat text) RETURNS text LANGUAGE sql AS $f$
+    SELECT coalesce(string_agg(k || '=' || left(v::text, 200), ' | ' ORDER BY k), '') FROM jsonb_each(m) e(k, v) WHERE k ~ pat
+$f$;
+-- an applicant of the session to a programme by name, with a fee reference (confirmed at p_at; amount as given)
+CREATE OR REPLACE FUNCTION pg_temp.k815_applicant(p_n int, p_s text, p_prog_name text, p_ref text, p_kind text, p_amt numeric, p_at timestamptz, p_office uuid) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE cand uuid := gen_random_uuid(); acct uuid := gen_random_uuid(); app uuid := gen_random_uuid(); fid uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO admissions.candidate (id, session, jamb_reg_no, surname, other_names, programme, entry_mode, entry_level, offer_state, sex)
+    VALUES (cand, p_s, '2815' || lpad(p_n::text, 7, '0'), 'CHECKV815', 'Applicant ' || p_n, p_prog_name, 'UTME', 100, 'PROPOSED', 'F');
+    INSERT INTO admissions.applicant_account (id, session, candidate_id, jamb_key, email, phone, password_hash)
+    VALUES (acct, p_s, cand, '2815' || lpad(p_n::text, 7, '0'), 'zz.check815a' || p_n || '@example.com', '0803815' || lpad(p_n::text, 4, '0'), 'SET_ON_FIRST_LOGIN');
+    INSERT INTO admissions.application (id, account_id, candidate_id, session, application_no) VALUES (app, acct, cand, p_s, 'APP/81/' || (150000 + p_n));
+    INSERT INTO admissions.fee_reference (id, application_id, kind, reference, amount, generated_at, expires_at, confirmed_at, confirmed_by, channel, receipt_no)
+    VALUES (fid, app, p_kind, p_ref, p_amt, p_at - interval '1 hour', p_at + interval '1 day', p_at, p_office, 'BANK', 'RC-' || p_ref);
+    RETURN fid;
+END $f$;
+-- the money fixture: every kind of row the report must read, in session 2815/2816 (October-December 2815); returns what the properties need
+CREATE OR REPLACE FUNCTION pg_temp.k815_money() RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE S text := '2815/2816'; S0 text := '2814/2815'; cf text; pc text; pc_name text; px text; o uuid := gen_random_uuid();
+        a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid; a7 uuid; a8 uuid; x1 uuid; w uuid; w2 uuid;
+        r text; lg text := 'LOG815' || substr(md5(random()::text), 1, 6); lg2 text := 'LOG815' || substr(md5(random()::text), 1, 6); lg3 text := 'LOG815' || substr(md5(random()::text), 1, 6);
+        pgap uuid := gen_random_uuid(); pgapp uuid := gen_random_uuid(); jac uuid := gen_random_uuid(); jap uuid := gen_random_uuid(); iac uuid := gen_random_uuid(); iap uuid := gen_random_uuid();
+        fid uuid; ev uuid;
+BEGIN
+    INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (o, 'CHK-V815-' || substr(md5(random()::text), 1, 6), 'CHECKV815', 'Officer');
+    INSERT INTO policy.academic_session (id, name, starts_on, ends_on, state) VALUES
+        (gen_random_uuid(), S0, date '2814-10-01', date '2815-08-31', 'PLANNED'), (gen_random_uuid(), S, date '2815-10-01', date '2816-08-31', 'PLANNED')
+    ON CONFLICT (name) DO NOTHING;
+    SELECT f.code INTO cf FROM ref.faculty f WHERE f.college_code IS NOT NULL ORDER BY f.code LIMIT 1;
+    SELECT p.code, p.name INTO pc, pc_name FROM ref.programme p
+     WHERE p.faculty_code = cf AND p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false)
+       AND (SELECT count(*) FROM ref.programme q WHERE q.name = p.name) = 1 ORDER BY p.code LIMIT 1;
+    SELECT p.code INTO px FROM ref.programme p JOIN ref.faculty f ON f.code = p.faculty_code
+     WHERE f.college_code IS NULL AND p.category = 'UNDER GRADUATE' AND NOT coalesce(p.archived, false) ORDER BY p.code LIMIT 1;
+    a1 := pg_temp.k815_student(1, S, pc, 100); a2 := pg_temp.k815_student(2, S, pc, 100); a3 := pg_temp.k815_student(3, S, pc, 100); a4 := pg_temp.k815_student(4, S, pc, 100);
+    a5 := pg_temp.k815_student(5, S, pc, 100); a6 := pg_temp.k815_student(6, S, pc, 100); a7 := pg_temp.k815_student(7, S, pc, 200); a8 := pg_temp.k815_student(8, S, pc, 300);
+    x1 := pg_temp.k815_student(10, S, px, 100); w := pg_temp.k815_student(11, S, pc, 300); w2 := pg_temp.k815_student(12, S, pc, 300);
+    -- school fees
+    PERFORM pg_temp.k815_pay(a1, S, 'CHK815-R1', 'School fees ' || S, 100000, timestamptz '2815-10-05 12:00:00+01');
+    PERFORM pg_temp.k815_pay(a2, S, 'CHK815-R2', 'School fees ' || S, 40000, timestamptz '2815-10-06 12:00:00+01');                     -- PART_REFUNDED (10,000)
+    PERFORM pg_temp.k815_open(a2, S, 'CHK815-R2B', 'School fees ' || S, 60000, timestamptz '2815-10-06 13:00:00+01', false);            -- PENDING
+    PERFORM pg_temp.k815_pay(a2, S, 'CHK815-R3', 'Transcript fee check V815', 7000, timestamptz '2815-10-07 12:00:00+01');            -- REFUNDED (7,000)
+    INSERT INTO finance.refund (reference, student_id, payer, reason, amount, state, proposed_by, approved_by, approved_at, paid_at, paid_by, source_reference) VALUES
+        ('RF-CHK-815A', a2, 'Student', 'check V815', 10000, 'PAID', o, gen_random_uuid(), now(), now(), gen_random_uuid(), 'CHK815-R2'),
+        ('RF-CHK-815B', a2, 'Student', 'check V815', 7000, 'PAID', o, gen_random_uuid(), now(), now(), gen_random_uuid(), 'CHK815-R3');
+    PERFORM pg_temp.k815_open(a3, S, 'CHK815-R4', 'School fees ' || S, 100000, timestamptz '2815-10-07 09:00:00+01', false);              -- PENDING
+    PERFORM pg_temp.k815_open(a3, S, 'CHK815-R5', 'Transcript fee check V815', 3000, timestamptz '2815-10-07 09:30:00+01', true);        -- EXPIRED
+    PERFORM pg_temp.k815_open(a4, S, 'CHK815-R6', 'School fees ' || S, 100000, timestamptz '2815-10-04 09:00:00+01', true);             -- SUPERSEDED by R7
+    PERFORM pg_temp.k815_pay(a4, S, 'CHK815-R7', 'School fees ' || S, 100000, timestamptz '2815-10-08 12:00:00+01');
+    PERFORM pg_temp.k815_pay(a5, S, 'CHK815-R8', 'School fees ' || S, 20000, timestamptz '2815-10-09 12:00:00+01', 'CARRIED');          -- carried from an earlier session
+    PERFORM pg_temp.k815_pay(a5, S, 'CHK815-R9', 'School fees ' || S, 30000, timestamptz '2815-10-09 13:00:00+01', 'NELFUND wallet');  -- settled from the wallet
+    PERFORM pg_temp.k815_pay(a5, S, 'CHK815-R10', 'Gateway test check V815', 100, timestamptz '2815-10-09 14:00:00+01');                -- the Bursary's gateway test
+    PERFORM pg_temp.k815_pay(a5, S, 'CHK815-R11', 'Wallet top-up check V815', 5000, timestamptz '2815-10-09 15:00:00+01');             -- a wallet top-up: money received
+    -- PAYDirect: a reversal of the payment's own settled event; of a never confirmed reference; of a second payment on the reference; one the Bursary found stands
+    PERFORM pg_temp.k815_pay(a6, S, 'CHK815-R12', 'Transcript fee check V815 reversed', 9000, timestamptz '2815-10-10 12:00:00+01');
+    PERFORM pg_temp.k815_open(a6, S, 'CHK815-R13', 'Transcript fee check V815 never', 5000, timestamptz '2815-10-10 12:30:00+01', false);
+    PERFORM pg_temp.k815_pay(a6, S, 'CHK815-R14', 'Transcript fee check V815 second', 6000, timestamptz '2815-10-10 13:00:00+01');
+    PERFORM pg_temp.k815_pay(a6, S, 'CHK815-R15', 'Transcript fee check V815 stands', 4000, timestamptz '2815-10-10 14:00:00+01');
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, received_at) VALUES
+        ('paydirect', 'WEBHOOK', 'notification', 'CHK815-R12', lg || '1', 9000, true, 'SETTLED', now() - interval '2 hours'),
+        ('paydirect', 'WEBHOOK', 'notification', 'CHK815-R13', lg || '2', 5000, true, 'SETTLED', now() - interval '2 hours'),
+        ('paydirect', 'WEBHOOK', 'notification', 'CHK815-R14', lg || '3', 6000, true, 'SETTLED', now() - interval '2 hours'),
+        ('paydirect', 'WEBHOOK', 'notification', 'CHK815-R14', lg || '4', 6000, true, 'ALREADY_SETTLED', now() - interval '1 hour'),
+        ('paydirect', 'WEBHOOK', 'notification', 'CHK815-R15', lg || '5', 4000, true, 'SETTLED', now() - interval '2 hours');
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, received_at) VALUES
+        ('paydirect', 'WEBHOOK', 'reversal', 'CHK815-R15', lg || '5', -4000, true, 'REVERSED', now()) RETURNING id INTO ev;
+    PERFORM finance.resolve_gateway_event(ev, 'Checked with Interswitch: the reversal did not go through', true);
+    INSERT INTO finance.paydirect_inbox (payment_log_id, is_reversal, reference, amount, payment, state) VALUES
+        (lg || '1', true, 'CHK815-R12', -9000, '{"IsReversal": "True"}', 'SETTLED'), (lg || '2', true, 'CHK815-R13', -5000, '{"IsReversal": "True"}', 'SETTLED'),
+        (lg || '4', true, 'CHK815-R14', -6000, '{"IsReversal": "True"}', 'SETTLED'), (lg || '5', true, 'CHK815-R15', -4000, '{"IsReversal": "True"}', 'SETTLED');
+    -- another faculty's payment
+    PERFORM pg_temp.k815_pay(x1, S, 'CHK815-RX', 'School fees ' || S, 50000, timestamptz '2815-10-11 12:00:00+01');
+    -- the old portal's own descriptions (category OTHER) beside the portal's acceptance fee: one line
+    PERFORM pg_temp.k815_pay(a7, S, 'CHK815-L1', 'ACCEPTANCE LETTER (legacy)', 8000, timestamptz '2815-10-12 12:00:00+01', 'Legacy', 'Legacy import · Bank');
+    PERFORM pg_temp.k815_pay(a7, S, 'CHK815-L2', 'Acceptance fee ' || S, 12000, timestamptz '2815-10-12 13:00:00+01');
+    PERFORM pg_temp.k815_pay(a7, S, 'CHK815-L3', 'OUTSTANDING FEES (legacy) · semester 1', 3000, timestamptz '2815-10-12 14:00:00+01', 'Legacy', 'Legacy import · Bank');
+    PERFORM pg_temp.k815_pay(a7, S, 'CHK815-L4', 'S001 OUTSTANDING FEES (legacy) · semester 2', 2000, timestamptz '2815-10-12 15:00:00+01', 'Legacy', 'Legacy import · Bank');
+    PERFORM pg_temp.k815_pay(a7, S, 'CHK815-L5', 'OUTSTANDING FEES MAKE UP (legacy)', 1500, timestamptz '2815-10-12 16:00:00+01', 'Legacy', 'Legacy import · Bank');
+    -- the old portal's wallet: a top-up of 10,000, a fee of 15,000 paid from it (10,000 the wallet's); a top-up of 4,000 and a fee of 4,000 (wholly the wallet's)
+    PERFORM pg_temp.k815_pay(w, S, 'CHK815-WT', 'E-WALLET TOP-UP (legacy)', 10000, timestamptz '2815-11-02 12:00:00+01', 'Legacy', 'Legacy import · Bank', timestamptz '2815-11-30 12:00:00+01');
+    PERFORM pg_temp.k815_pay(w, S, 'CHK815-WF', 'School fees (legacy)', 15000, timestamptz '2815-11-03 12:00:00+01', 'Legacy', 'Legacy import · E-Wallet', timestamptz '2815-11-30 12:00:00+01');
+    PERFORM pg_temp.k815_pay(w, S, 'CHK815-WT2', 'E-WALLET TOP-UP (legacy)', 4000, timestamptz '2815-11-04 12:00:00+01', 'Legacy', 'Legacy import · Bank', timestamptz '2815-11-30 12:00:00+01');
+    PERFORM pg_temp.k815_pay(w, S, 'CHK815-WF2', 'School fees (legacy)', 4000, timestamptz '2815-11-05 12:00:00+01', 'Legacy', 'Legacy import · E-Wallet', timestamptz '2815-11-30 12:00:00+01');
+    -- a student whose only payment in the period is a fee the wallet wholly covers
+    PERFORM pg_temp.k815_pay(w2, S, 'CHK815-VT', 'E-WALLET TOP-UP (legacy)', 6000, timestamptz '2815-09-02 12:00:00+01', 'Legacy', 'Legacy import · Bank', timestamptz '2815-09-30 12:00:00+01');
+    PERFORM pg_temp.k815_pay(w2, S, 'CHK815-VF', 'School fees (legacy)', 6000, timestamptz '2815-11-06 12:00:00+01', 'Legacy', 'Legacy import · E-Wallet', timestamptz '2815-11-30 12:00:00+01');
+    -- a refund that names no payment (an overpayment no single payment covers), and NELFUND's credit into a wallet
+    INSERT INTO finance.refund (id, reference, student_id, payer, reason, amount, bank_name, account_name, state, proposed_by, proposed_at, approved_by, approved_at, paid_at, paid_by, paid_reference, paid_on)
+    VALUES (gen_random_uuid(), 'RF-CHK815-U', w, 'Check V815', 'overpaid school fees', 3000, 'Check Bank', 'Check V815', 'PAID', o, now() - interval '5 days',
+            gen_random_uuid(), now() - interval '4 days', now() - interval '3 days', gen_random_uuid(), 'TRF-CHK815', date '2815-11-08');
+    INSERT INTO finance.wallet_entry (id, student_id, session, kind, amount, reference, note, at, source_code)
+    VALUES (gen_random_uuid(), w, S, 'CREDIT', 7000, 'NEL-CHK815', 'NELFUND remittance (check)', timestamptz '2815-11-09 12:00:00+01', 'NELFUND');
+    -- applicants: an application fee (2,000), one the Bursary reversed (2,000, dated by its confirmation), a fee of nothing, one to a programme the portal does not know
+    fid := pg_temp.k815_applicant(1, S, pc_name, 'CHK815-F1', 'APPLICATION', 2000, timestamptz '2815-10-13 12:00:00+01', o);
+    fid := pg_temp.k815_applicant(2, S, pc_name, 'CHK815-F2', 'APPLICATION', 2000, timestamptz '2815-10-14 12:00:00+01', o);
+    INSERT INTO admissions.fee_reversal (fee_reference_id, application_id, reference, kind, amount, confirmed_at, confirmed_by, channel, receipt_no, reason, reversed_by, reversed_office)
+    SELECT r.id, r.application_id, r.reference, r.kind, r.amount, r.confirmed_at, r.confirmed_by, r.channel, r.receipt_no, 'Confirmed against the wrong applicant (check V815)', o, 'bursar'
+      FROM admissions.fee_reference r WHERE r.id = fid;
+    UPDATE admissions.fee_reference SET confirmed_at = NULL, confirmed_by = NULL, channel = NULL, receipt_no = NULL, expires_at = least(expires_at, timestamptz '2815-10-14 13:00:00+01') WHERE id = fid;
+    fid := pg_temp.k815_applicant(3, S, pc_name, 'CHK815-F3', 'CHECKING', 0, timestamptz '2815-10-15 12:00:00+01', o);
+    fid := pg_temp.k815_applicant(4, S, 'Zz no such programme V815', 'CHK815-F4', 'APPLICATION', 1500, timestamptz '2815-10-16 12:00:00+01', o);
+    RETURN jsonb_build_object('S', S, 'S0', S0, 'cf', cf, 'pc', pc, 'pc_name', pc_name, 'px', px, 'o', o, 'a1', a1, 'a2', a2, 'a5', a5, 'a6', a6, 'a7', a7, 'a8', a8, 'w', w, 'w2', w2, 'x1', x1);
+END $f$;
+-- what the extras add to the money fixture: a payment refunded for more than it was; a refund against a reversed payment; the Lagos day, month and
+-- quarter boundaries; a PAYDirect reversal the Bursary found does NOT stand (payment_stands false) and one whose words alone say the payment stands
+CREATE OR REPLACE FUNCTION pg_temp.k815_extras(m jsonb) RETURNS void LANGUAGE plpgsql AS $f$
+DECLARE S text := m ->> 'S'; o uuid := (m ->> 'o')::uuid; a1 uuid := (m ->> 'a1')::uuid; a8 uuid := (m ->> 'a8')::uuid;
+        lg text := 'LOG815X' || substr(md5(random()::text), 1, 6); ev uuid;
+BEGIN
+    PERFORM pg_temp.k815_pay(a1, S, 'CHK815-X1', 'Capped check V815', 5000, timestamptz '2815-10-20 12:00:00+01');
+    INSERT INTO finance.refund (reference, student_id, payer, reason, amount, state, proposed_by, approved_by, approved_at, paid_at, paid_by, source_reference) VALUES
+        ('RF-CHK-815C', a1, 'Student', 'check V815: more than the payment', 8000, 'PAID', o, gen_random_uuid(), now(), now(), gen_random_uuid(), 'CHK815-X1'),
+        ('RF-CHK-815D', a1, 'Student', 'check V815: against a reversed payment', 2000, 'PAID', o, gen_random_uuid(), now(), now(), gen_random_uuid(), 'CHK815-R12'),
+        ('RF-CHK-815E', (m ->> 'w')::uuid, 'Student', 'check V815: a refund of a fee the old wallet wholly covers', 1000, 'PAID', o, gen_random_uuid(), now(), now(), gen_random_uuid(), 'CHK815-WF2');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B1', 'Boundary check V815', 11, timestamptz '2815-12-01 00:00:00+01');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B2', 'Boundary check V815', 12, timestamptz '2815-12-31 23:59:59.999999+01');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B3', 'Boundary check V815', 13, timestamptz '2815-11-30 23:59:59.999999+01');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B4', 'Boundary check V815', 14, timestamptz '2816-01-01 00:00:00+01');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B5', 'Boundary check V815', 15, timestamptz '2815-12-31 22:30:00+00');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B6', 'Boundary check V815', 16, timestamptz '2815-12-31 23:30:00+00');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B7', 'Boundary check V815', 17, timestamptz '2815-10-31 23:30:00+01');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-B8', 'Boundary check V815', 18, timestamptz '2815-10-31 23:30:00+00');
+    -- a PAYDirect reversal of a payment the Bursary found does not stand (it stays reversed), and one resolved in words alone that say the payment stands (it is lifted)
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-R16', 'Reversal check V815 A', 3000, timestamptz '2815-10-21 12:00:00+01');
+    PERFORM pg_temp.k815_pay(a8, S, 'CHK815-R17', 'Reversal check V815 B', 2500, timestamptz '2815-10-21 13:00:00+01');
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, received_at) VALUES
+        ('paydirect', 'WEBHOOK', 'notification', 'CHK815-R16', lg || '6', 3000, true, 'SETTLED', now() - interval '2 hours'),
+        ('paydirect', 'WEBHOOK', 'notification', 'CHK815-R17', lg || '7', 2500, true, 'SETTLED', now() - interval '2 hours');
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, received_at) VALUES
+        ('paydirect', 'WEBHOOK', 'reversal', 'CHK815-R16', lg || '6', -3000, true, 'REVERSED', now()) RETURNING id INTO ev;
+    PERFORM finance.resolve_gateway_event(ev, 'Checked with Interswitch: the reversal stands', false);
+    INSERT INTO finance.gateway_event (gateway, source, event, reference, gateway_ref, amount, signature_ok, outcome, received_at, resolved_at, resolved_by, resolution) VALUES
+        ('paydirect', 'WEBHOOK', 'reversal', 'CHK815-R17', lg || '7', -2500, true, 'REVERSED', now(), now(), gen_random_uuid(), 'The payment stands: Interswitch confirmed it before V813');
+    INSERT INTO finance.paydirect_inbox (payment_log_id, is_reversal, reference, amount, payment, state) VALUES
+        (lg || '6', true, 'CHK815-R16', -3000, '{"IsReversal": "True"}', 'SETTLED'), (lg || '7', true, 'CHK815-R17', -2500, '{"IsReversal": "True"}', 'SETTLED');
+END $f$;
+
+-- a statement that may fail: its error code and the start of its message, or OK (the caller's block undoes whatever it wrote)
+CREATE OR REPLACE FUNCTION pg_temp.k815_err(p_sql text) RETURNS text LANGUAGE plpgsql AS $f$
+BEGIN
+    EXECUTE p_sql;
+    RETURN 'OK';
+EXCEPTION WHEN OTHERS THEN
+    RETURN SQLSTATE || ':' || rtrim(left(SQLERRM, 22));
+END $f$;
+
+
+-- ── V815 (1): the lines' names — the seeded report names, the item of every kind of raw text, set_report_label ──
+DO $$
+DECLARE msg1 text; msg3 text; msg17 text; v_err text; t0 timestamptz; o uuid := gen_random_uuid(); bad text; k text; fr record;
+BEGIN
+    -- P3 · the names the migration seeded (read before the block writes anything), and none of them holds a Pay Point code
+    msg3 := (SELECT string_agg(c.code || '=' || coalesce(c.report_label, '-'), ', ' ORDER BY c.code) FROM finance.payment_category c
+              WHERE c.code IN ('SCHOOL_FEES', 'ACCEPTANCE', 'CHECKING', 'APPLICATION', 'DEFERMENT', 'WALLET', 'GST', 'SIWES', 'SUMMER_SEMESTER', 'PG_APPLICATION', 'HOSTEL_APPLICATION'))
+            || ' | codes ' || (SELECT count(*) FROM finance.payment_category c WHERE c.report_label ~ '(^|[^A-Z0-9])S[0-9]{3}([^A-Z0-9]|$)');
+    BEGIN
+        PERFORM set_config('moaum.actor_id', o::text, true); PERFORM set_config('moaum.actor_office', 'bursar', true); PERFORM set_config('moaum.reason', 'check V815', true);
+        INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (o, 'CHK-V815-N1', 'CHECKV815', 'Namer');
+        INSERT INTO finance.legacy_item_code (code, description) VALUES ('10048', 'School fees'), ('10049', 'S001 Hostel fees (check V815)');
+        -- P1 · the item of every kind of raw text, a configured name and the personal-data guard
+        SELECT string_agg(CASE WHEN got IS DISTINCT FROM want THEN '[' || coalesce(inp, 'NULL') || ' -> ' || coalesce(got, 'NULL') || ' not ' || want || ']' END, ' ' ORDER BY n)
+          INTO bad
+          FROM (SELECT t.n, t.inp, t.want, CASE WHEN t.cat IS NULL THEN finance.income_item_label('ZZ_NOT_ON_THE_REGISTER', NULL, NULL, t.inp)
+                                                ELSE finance.income_item_label(t.cat, t.rl, t.cl, t.inp) END AS got
+                  FROM (VALUES
+                    (1, 'ACCEPTANCE LETTER (legacy)', 'ACCEPTANCE LETTER', NULL, NULL, NULL),
+                    (2, 'OUTSTANDING FEES (legacy) · semester 2', 'OUTSTANDING FEES', NULL, NULL, NULL),
+                    (3, 'S001 - SCHOOL FEES', 'SCHOOL FEES', NULL, NULL, NULL),
+                    (4, 'S004', 'UNCLASSIFIED PAYMENTS', NULL, NULL, NULL),
+                    (5, '10048 (legacy) · semester 2', 'SCHOOL FEES', NULL, NULL, NULL),
+                    (6, '10050 (legacy) · semester 2', 'UNCLASSIFIED PAYMENTS', NULL, NULL, NULL),
+                    (7, '100 LEVEL FEES', '100 LEVEL FEES', NULL, NULL, NULL),
+                    (8, 'School fees 2025/2026 · first semester', 'SCHOOL FEES', NULL, NULL, NULL),
+                    (9, 'Summer semester fees, 2025/2026', 'SUMMER SEMESTER FEES', NULL, NULL, NULL),
+                    (10, 'GST  fees  MAKE UP', 'GST FEES MAKEUP', NULL, NULL, NULL),
+                    (11, 'GST fees MAKE-UP', 'GST FEES MAKEUP', NULL, NULL, NULL),
+                    (12, NULL, 'UNCLASSIFIED PAYMENTS', NULL, NULL, NULL),
+                    (13, '', 'UNCLASSIFIED PAYMENTS', NULL, NULL, NULL),
+                    (14, 'JUPEB_PAID_TWICE', 'JUPEB PAID TWICE', NULL, NULL, NULL),
+                    (15, 'PROCESS S1', 'PROCESS S1', NULL, NULL, NULL),
+                    (16, 'S0012 FEES', 'S0012 FEES', NULL, NULL, NULL),
+                    (17, 's001 - school fees', 'SCHOOL FEES', NULL, NULL, NULL),
+                    (18, 'paypoint s002', 'PAYPOINT', NULL, NULL, NULL),
+                    (19, 'School fees · first semester 2025/2026', 'SCHOOL FEES', NULL, NULL, NULL),
+                    (20, 'ABC (legacy)', 'ABC', NULL, NULL, NULL),
+                    (21, 'MOAUM/ADM/25/000023 fee', 'UNCLASSIFIED PAYMENTS', NULL, NULL, NULL),
+                    (22, '08031234567 fee', 'UNCLASSIFIED PAYMENTS', NULL, NULL, NULL),
+                    (23, 'someone@example.com paid', 'UNCLASSIFIED PAYMENTS', NULL, NULL, NULL),
+                    (24, '99999', 'UNCLASSIFIED PAYMENTS', NULL, NULL, NULL),
+                    (25, '10049', 'HOSTEL FEES (CHECK V815)', NULL, NULL, NULL),
+                    (26, 'OTHER payment', 'OTHER PAYMENT', 'OTHER', 'SOMETHING ELSE', 'Other'),
+                    (27, 'raw text of a configured category', 'SCHOOL FEES - FIRST SEMESTER', 'SCHOOL_FEES', 'SCHOOL FEES - FIRST SEMESTER', 'School fees'),
+                    (28, 'raw text of a configured category', 'SCHOOL FEES - SECOND SEMESTER', 'GST', 'SCHOOL FEES - SECOND SEMESTER', 'GST fee'),
+                    (29, 'raw text 2025/2026 (legacy)', 'SCHOOL FEES', 'GST', NULL, 'S001 School fees'),
+                    (30, 'x', 'ACCEPTANCE LETTER', 'ACCEPTANCE', '  s002 - acceptance_letter  ', 'Acceptance fee'),
+                    (31, 'x', 'UNCLASSIFIED PAYMENTS', 'ACCEPTANCE', 'S001', 'S002')
+                  ) t(n, inp, want, cat, rl, cl)) q;
+        -- a name over 120 characters is cut to 120; a label of the old portal is never longer
+        bad := coalesce(bad, '') || CASE WHEN length(finance.income_item_label(NULL, NULL, NULL, repeat('X', 130))) = 120
+                                         AND length(finance.income_item_label('GST', repeat('Y', 80), 'Gst', 'z')) = 80 THEN '' ELSE ' [cut]' END;
+        msg1 := coalesce(nullif(bad, ''), 'every input read');
+
+        -- P17 · set_report_label
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        t0 := clock_timestamp();
+        msg17 := (SELECT string_agg(pg_temp.k815_err(format('SELECT finance.set_report_label(%L, %L, %L)', v.c, v.l, 'check V815 reason')), ' ' ORDER BY v.n)
+                    FROM (VALUES (1, 'GST', '--'), (2, 'GST', repeat('A', 81)), (3, 'GST', 'S001 FEES'), (4, 'GST', '12345'), (5, 'GST', 'A' || chr(1) || 'B'),
+                                 (6, 'OTHER', 'ANY NAME'), (7, 'NOT_A_CODE', 'ANY NAME')) v(n, c, l));
+        msg17 := msg17 || ' | ' || pg_temp.k815_err('SELECT finance.set_report_label(''GST'', ''A NAME'', ''ab'')');
+        PERFORM set_config('moaum.actor_office', 'lecturer', true);
+        msg17 := msg17 || ' | ' || pg_temp.k815_err('SELECT finance.set_report_label(''GST'', ''A NAME'', ''check V815 reason'')');
+        PERFORM set_config('moaum.actor_office', 'ict', true);
+        k := finance.set_report_label('GST', '  gst   dues  ', 'check V815 reason');
+        msg17 := msg17 || ' | ' || k || ' ' || (finance.income_item_label('GST', (SELECT report_label FROM finance.payment_category WHERE code = 'GST'), (SELECT label FROM finance.payment_category WHERE code = 'GST'), 'x'));
+        -- a name another category already has: refused for ICT, a deliberate merge for the Bursar
+        msg17 := msg17 || ' | ' || pg_temp.k815_err('SELECT finance.set_report_label(''GST'', ''SCHOOL FEES'', ''check V815 reason'')');
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        msg17 := msg17 || ' | ' || pg_temp.k815_err('SELECT finance.set_report_label(''GST'', ''SCHOOL FEES'', ''check V815 reason'')');
+        msg17 := msg17 || ' ' || (SELECT count(DISTINCT finance.income_item_label(c.code, c.report_label, c.label, 'x')) FROM finance.payment_category c WHERE c.code IN ('GST', 'SCHOOL_FEES'));
+        -- reset by NULL: the label's own tidy; audited
+        k := finance.set_report_label('GST', NULL, 'check V815 reason');
+        msg17 := msg17 || ' | ' || k || ' ' || coalesce((SELECT report_label FROM finance.payment_category WHERE code = 'GST'), 'null')
+                       || ' | audit ' || (SELECT count(*) FROM audit.entries e WHERE e.occurred_at >= t0 AND e.subject_type = 'finance.payment_category');
+        RAISE EXCEPTION 'the V815 (1) check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+        IF v_err <> 'the V815 (1) check undoes its writes' THEN RAISE; END IF;
+    END;
+    PERFORM pg_temp.assert('V815 (P3): the report names the migration seeded — the eleven the brief lists, in capitals, none holding a Pay Point code',
+        coalesce(msg3 = 'ACCEPTANCE=ACCEPTANCE LETTER, APPLICATION=APPLICATION FEES, CHECKING=ADMISSION CHECKING, DEFERMENT=DEFERMENT FEES, GST=GST FEES, HOSTEL_APPLICATION=HOSTEL APPLICATION FEES, PG_APPLICATION=PG APPLICATION, SCHOOL_FEES=SCHOOL FEES, SIWES=SIWES, SUMMER_SEMESTER=SUMMER SEMESTER REGISTRATION FEES, WALLET=E-WALLET TOP-UP | codes 0', false), msg3);
+    PERFORM pg_temp.assert('V815 (P1): the item of a payment — a configured category by its report name (tidied, never cleaned), the old portal''s text without "(legacy)", session, semester, Pay Point code or MAKE UP, a bare item code read through the old portal''s list, personal data dropped, 120 characters at most',
+        coalesce(msg1 = 'every input read', false), msg1);
+    PERFORM pg_temp.assert('V815 (P17): a report name is set by the Bursar or ICT in 2 to 80 plain characters with no Pay Point code, a number, OTHER or a name another category has (the Bursar may merge); it returns what the report shows, can be put back, and is audited',
+        coalesce(msg17 = '22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_INVALID: 22023:REPORT_LABEL_CATEGORY: 22023:REPORT_LABEL_CATEGORY:'
+                        || ' | 22023:REPORT_LABEL_REASON: s | 42501:REPORT_LABEL_OFFICE: t | GST DUES GST DUES | 22023:REPORT_LABEL_COLLISION | OK 1 | GENERAL STUDIES (GST) FEE null | audit 3', false), msg17);
+END $$;
+
+-- ── V815 (2): the filter keys, the access log's kind, the registered statements ──
+DO $$
+DECLARE msg16 text; msg19 text; msg22 text; v_err text; f1 finance.enquiry_filter; f2 finance.enquiry_filter; f3 finance.enquiry_filter; cr record; id1 uuid; id2 uuid;
+        o uuid := gen_random_uuid();
+BEGIN
+    -- P16 · enquiry_filter_of reads item (upper case, one space), received and paid only for the text true; an unknown key is ignored
+    f1 := finance.enquiry_filter_of('{"item": "  school   fees ", "received": "true", "paid": true}'::jsonb);
+    f2 := finance.enquiry_filter_of('{"item": "   ", "received": "yes", "paid": "1"}'::jsonb);
+    f3 := finance.enquiry_filter_of('{"received": true, "bogus": 5, "paid": "True"}'::jsonb);
+    msg16 := coalesce(f1.item, '-') || '/' || f1.received || '/' || f1.paid || ' | ' || coalesce(f2.item, '-') || '/' || f2.received || '/' || f2.paid
+             || ' | ' || coalesce(f3.item, '-') || '/' || f3.received || '/' || f3.paid
+             || ' | attributes ' || (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = (SELECT typrelid FROM pg_type WHERE oid = 'finance.enquiry_filter'::regtype)
+                                      AND a.attname IN ('item', 'received', 'paid') AND a.attnum > 0 AND NOT a.attisdropped);
+    BEGIN
+        PERFORM set_config('moaum.actor_id', o::text, true); PERFORM set_config('moaum.actor_office', 'bursar', true); PERFORM set_config('moaum.reason', 'check V815', true);
+        -- P19 · the kind check: the migration's block run twice leaves one constraint of the five kinds and INCOME_REPORT; a kind another migration added is kept
+        FOR i IN 1 .. 2 LOOP
+            DECLARE c text; def text; kinds text;
+            BEGIN
+                SELECT con.conname, pg_get_constraintdef(con.oid) INTO c, def FROM pg_constraint con
+                 WHERE con.conrelid = 'finance.enquiry_access'::regclass AND con.contype = 'c'
+                   AND pg_get_constraintdef(con.oid) ILIKE '%''QUERY''%' AND pg_get_constraintdef(con.oid) ILIKE '%''OUTSTANDING''%'
+                   AND con.conname <> 'ck_enquiry_access_export';
+                IF c IS NULL THEN RAISE EXCEPTION 'the kind check was not found'; END IF;
+                IF def NOT LIKE '%INCOME_REPORT%' THEN
+                    SELECT string_agg(quote_literal(m[1]), ',' ORDER BY ord) INTO kinds FROM regexp_matches(def, '''([A-Z_]+)''', 'g') WITH ORDINALITY AS t(m, ord);
+                    EXECUTE format('ALTER TABLE finance.enquiry_access DROP CONSTRAINT %I', c);
+                    EXECUTE format('ALTER TABLE finance.enquiry_access ADD CONSTRAINT %I CHECK (kind IN (%s,''INCOME_REPORT''))', 'ck_enquiry_access_kind', kinds);
+                END IF;
+            END;
+        END LOOP;
+        SELECT count(*), string_agg(DISTINCT con.conname, ',') INTO cr FROM pg_constraint con
+         WHERE con.conrelid = 'finance.enquiry_access'::regclass AND con.contype = 'c' AND pg_get_constraintdef(con.oid) LIKE '%INCOME_REPORT%';
+        msg19 := 'constraints ' || cr.count || ' ' || cr.string_agg
+                 || ' kinds ' || (SELECT string_agg(m[1], ',' ORDER BY m[1]) FROM regexp_matches((SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c WHERE c.conrelid = 'finance.enquiry_access'::regclass AND c.conname = 'ck_enquiry_access_kind'), '''([A-Z_]+)''', 'g') m);
+        -- another migration's kind is kept when the block runs again (it lists no INCOME_REPORT: as if V815 had not been there)
+        ALTER TABLE finance.enquiry_access DROP CONSTRAINT ck_enquiry_access_kind;
+        ALTER TABLE finance.enquiry_access ADD CONSTRAINT ck_enquiry_access_kind CHECK (kind IN ('QUERY', 'SUMMARY', 'OUTSTANDING', 'DETAIL', 'EXPORT', 'ZZ_FUTURE_KIND'));
+        DECLARE c text; def text; kinds text;
+        BEGIN
+            SELECT con.conname, pg_get_constraintdef(con.oid) INTO c, def FROM pg_constraint con
+             WHERE con.conrelid = 'finance.enquiry_access'::regclass AND con.contype = 'c'
+               AND pg_get_constraintdef(con.oid) ILIKE '%''QUERY''%' AND pg_get_constraintdef(con.oid) ILIKE '%''OUTSTANDING''%' AND con.conname <> 'ck_enquiry_access_export';
+            SELECT string_agg(quote_literal(m[1]), ',' ORDER BY ord) INTO kinds FROM regexp_matches(def, '''([A-Z_]+)''', 'g') WITH ORDINALITY AS t(m, ord);
+            EXECUTE format('ALTER TABLE finance.enquiry_access DROP CONSTRAINT %I', c);
+            EXECUTE format('ALTER TABLE finance.enquiry_access ADD CONSTRAINT %I CHECK (kind IN (%s,''INCOME_REPORT''))', 'ck_enquiry_access_kind', kinds);
+        END;
+        id1 := finance.log_enquiry_access('INCOME_REPORT', '{"action": "GENERATE", "report": "INCOME"}'::jsonb, 14, NULL, NULL, NULL, '10.81.5.1');
+        msg19 := msg19 || ' | logged ' || (SELECT e.kind || '/' || coalesce(e.format, '-') || '/' || coalesce(e.export_id::text, '-') FROM finance.enquiry_access e WHERE e.id = id1)
+                 || ' | bogus ' || pg_temp.k815_err('SELECT finance.log_enquiry_access(''BOGUS'', ''{}''::jsonb, 1, NULL, NULL, NULL, NULL)')
+                 || ' | export without an id ' || pg_temp.k815_err('SELECT finance.log_enquiry_access(''EXPORT'', ''{}''::jsonb, 1, NULL, NULL, NULL, NULL)')
+                 || ' | update ' || pg_temp.k815_err(format('UPDATE finance.enquiry_access SET row_count = 1 WHERE id = %L', id1))
+                 || ' | delete ' || pg_temp.k815_err(format('DELETE FROM finance.enquiry_access WHERE id = %L', id1));
+        msg19 := msg19 || ' | kept ' || (SELECT (pg_get_constraintdef(c.oid) LIKE '%ZZ_FUTURE_KIND%' AND pg_get_constraintdef(c.oid) LIKE '%INCOME_REPORT%')::text
+                                           FROM pg_constraint c WHERE c.conrelid = 'finance.enquiry_access'::regclass AND c.conname = 'ck_enquiry_access_kind');
+        RAISE EXCEPTION 'the V815 (2) check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+        IF v_err <> 'the V815 (2) check undoes its writes' THEN RAISE; END IF;
+    END;
+    -- P22 · the registered statements
+    msg22 := (SELECT string_agg(s.function_name, ', ' ORDER BY s.function_name) FROM platform.statement_screen s WHERE s.function_name LIKE 'finance.income\_%');
+    PERFORM pg_temp.assert('V815 (P16): the enquiry''s filter reads item (upper case, one space), received and paid only for the text true, ignores an unknown key, and the type has the three attributes',
+        coalesce(msg16 = 'SCHOOL FEES/true/true | -/false/false | -/true/false | attributes 3', false), msg16);
+    PERFORM pg_temp.assert('V815 (P19): the access log''s kind check lists INCOME_REPORT beside the five kinds it had, once however often the migration runs (a kind another migration added is kept); an income report row has no format or export; a bogus kind is refused; the log stays append-only',
+        coalesce(msg19 LIKE 'constraints 1 ck_enquiry_access_kind kinds DETAIL,EXPORT,INCOME_REPORT,OUTSTANDING,QUERY,SUMMARY | logged INCOME_REPORT/-/- | bogus 23514:%'
+                 AND msg19 LIKE '% | export without an id 23514:%' AND msg19 LIKE '% | update %:%' AND msg19 NOT LIKE '% | update OK%' AND msg19 NOT LIKE '% | delete OK%' AND msg19 LIKE '% | kept true', false), msg19);
+    PERFORM pg_temp.assert('V815 (P22): the income report''s statements are registered on the statement list (the report, its lines, the refunds and credits apart)',
+        coalesce(msg22 = 'finance.income_apart, finance.income_lines, finance.income_report', false), msg22);
+END $$;
+
+-- ── V815 (3): the categories a Student Accounts Officer reads, the door on them, the Faculty Financial Controller, the self-grant guard ──
+DO $$
+DECLARE msg18 text; msg32 text; v_err text; o uuid := gen_random_uuid(); sao uuid := gen_random_uuid(); nobody uuid := gen_random_uuid(); g1 uuid; g2 uuid; r1 uuid; r2 uuid;
+        ids_before text; ids_after text; res text[]; k text;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', o::text, true); PERFORM set_config('moaum.actor_office', 'bursar', true); PERFORM set_config('moaum.reason', 'check V815', true);
+        INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (o, 'CHK-V815-G0', 'CHECKV815', 'Bursar'), (sao, 'CHK-V815-G1', 'CHECKV815', 'Sao'), (nobody, 'CHK-V815-G2', 'CHECKV815', 'Nobody');
+        INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from)
+        VALUES (gen_random_uuid(), sao, 'studentaccounts', 'institution', NULL, 'check V815', o, current_date - 1);
+        -- P18 · the set an officer reads is replaced atomically: removed codes ended (row kept), kept codes untouched, new ones added; sorted
+        res := finance.set_report_categories(sao, ARRAY['school_fees', 'GST', ' gst '], 'check V815 first', false);
+        msg18 := array_to_string(res, ',');
+        SELECT id INTO g1 FROM finance.report_category_grant WHERE person_id = sao AND category_code = 'GST' AND ended_at IS NULL;
+        res := finance.set_report_categories(sao, ARRAY['GST', 'APPLICATION'], 'check V815 second', false);
+        SELECT id INTO g2 FROM finance.report_category_grant WHERE person_id = sao AND category_code = 'GST' AND ended_at IS NULL;
+        msg18 := msg18 || ' | ' || array_to_string(res, ',') || ' | ' || array_to_string(finance.report_categories_of(sao), ',')
+                 || ' | gst row ' || (g1 = g2) || ' | school fees ended ' || (SELECT (ended_at IS NOT NULL AND ended_by = o)::text FROM finance.report_category_grant WHERE person_id = sao AND category_code = 'SCHOOL_FEES')
+                 || ' | rows ' || (SELECT count(*) FROM finance.report_category_grant WHERE person_id = sao)
+                 || ' | officers ' || (SELECT string_agg(f.surname || ':' || array_to_string(f.categories, '+'), ',') FROM finance.report_officers() f WHERE f.person_id = sao);
+        -- refused: another office, an unknown category, a person with no grant, a short reason, an empty set without the confirmation
+        PERFORM set_config('moaum.actor_office', 'super', true);
+        msg18 := msg18 || ' | ' || pg_temp.k815_err(format('SELECT finance.set_report_categories(%L, ARRAY[''GST''], ''check V815 reason'', false)', sao));
+        PERFORM set_config('moaum.actor_office', 'ict', true);
+        msg18 := msg18 || ' ' || pg_temp.k815_err(format('SELECT finance.set_report_categories(%L, ARRAY[''GST''], ''check V815 reason'', false)', sao));
+        PERFORM set_config('moaum.actor_office', 'bursar', true);
+        msg18 := msg18 || ' | ' || pg_temp.k815_err(format('SELECT finance.set_report_categories(%L, ARRAY[''NO_SUCH_ONE''], ''check V815 reason'', false)', sao))
+                       || ' ' || pg_temp.k815_err(format('SELECT finance.set_report_categories(%L, ARRAY[''GST''], ''check V815 reason'', false)', nobody))
+                       || ' ' || pg_temp.k815_err(format('SELECT finance.set_report_categories(%L, ARRAY[''GST''], ''ab'', false)', sao))
+                       || ' ' || pg_temp.k815_err(format('SELECT finance.set_report_categories(%L, ''{}''::text[], ''check V815 reason'', false)', sao))
+                       || ' ' || pg_temp.k815_err(format('SELECT finance.set_report_categories(%L, NULL, ''check V815 reason'', false)', sao));
+        msg18 := msg18 || ' | still ' || array_to_string(finance.report_categories_of(sao), ',');
+        res := finance.set_report_categories(sao, '{}'::text[], 'check V815 clear', true);
+        msg18 := msg18 || ' | cleared ' || cardinality(res) || ' live ' || (SELECT count(*) FROM finance.report_category_grant WHERE person_id = sao AND ended_at IS NULL)
+                 || ' rows ' || (SELECT count(*) FROM finance.report_category_grant WHERE person_id = sao)
+                 || ' | none to clear ' || cardinality(finance.set_report_categories(sao, NULL, 'check V815 nothing', false));
+        -- a live pair is unique (written through the door)
+        PERFORM finance.set_report_categories(sao, ARRAY['GST'], 'check V815 again', false);
+        PERFORM set_config('moaum.report_grant_door', 'on', true);
+        msg18 := msg18 || ' | twice ' || pg_temp.k815_err(format('INSERT INTO finance.report_category_grant (person_id, category_code, granted_by, reason) VALUES (%L, ''GST'', %L, ''twice'')', sao, o));
+        PERFORM set_config('moaum.report_grant_door', 'off', true);
+
+        -- P32 · the money door: a write outside set_report_categories is refused; the door shuts again after it; a live grant changes only by being ended
+        msg32 := pg_temp.k815_err(format('INSERT INTO finance.report_category_grant (person_id, category_code, granted_by, reason) VALUES (%L, ''SIWES'', %L, ''direct'')', sao, o))
+                 || ' ' || pg_temp.k815_err(format('UPDATE finance.report_category_grant SET ended_at = now(), ended_by = %L WHERE person_id = %L', o, sao))
+                 || ' ' || pg_temp.k815_err(format('DELETE FROM finance.report_category_grant WHERE person_id = %L', sao))
+                 || ' ' || pg_temp.k815_err('TRUNCATE finance.report_category_grant');
+        PERFORM finance.set_report_categories(sao, ARRAY['GST', 'SIWES'], 'check V815 through the door', false);
+        msg32 := msg32 || ' | through the door ' || array_to_string(finance.report_categories_of(sao), ',')
+                 || ' | shut again ' || pg_temp.k815_err(format('INSERT INTO finance.report_category_grant (person_id, category_code, granted_by, reason) VALUES (%L, ''EPS'', %L, ''direct'')', sao, o))
+                 || ' | guc ' || coalesce(current_setting('moaum.report_grant_door', true), 'unset');
+        PERFORM set_config('moaum.report_grant_door', 'on', true);
+        msg32 := msg32 || ' | reason ' || pg_temp.k815_err(format('UPDATE finance.report_category_grant SET reason = ''changed'' WHERE person_id = %L AND ended_at IS NULL', sao))
+                 || ' | revive ' || pg_temp.k815_err(format('UPDATE finance.report_category_grant SET ended_at = NULL WHERE person_id = %L AND ended_at IS NOT NULL', sao))
+                 || ' | delete through the door ' || pg_temp.k815_err(format('DELETE FROM finance.report_category_grant WHERE person_id = %L', sao))
+                 || ' | end ' || pg_temp.k815_err(format('UPDATE finance.report_category_grant SET ended_at = now(), ended_by = %L WHERE person_id = %L AND category_code = ''SIWES'' AND ended_at IS NULL', o, sao));
+        PERFORM set_config('moaum.report_grant_door', 'off', true);
+        RAISE EXCEPTION 'the V815 (3) check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+        IF v_err <> 'the V815 (3) check undoes its writes' THEN RAISE; END IF;
+    END;
+    PERFORM pg_temp.assert('V815 (P18): the Bursar alone assigns an officer''s report categories — sorted, replaced atomically (removed codes ended and kept, kept codes untouched), super and ICT refused, an unknown category, a person without the grant, a short reason and an empty set without the confirmation refused, the confirmed empty set ends them all, a live pair is unique',
+        coalesce(msg18 = 'GST,SCHOOL_FEES | APPLICATION,GST | APPLICATION,GST | gst row true | school fees ended true | rows 3 | officers CHECKV815:APPLICATION+GST'
+                      || ' | 42501:REPORT_GRANT_OFFICE: t 42501:REPORT_GRANT_OFFICE: t | 22023:REPORT_GRANT_CATEGORY: 22023:REPORT_GRANT_PERSON: t 22023:REPORT_GRANT_REASON: s 22023:REPORT_GRANT_CLEAR_CON 22023:REPORT_GRANT_CLEAR_CON'
+                      || ' | still APPLICATION,GST | cleared 0 live 0 rows 3 | none to clear 0 | twice 23505:duplicate key value vi', false), msg18);
+    PERFORM pg_temp.assert('V815 (P32): a write on the category grants outside the Bursar''s function is refused (insert, update, delete, truncate), the door shuts again after the function, a live grant changes only by being ended, and nothing is deleted',
+        coalesce(msg32 = '42501:REPORT_GRANT_DOOR: the 42501:REPORT_GRANT_DOOR: the 42501:REPORT_GRANT_DOOR: a c 42501:REPORT_GRANT_DOOR: a c | through the door GST,SIWES | shut again 42501:REPORT_GRANT_DOOR: the | guc off'
+                      || ' | reason 42501:REPORT_GRANT_DOOR: a g | revive 42501:REPORT_GRANT_DOOR: a g | delete through the door 42501:REPORT_GRANT_DOOR: a c | end OK', false), msg32);
+END $$;
+
+-- the Faculty Financial Controller: its grant is bounded to a faculty and read by its own key; the three old faculty offices read what they always read
+DO $$
+DECLARE msg20 text; msg31 text; v_err text; reg uuid := gen_random_uuid(); f1 text; f2 text; f1name text; d1 text; col text; p uuid; q uuid; z uuid := gen_random_uuid(); z2 uuid := gen_random_uuid(); z3 uuid := gen_random_uuid();
+        office text; ord int; k text;
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', reg::text, true); PERFORM set_config('moaum.actor_office', 'registrar', true); PERFORM set_config('moaum.reason', 'check V815', true);
+        INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (reg, 'CHK-V815-O0', 'CHECKV815', 'Registrar');
+        SELECT f.code, f.name INTO f1, f1name FROM ref.faculty f ORDER BY f.code LIMIT 1;
+        SELECT f.code INTO f2 FROM ref.faculty f WHERE f.code <> f1 ORDER BY f.code LIMIT 1;
+        SELECT d.code INTO d1 FROM ref.department d WHERE d.faculty_code = f1 ORDER BY d.code LIMIT 1;
+        -- P20 · the office, its bound, its own key
+        msg20 := (SELECT o.scope_kind FROM ref.office o WHERE o.code = 'facultyfinance');
+        p := gen_random_uuid(); INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (p, 'CHK-V815-O1', 'CHECKV815', 'Faculty finance');
+        msg20 := msg20 || ' | unbounded ' || pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''facultyfinance'', ''institution'', NULL, ''check'', %L, current_date)', p, reg));
+        INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from)
+        VALUES (gen_random_uuid(), p, 'facultyfinance', 'faculty', f1name, 'check', reg, current_date - 1);
+        msg20 := msg20 || ' | stored ' || ((SELECT a.scope_id FROM iam.office_assignment a WHERE a.person_id = p AND a.office_code = 'facultyfinance') = f1)
+                 || ' | acting ' || (iam.acting_faculty(p, 'facultyfinance') = f1) || ' bound ' || (SELECT s.bound_kind || ':' || s.source || ':' || (s.resolved_code = f1) FROM iam.office_scope_state(p, 'facultyfinance') s)
+                 || ' | dean reads none ' || coalesce(iam.acting_faculty(p, 'dean'), 'null');
+        -- no live grant: a staff record's home department does NOT stand in for this office, while it does for a dean
+        q := gen_random_uuid(); INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (q, 'CHK-V815-O2', 'CHECKV815', 'Home department');
+        INSERT INTO hrm.staff_record (person_id, category, home_department) VALUES (q, 'ACADEMIC', d1);
+        msg20 := msg20 || ' | no grant ' || coalesce(iam.acting_faculty(q, 'facultyfinance'), 'null') || ' dean ' || coalesce(iam.acting_faculty(q, 'dean'), 'null') || ' = ' || f1
+                 || ' state ' || (SELECT coalesce(s.reason, '-') || ':' || coalesce(s.source, '-') FROM iam.office_scope_state(q, 'facultyfinance') s);
+        -- the keyed lists: a Dean (Faculty Officer, Faculty Examinations Officer) of one faculty and Faculty Financial Controller of another, in both orders of grant
+        msg20 := msg20 || ' | keyed';
+        FOREACH office IN ARRAY ARRAY['dean', 'facultyofficer', 'facultyexams'] LOOP
+            FOR ord IN 1 .. 2 LOOP
+                p := gen_random_uuid(); INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (p, 'CHK-V815-K' || substr(md5(p::text), 1, 8), 'CHECKV815', 'Keyed');
+                INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES
+                    (gen_random_uuid(), p, office, 'faculty', f1, 'check', reg, current_date - CASE WHEN ord = 1 THEN 5 ELSE 10 END),
+                    (gen_random_uuid(), p, 'facultyfinance', 'faculty', f2, 'check', reg, current_date - CASE WHEN ord = 1 THEN 10 ELSE 5 END);
+                msg20 := msg20 || ' ' || (iam.acting_faculty(p, office) = f1)::text || (iam.acting_faculty(p, 'facultyfinance') = f2)::text
+                                 || (SELECT (s.source = 'OFFICE_GRANT' AND s.resolved_code = f2)::text FROM iam.office_scope_state(p, 'facultyfinance') s)
+                                 || (SELECT (s.source = 'OFFICE_GRANT' AND s.resolved_code = f1)::text FROM iam.office_scope_state(p, office) s)
+                                 || (iam.acting_faculty(p, NULL) = f1)::text;
+            END LOOP;
+        END LOOP;
+
+        -- P31 · nobody acting as super, ICT or admin grants themselves a finance reader office; others may, and the migration's own actor
+        SELECT c.code INTO col FROM ref.college c ORDER BY c.code LIMIT 1;
+        INSERT INTO iam.person (id, staff_number, surname, given_names) VALUES (z, 'CHK-V815-Z1', 'CHECKV815', 'Self'), (z2, 'CHK-V815-Z2', 'CHECKV815', 'Other'), (z3, 'CHK-V815-Z3', 'CHECKV815', 'Migration');
+        msg31 := '';
+        FOREACH office IN ARRAY ARRAY['super', 'ict', 'admin'] LOOP
+            PERFORM set_config('moaum.actor_id', z::text, true); PERFORM set_config('moaum.actor_office', office, true);
+            msg31 := msg31 || office || ':'
+                || left(pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''bursar'', ''institution'', NULL, ''check'', %L, current_date)', z, z)), 20) || ' '
+                || left(pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''studentaccounts'', ''institution'', NULL, ''check'', %L, current_date)', z, z)), 20) || ' '
+                || left(pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''financecontroller'', ''college'', %L, ''check'', %L, current_date)', z, col, z)), 20) || ' '
+                || left(pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''facultyfinance'', ''faculty'', %L, ''check'', %L, current_date)', z, f1, z)), 20) || ' | ';
+        END LOOP;
+        -- the same grant to another person by the same actor, by a registrar, and by the migration's own actor (nobody's record); a lecturer for oneself
+        PERFORM set_config('moaum.actor_id', z::text, true); PERFORM set_config('moaum.actor_office', 'super', true);
+        msg31 := msg31 || 'other ' || pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''bursar'', ''institution'', NULL, ''check'', %L, current_date)', z2, z))
+                  || ' | self lecturer ' || pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''lecturer'', ''course'', ''CHK815'', ''check'', %L, current_date)', z, z));
+        PERFORM set_config('moaum.actor_id', reg::text, true); PERFORM set_config('moaum.actor_office', 'registrar', true);
+        msg31 := msg31 || ' | registrar ' || pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''bursar'', ''institution'', NULL, ''check'', %L, current_date)', z, reg));
+        PERFORM set_config('moaum.actor_id', '00000000-0000-0000-0000-000000000000', true); PERFORM set_config('moaum.actor_office', 'ict', true);
+        msg31 := msg31 || ' | migration ' || pg_temp.k815_err(format('INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from) VALUES (gen_random_uuid(), %L, ''studentaccounts'', ''institution'', NULL, ''check'', %L, current_date)', z3, reg));
+        -- an update that turns a grant of one's own into a finance office is refused too (z holds a lecturer grant, and a bursar grant from the registrar)
+        PERFORM set_config('moaum.actor_id', z::text, true); PERFORM set_config('moaum.actor_office', 'ict', true);
+        msg31 := msg31 || ' | update ' || pg_temp.k815_err(format('UPDATE iam.office_assignment SET office_code = ''studentaccounts'', scope_kind = ''institution'', scope_id = NULL WHERE person_id = %L AND office_code = ''lecturer''', z))
+                  || ' | other update ' || pg_temp.k815_err(format('UPDATE iam.office_assignment SET valid_to = current_date + 1 WHERE person_id = %L AND office_code = ''bursar''', z));
+        RAISE EXCEPTION 'the V815 (4) check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+        IF v_err <> 'the V815 (4) check undoes its writes' THEN RAISE; END IF;
+    END;
+    PERFORM pg_temp.assert('V815 (P20): the Faculty Financial Controller is held over a faculty (a grant without one refused, a name stored as its code), reads its own grant alone (no staff-record stand-in) and, held beside a Dean, Faculty Officer or Faculty Examinations Officer grant of another faculty in either order, neither reads nor is read through the other',
+        coalesce(msg20 = 'faculty | unbounded 23514:OFFICE_SCOPE_REQUIRED: | stored true | acting true bound faculty:OFFICE_GRANT:true | dean reads none null'
+                      || ' | no grant null dean ' || (SELECT f.code FROM ref.faculty f ORDER BY f.code LIMIT 1) || ' = ' || (SELECT f.code FROM ref.faculty f ORDER BY f.code LIMIT 1) || ' state NO_LIVE_GRANT:-'
+                      || ' | keyed truetruetruetruetrue truetruetruetruetrue truetruetruetruetrue truetruetruetruetrue truetruetruetruetrue truetruetruetruetrue', false), msg20);
+    PERFORM pg_temp.assert('V815 (P31): nobody acting as super, ICT or admin can grant THEMSELVES the Bursar, Student Accounts Officer, Finance Controller or Faculty Financial Controller office — by insert or by changing a grant — while a grant to another person, by a registrar or by the migration''s own actor, or a lecturer grant to oneself, stands',
+        coalesce(msg31 = 'super:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | ict:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | admin:42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR 42501:OFFICE_SELF_GR | other OK | self lecturer OK | registrar OK | migration OK | update 42501:OFFICE_SELF_GRANT: the | other update OK', false), msg31);
+END $$;
+
+-- ── V815 (5): the report's money, read from a fixture of every kind of payment row (October to December 2815). The block undoes its writes. ──
+DO $$
+DECLARE m jsonb; S text; cf text; px text; wnum text := 'MOAUM/CHK/00/8161'; w2num text := 'MOAUM/CHK/00/8162';
+        W jsonb := '{"from": "2815-10-01", "to": "2815-12-31"}'::jsonb; asof timestamptz := timestamptz '2900-01-01 00:00:00+01'; v_err text; o uuid := gen_random_uuid();
+        msg jsonb := '{}'::jsonb; t text; d text; d2 text; arg text; pl text; fl jsonb; i int; r record; cnt bigint; sm numeric; k text; ids text;
+        battery jsonb[]; bat jsonb; b_recv text; b_paid text; b_pre text; b_sum text; b_apart text; ok_all text;
+        pg_after_key numeric; pg_after_id uuid; pg_rows int; pg_total int; pgr record; refs text[];
+BEGIN
+    BEGIN
+        PERFORM set_config('moaum.actor_id', o::text, true); PERFORM set_config('moaum.actor_office', 'bursar', true); PERFORM set_config('moaum.reason', 'check V815', true);
+        m := pg_temp.k815_money();
+        PERFORM pg_temp.k815_extras(m);
+        S := m ->> 'S'; cf := m ->> 'cf'; px := (SELECT p.faculty_code FROM ref.programme p WHERE p.code = m ->> 'px');
+        -- P4 · what is counted and summed is money received, once, as the enquiry's own total
+        SELECT l.n, l.amount::bigint INTO r FROM finance.income_report(W, asof, ARRAY['ALL']) l WHERE l.dim = 'ALL';
+        SELECT count(*), coalesce(sum(b.amount - b.wallet_covered), 0)::bigint INTO cnt, sm FROM finance.enquiry_base(W, asof) b WHERE b.received AND (b.wallet_covered = 0 OR b.amount > b.wallet_covered);
+        msg := msg || jsonb_build_object('p4', 'report ' || r.n || '/' || r.amount || ' | base ' || cnt || '/' || sm
+                 || ' | summary ' || (SELECT x.received::bigint FROM finance.enquiry_summary(W, asof) x WHERE x.dim = 'ALL'));
+        -- P5 · refunds are over the received rows, each capped at its payment
+        msg := msg || jsonb_build_object('p5', 'all ' || (SELECT l.refunded::bigint FROM finance.income_report(W, asof, ARRAY['ALL']) l WHERE l.dim = 'ALL')
+                 || ' | summary ' || (SELECT x.net_refunded::bigint FROM finance.enquiry_summary(W, asof) x WHERE x.dim = 'ALL')
+                 || ' | capped ' || (SELECT l.refunded::bigint FROM finance.income_lines(W, asof) l WHERE l.key = 'CAPPED CHECK V815')
+                 || ' | transcripts ' || (SELECT l.refunded::bigint FROM finance.income_lines(W, asof) l WHERE l.key = 'TRANSCRIPT PAYMENTS')
+                 || ' | school fees ' || (SELECT l.refunded::bigint FROM finance.income_lines(W, asof) l WHERE l.key = 'SCHOOL FEES'));
+        -- P6 · reversals sit beside the gross, by the Bursary's recorded decision
+        msg := msg || jsonb_build_object('p6', (SELECT string_agg(k.tag || ':' || coalesce(b.status, 'none'), ',' ORDER BY k.tag)
+                                                  FROM (VALUES ('R12', 'CHK815-R12'), ('R13', 'CHK815-R13'), ('R14', 'CHK815-R14'), ('R15', 'CHK815-R15'), ('R16', 'CHK815-R16'), ('R17', 'CHK815-R17'), ('F2', 'CHK815-F2')) k(tag, ref)
+                                                  LEFT JOIN finance.enquiry_base(W, asof) b ON b.reference = k.ref)
+                 || ' | all reversed ' || (SELECT l.reversed_n || '/' || l.reversed::bigint FROM finance.income_report(W, asof, ARRAY['ALL']) l WHERE l.dim = 'ALL')
+                 || ' | in amount ' || (SELECT l.amount::bigint FROM finance.income_lines(W, asof) l WHERE l.key = 'REVERSAL CHECK V815 A'));
+        -- P7 · a repeated callback is not a second payment
+        msg := msg || jsonb_build_object('p7', 'transcripts ' || (SELECT l.n || '/' || l.amount::bigint FROM finance.income_lines(W, asof) l WHERE l.key = 'TRANSCRIPT PAYMENTS')
+                 || ' | R14 ' || (SELECT count(*) FROM finance.enquiry_base(W, asof) b WHERE b.reference = 'CHK815-R14' AND b.received)
+                 || ' | events ' || (SELECT count(*) FROM finance.gateway_event e WHERE e.reference = 'CHK815-R14'));
+        -- P8 · one line for one item
+        msg := msg || jsonb_build_object('p8', (SELECT string_agg(l.key || '=' || l.n || '/' || l.amount::bigint || '/' || coalesce(array_to_string(l.categories, '+'), '-'), ' ; ' ORDER BY l.key)
+                                                  FROM finance.income_lines(W, asof) l WHERE l.dim = 'ITEM' AND l.key IN ('ACCEPTANCE LETTER', 'OUTSTANDING FEES', 'OUTSTANDING FEES MAKEUP', 'SCHOOL FEES')));
+        -- P9 · every roll-up adds to the same grand total
+        msg := msg || jsonb_build_object('p9', (SELECT string_agg(d.dim || ' ' || (SUM_N = a.n AND SUM_A = a.amount AND SUM_R = a.refunded AND SUM_V = a.reversed AND SUM_W = a.wallet AND SUM_C = a.carried)::text, ' | ' ORDER BY d.dim)
+                 FROM (SELECT 1) x0 CROSS JOIN LATERAL (SELECT 1) y0 CROSS JOIN LATERAL (SELECT * FROM finance.income_report(W, asof, ARRAY['ALL']) z WHERE z.dim = 'ALL') a
+                 CROSS JOIN LATERAL (SELECT z.dim, sum(z.n) SUM_N, sum(z.amount) SUM_A, sum(z.refunded) SUM_R, sum(z.reversed) SUM_V, sum(z.wallet) SUM_W, sum(z.carried) SUM_C
+                                       FROM finance.income_report(W, asof, ARRAY['ITEM', 'MONTH', 'QUARTER', 'FACULTY', 'DEPARTMENT', 'PROGRAMME', 'SESSION']) z WHERE z.dim <> 'ALL' GROUP BY z.dim) d)
+                 || ' | blank faculty ' || (SELECT l.amount::bigint FROM finance.income_report(W, asof, ARRAY['FACULTY']) l WHERE l.dim = 'FACULTY' AND l.key = ''));
+        -- P10 · the Lagos day: a payment at 00:00:00 of the first day and one microsecond before the last midnight are in; a microsecond before the first day and the next midnight are out
+        msg := msg || jsonb_build_object('p10',
+                 (SELECT string_agg(right(b.reference, 2), ',' ORDER BY b.reference) FROM finance.enquiry_base('{"from": "2815-12-01", "to": "2815-12-31", "paid": true}'::jsonb, asof) b WHERE b.reference LIKE 'CHK815-B_')
+                 || ' | no key ' || (SELECT string_agg(right(b.reference, 2), ',' ORDER BY b.reference) FROM finance.enquiry_base('{"from": "2815-12-01", "to": "2815-12-31"}'::jsonb, asof) b WHERE b.reference LIKE 'CHK815-B_')
+                 || ' | received ' || (SELECT string_agg(right(b.reference, 2), ',' ORDER BY b.reference) FROM finance.enquiry_base('{"from": "2815-12-01", "to": "2815-12-31", "received": true}'::jsonb, asof) b WHERE b.reference LIKE 'CHK815-B_')
+                 || ' | report ' || (SELECT l.n || '/' || l.amount::bigint FROM finance.income_lines('{"from": "2815-12-01", "to": "2815-12-31"}'::jsonb, asof) l WHERE l.key = 'BOUNDARY CHECK V815'));
+        -- P12 · a fee the Bursary reversed is dated by its original confirmation: in the paid set and in the reversals inside that day, outside it nowhere
+        msg := msg || jsonb_build_object('p12',
+                 'in ' || (SELECT count(*) FROM finance.enquiry_base('{"from": "2815-10-14", "to": "2815-10-14", "paid": true}'::jsonb, asof) b WHERE b.reference = 'CHK815-F2')
+                 || ' reversed ' || (SELECT l.reversed_n || '/' || l.reversed::bigint FROM finance.income_lines('{"from": "2815-10-14", "to": "2815-10-14"}'::jsonb, asof) l WHERE l.dim = 'ALL')
+                 || ' | after ' || (SELECT count(*) FROM finance.enquiry_base('{"from": "2815-10-15", "to": "2815-10-31", "paid": true}'::jsonb, asof) b WHERE b.reference = 'CHK815-F2')
+                 || ' reversed ' || (SELECT l.reversed_n || '/' || l.reversed::bigint FROM finance.income_lines('{"from": "2815-10-15", "to": "2815-10-31"}'::jsonb, asof) l WHERE l.dim = 'ALL')
+                 || ' | before ' || (SELECT count(*) FROM finance.enquiry_base('{"from": "2815-10-01", "to": "2815-10-13", "paid": true}'::jsonb, asof) b WHERE b.reference = 'CHK815-F2')
+                 || ' reversed ' || (SELECT l.reversed_n || '/' || l.reversed::bigint FROM finance.income_lines('{"from": "2815-10-01", "to": "2815-10-13"}'::jsonb, asof) l WHERE l.dim = 'ALL'));
+        -- P13 · the line a Bursar opens: the enquiry lists exactly as many payments as the line counts, totalling the line's amount, page by page
+        SELECT string_agg(CASE WHEN x.mc IS DISTINCT FROM l.n OR x.mt IS DISTINCT FROM l.amount OR x.nrows <> l.n THEN l.key || ' ' || l.n || '/' || l.amount || ' not ' || x.mc || '/' || x.mt || '/' || x.nrows END, ' ; ' ORDER BY l.key),
+               count(*)
+          INTO t, cnt
+          FROM finance.income_lines(W, asof) l
+          CROSS JOIN LATERAL (SELECT coalesce(max(e.match_count), 0) AS mc, coalesce(max(e.match_total), 0) AS mt, count(e.payment_id) AS nrows
+                                FROM finance.enquiry_rows(W || jsonb_build_object('item', l.key, 'received', true), asof, 'date_desc', NULL, NULL, 1000, true) e) x
+         WHERE l.dim = 'ITEM';
+        refs := '{}'; pg_after_key := NULL; pg_after_id := NULL; i := 0;
+        LOOP
+            i := i + 1;
+            EXIT WHEN i > 20;
+            SELECT array_agg(x.reference ORDER BY x.sort_key DESC, x.payment_id DESC) AS page, (array_agg(x.sort_key ORDER BY x.sort_key ASC, x.payment_id ASC))[1] AS last_key,
+                   (array_agg(x.payment_id ORDER BY x.sort_key ASC, x.payment_id ASC))[1] AS last_id, count(*) AS cnt
+              INTO pgr FROM finance.enquiry_rows(W || '{"item": "SCHOOL FEES", "received": true}'::jsonb, asof, 'amount_asc', pg_after_key, pg_after_id, 2, pg_after_key IS NULL) x;
+            EXIT WHEN pgr.cnt = 0;
+            refs := refs || pgr.page;
+            pg_after_key := pgr.last_key; pg_after_id := pgr.last_id;
+        END LOOP;
+        pg_total := cardinality(refs);
+        msg := msg || jsonb_build_object('p13', 'lines ' || cnt || ' wrong [' || coalesce(t, '') || '] | paged ' || pg_total || '/' || (SELECT count(DISTINCT u.v) FROM unnest(refs) u(v))
+                 || ' | part-covered fee ' || (SELECT e.amount::bigint || '/' || e.wallet_covered::bigint FROM finance.enquiry_rows(W || '{"number": "MOAUM/CHK/00/8161", "item": "SCHOOL FEES", "received": true}'::jsonb, asof, 'date_desc', NULL, NULL, 10, true) e WHERE e.reference = 'CHK815-WF')
+                 || ' total ' || (SELECT max(e.match_total)::bigint FROM finance.enquiry_rows(W || '{"number": "MOAUM/CHK/00/8161", "item": "SCHOOL FEES", "received": true}'::jsonb, asof, 'date_desc', NULL, NULL, 10, true) e)
+                 || ' | unknown item ' || (SELECT count(*) FROM finance.enquiry_rows(W || '{"item": "NO SUCH LINE", "received": true}'::jsonb, asof, 'date_desc', NULL, NULL, 10, true) e));
+        -- P14 · received: only what brought in money; without it pending, expired and superseded rows are there
+        msg := msg || jsonb_build_object('p14',
+                 'received kept ' || (SELECT count(*) FILTER (WHERE b.received AND (b.wallet_covered = 0 OR b.amount > b.wallet_covered)) || '/' || count(*) FROM finance.enquiry_base(W || '{"received": true}'::jsonb, asof) b)
+                 || ' | open ' || (SELECT string_agg(DISTINCT b.status, ',' ORDER BY b.status) FROM finance.enquiry_base(W, asof) b WHERE b.status IN ('PENDING', 'EXPIRED', 'SUPERSEDED'))
+                 || ' | with the key ' || (SELECT count(*) FROM finance.enquiry_base(W || '{"received": true}'::jsonb, asof) b WHERE b.status IN ('PENDING', 'EXPIRED', 'SUPERSEDED', 'REVERSED') OR b.reference IN ('CHK815-VF', 'CHK815-WF2')));
+        -- P15 · as of: a payment confirmed after the time is not counted, a reference made after it is not there
+        msg := msg || jsonb_build_object('p15', (SELECT l.n || '/' || l.amount::bigint || '/' || l.refunded::bigint FROM finance.income_report(W, timestamptz '2815-10-10 00:00:00+01', ARRAY['ALL']) l WHERE l.dim = 'ALL')
+                 || ' | R12 ' || (SELECT count(*) FROM finance.enquiry_base(W, timestamptz '2815-10-10 00:00:00+01') b WHERE b.reference = 'CHK815-R12')
+                 || ' F1 ' || (SELECT count(*) FROM finance.enquiry_base(W, timestamptz '2815-10-10 00:00:00+01') b WHERE b.reference = 'CHK815-F1')
+                 || ' | R7 at its confirmation ' || (SELECT count(*) FROM finance.enquiry_base('{"paid": true}'::jsonb, timestamptz '2815-10-08 12:00:00+01') b WHERE b.reference = 'CHK815-R7')
+                 || ' a second before ' || (SELECT count(*) FROM finance.enquiry_base('{"paid": true}'::jsonb, timestamptz '2815-10-08 11:59:59+01') b WHERE b.reference = 'CHK815-R7'));
+        -- P11 · the sargable date pushdown changes no row, the pre-V815 function (its fragments cut out) gives the same rows, and the report's own argument is read once
+        d := replace(pg_get_functiondef('finance.enquiry_base(jsonb,timestamptz,boolean)'::regprocedure), E'\r', '');
+        d2 := replace(pg_get_functiondef('finance.enquiry_summary(jsonb,timestamptz)'::regprocedure), E'\r', '');
+        msg := msg || jsonb_build_object('fragments', (length(d) - length(replace(d, '-- V815:', ''))) / 8 || '/' || (length(d) - length(replace(d, '-- /V815', ''))) / 8
+                                                       || ' ' || (length(d2) - length(replace(d2, '-- V815:', ''))) / 8 || '/' || (length(d2) - length(replace(d2, '-- /V815', ''))) / 8);
+        EXECUTE replace(regexp_replace(d, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), 'FUNCTION finance.enquiry_base(', 'FUNCTION pg_temp.enquiry_base_pre815(');
+        EXECUTE replace(regexp_replace(d2, E'\n-- V815:\n.*?\n-- /V815\n', E'\n', 'gs'), 'FUNCTION finance.enquiry_summary(', 'FUNCTION pg_temp.enquiry_summary_pre815(');
+        battery := ARRAY[W, W || jsonb_build_object('session', S), W || jsonb_build_object('facs', jsonb_build_array(cf)), W || '{"cats": ["SCHOOL_FEES", "ACCEPTANCE"]}'::jsonb,
+                         W || '{"status": ["SUCCESSFUL"]}'::jsonb, '{}'::jsonb, jsonb_build_object('session', S), '{"from": "2815-10-12", "to": "2815-10-12"}'::jsonb];
+        b_recv := ''; b_paid := ''; b_pre := ''; b_sum := '';
+        FOREACH bat IN ARRAY battery LOOP
+            b_recv := b_recv || ((SELECT coalesce(string_agg(x.reference, ',' ORDER BY x.reference), '') FROM finance.enquiry_base(bat || '{"received": true}'::jsonb, asof) x)
+                                 = (SELECT coalesce(string_agg(x.reference, ',' ORDER BY x.reference), '') FROM finance.enquiry_base(bat, asof) x WHERE x.received AND (x.wallet_covered = 0 OR x.amount > x.wallet_covered)))::text || ' ';
+            b_paid := b_paid || ((SELECT coalesce(string_agg(x.reference, ',' ORDER BY x.reference), '') FROM finance.enquiry_base(bat || '{"paid": true}'::jsonb, asof) x)
+                                 = (SELECT coalesce(string_agg(x.reference, ',' ORDER BY x.reference), '') FROM finance.enquiry_base(bat, asof) x WHERE x.status IN ('SUCCESSFUL', 'PART_REFUNDED', 'REFUNDED', 'REVERSED')))::text || ' ';
+            b_pre := b_pre || ((SELECT count(*) FROM (SELECT * FROM finance.enquiry_base(bat, asof) EXCEPT SELECT * FROM pg_temp.enquiry_base_pre815(bat, asof, false)) q1) = 0
+                               AND (SELECT count(*) FROM (SELECT * FROM pg_temp.enquiry_base_pre815(bat, asof, false) EXCEPT SELECT * FROM finance.enquiry_base(bat, asof)) q2) = 0
+                               AND (SELECT count(*) FROM finance.enquiry_base(bat, asof)) = (SELECT count(*) FROM pg_temp.enquiry_base_pre815(bat, asof, false)))::text || ' ';
+            b_sum := b_sum || ((SELECT count(*) FROM (SELECT * FROM finance.enquiry_summary(bat, asof) EXCEPT SELECT * FROM pg_temp.enquiry_summary_pre815(bat, asof)) q1) = 0
+                               AND (SELECT count(*) FROM (SELECT * FROM pg_temp.enquiry_summary_pre815(bat, asof) EXCEPT SELECT * FROM finance.enquiry_summary(bat, asof)) q2) = 0)::text || ' ';
+        END LOOP;
+        -- the plan of the report's own call (the argument its definition builds, read from the definition): the confirmation index, and no per-row call of the filter parser
+        PERFORM set_config('enable_seqscan', 'off', true);
+        arg := substring(replace(pg_get_functiondef('finance.income_report(jsonb,timestamptz,text[])'::regprocedure), E'\r', '') from 'finance\.enquiry_base\((.*?), p_as_of, false\)');
+        pl := regexp_replace(replace(substring(d from '\$function\$(.*)\$function\$'), E'\r', ''), '\mp_f\M', '(' || regexp_replace(arg, '\mp_f\M', quote_literal('{"from": "2815-10-12", "to": "2815-10-12"}') || '::jsonb', 'g') || ')', 'g');
+        pl := regexp_replace(regexp_replace(pl, '\mp_as_of\M', 'timestamptz ''2900-01-01 00:00:00+01''', 'g'), '\mp_level\M', 'false', 'g');
+        EXECUTE 'EXPLAIN (FORMAT JSON) ' || pl INTO t;
+        PERFORM set_config('enable_seqscan', 'on', true);
+        msg := msg || jsonb_build_object('p11', 'received ' || b_recv || '| paid ' || b_paid || '| as before ' || b_pre || '| summary as before ' || b_sum
+                 || '| plan index ' || (t LIKE '%"Index Name": "ix_payment_reference_confirmed"%') || ' parser ' || (t LIKE '%enquiry_filter_of%')
+                 || ' | argument ' || (arg ~ 'jsonb_build_object|to_jsonb|now\(\)'));
+        -- P23 · the dimensions asked for, and the columns
+        msg := msg || jsonb_build_object('p23',
+                 (SELECT string_agg(DISTINCT l.dim, ',' ORDER BY l.dim) FROM finance.income_report(W, asof, ARRAY['MONTH', 'ITEM']) l)
+                 || ' | ' || (SELECT string_agg(DISTINCT l.dim, ',' ORDER BY l.dim) FROM finance.income_report(W, asof, ARRAY['ALL']) l)
+                 || ' | ' || (SELECT string_agg(DISTINCT l.dim, ',' ORDER BY l.dim) FROM finance.income_report(W, asof) l)
+                 || ' | ' || (SELECT string_agg(DISTINCT l.dim, ',' ORDER BY l.dim) FROM finance.income_report(W, asof, NULL) l)
+                 || ' | none ' || (SELECT count(*) FROM finance.income_report(W, asof, ARRAY['NOT_A_DIM']) l)
+                 || ' | columns ' || (pg_get_function_result('finance.income_report(jsonb,timestamptz,text[])'::regprocedure)
+                      = 'TABLE(dim text, key text, scope text, n bigint, amount numeric, refunded numeric, reversed_n bigint, reversed numeric, wallet_n bigint, wallet numeric, carried_n bigint, carried numeric, payers bigint, applicants bigint, categories text[], untied numeric, funders numeric)')::text
+                 || ' lines ' || (pg_get_function_result('finance.income_lines(jsonb,timestamptz)'::regprocedure) = pg_get_function_result('finance.income_report(jsonb,timestamptz,text[])'::regprocedure))::text
+                 || ' | by scope ' || (SELECT string_agg(sc.dim || ' ' || (sc.bad = 0)::text, ', ' ORDER BY sc.dim)
+                                         FROM (SELECT z.dim, (SELECT count(*) FROM (SELECT coalesce(i.key, y.key) AS key, i.n AS in_, y.n AS yn, i.amount AS ia, y.amount AS ya, i.refunded AS ir, y.refunded AS yr
+                                                                                    FROM finance.income_report(W, asof, ARRAY['ITEM']) i
+                                                                                    FULL JOIN (SELECT s.key, sum(s.n) AS n, sum(s.amount) AS amount, sum(s.refunded) AS refunded FROM finance.income_report(W, asof, ARRAY[z.dim]) s GROUP BY s.key) y ON y.key = i.key) q
+                                                                                   WHERE q.in_ IS DISTINCT FROM q.yn OR q.ia IS DISTINCT FROM q.ya OR q.ir IS DISTINCT FROM q.yr) AS bad
+                                                 FROM (VALUES ('FACULTY_ITEM'), ('DEPARTMENT_ITEM'), ('PROGRAMME_ITEM')) z(dim)) sc));
+        -- P24 · months and quarters are Lagos ones
+        msg := msg || jsonb_build_object('p24',
+                 (SELECT string_agg(l.key || '=' || l.n || '/' || l.amount::bigint, ',' ORDER BY l.key) FROM finance.income_report('{"from": "2815-10-01", "to": "2816-03-31", "item": "boundary check v815"}'::jsonb, asof, ARRAY['MONTH']) l)
+                 || ' | ' || (SELECT string_agg(l.key || '=' || l.n || '/' || l.amount::bigint, ',' ORDER BY l.key) FROM finance.income_report('{"from": "2815-10-01", "to": "2816-03-31", "item": "boundary check v815"}'::jsonb, asof, ARRAY['QUARTER']) l));
+        -- P25 · a College is held to its faculties: another faculty's payment and the unattributed payer are in no dimension of its report
+        msg := msg || jsonb_build_object('p25',
+                 'university ' || (SELECT string_agg(l.key || '=' || l.amount::bigint, ',' ORDER BY l.key) FROM finance.income_report(W, asof, ARRAY['FACULTY']) l)
+                 || ' | facs ' || (SELECT string_agg(l.key || '=' || l.amount::bigint, ',' ORDER BY l.key) FROM finance.income_report(W || jsonb_build_object('facs', jsonb_build_array(cf)), asof, ARRAY['FACULTY']) l)
+                 || ' | fac ' || (SELECT string_agg(l.key || '=' || l.amount::bigint, ',' ORDER BY l.key) FROM finance.income_report(W || jsonb_build_object('fac', cf), asof, ARRAY['FACULTY']) l)
+                 || ' | facs programmes ' || (SELECT count(*) FROM finance.income_report(W || jsonb_build_object('facs', jsonb_build_array(cf)), asof, ARRAY['PROGRAMME']) l WHERE l.key = '' OR l.key = m ->> 'px')
+                 || ' | all ' || (SELECT l.amount::bigint || '/' || l.applicants FROM finance.income_report(W || jsonb_build_object('facs', jsonb_build_array(cf)), asof, ARRAY['ALL']) l));
+        -- P26 · the wallet and the carried credits are apart: in neither the count nor the amount
+        msg := msg || jsonb_build_object('p26',
+                 (SELECT 'wallet ' || l.wallet_n || '/' || l.wallet::bigint || ' carried ' || l.carried_n || '/' || l.carried::bigint FROM finance.income_report(W, asof, ARRAY['ALL']) l)
+                 || ' | summary ' || (SELECT x.wallet::bigint || ' ' || x.carried::bigint FROM finance.enquiry_summary(W, asof) x WHERE x.dim = 'ALL')
+                 || ' | in the line ' || (SELECT l.n || '/' || l.amount::bigint FROM finance.income_lines(W, asof) l WHERE l.key = 'SCHOOL FEES'));
+        -- P27 · the old portal's wallet is not counted twice
+        msg := msg || jsonb_build_object('p27',
+                 (SELECT string_agg(l.key || '=' || l.n || '/' || l.amount::bigint, ',' ORDER BY l.key) FROM finance.income_report(W || jsonb_build_object('number', wnum), asof, ARRAY['ITEM']) l WHERE l.n > 0 OR l.wallet > 0)
+                 || ' | ' || (SELECT 'all ' || l.n || '/' || l.amount::bigint || ' wallet ' || l.wallet_n || '/' || l.wallet::bigint || ' payers ' || l.payers FROM finance.income_report(W || jsonb_build_object('number', wnum), asof, ARRAY['ALL']) l)
+                 || ' | paid ' || (SELECT sum(b.amount)::bigint FROM finance.enquiry_base(W || jsonb_build_object('number', wnum), asof) b WHERE b.status IN ('SUCCESSFUL', 'PART_REFUNDED', 'REFUNDED'))
+                 || ' | only a covered fee ' || (SELECT 'n ' || l.n || ' amount ' || l.amount::bigint || ' wallet ' || l.wallet_n || '/' || l.wallet::bigint || ' payers ' || l.payers FROM finance.income_report(W || jsonb_build_object('number', w2num), asof, ARRAY['ALL']) l)
+                 || ' in no line ' || (SELECT coalesce(sum(l.n), 0) FROM finance.income_report(W || jsonb_build_object('number', w2num), asof, ARRAY['ITEM']) l)
+                 || ' | nothing owed ' || (SELECT 'n ' || l.n || ' amount ' || l.amount::bigint FROM finance.income_lines(W, asof) l WHERE l.key = 'ADMISSION CHECKING'));
+        -- P28 · the refunds that name no payment and the funders' credits equal the enquiry's cards, wherever the enquiry shows them, and are nothing where it does not
+        b_apart := '';
+        FOREACH bat IN ARRAY ARRAY[W, W || jsonb_build_object('facs', jsonb_build_array(cf)), W || jsonb_build_object('prog', m ->> 'pc'), W || jsonb_build_object('session', S), jsonb_build_object('session', S),
+                                   '{"from": "2815-11-08", "to": "2815-11-08"}'::jsonb, '{"from": "2815-11-09", "to": "2815-11-09"}'::jsonb, '{"from": "2815-11-10", "to": "2815-12-31"}'::jsonb,
+                                   W || jsonb_build_object('number', wnum), W || jsonb_build_object('number', w2num), W || '{"cats": ["GST"]}'::jsonb, W || '{"cats": ["SCHOOL_FEES"]}'::jsonb, W || '{"status": ["SUCCESSFUL"]}'::jsonb,
+                                   W || '{"src": "APPLICANT"}'::jsonb, W || '{"src": "STUDENT"}'::jsonb, W || '{"purpose": "OTHER"}'::jsonb, W || '{"item": "SCHOOL FEES"}'::jsonb, '{}'::jsonb]
+        LOOP
+            SELECT a.untied::bigint || '/' || a.funders::bigint INTO t FROM finance.income_apart(bat, asof) a;
+            SELECT x.untied_refunds::bigint || '/' || x.funders::bigint INTO d FROM finance.enquiry_summary(bat, asof) x WHERE x.dim = 'ALL';
+            b_apart := b_apart || CASE WHEN t = d THEN t ELSE t || '!=' || d END || ' ';
+        END LOOP;
+        msg := msg || jsonb_build_object('p28', b_apart || '| report ' || (SELECT l.untied::bigint || '/' || l.funders::bigint FROM finance.income_report(W, asof, ARRAY['ALL']) l)
+                 || ' | net ' || (SELECT (l.amount - l.refunded - l.untied)::bigint FROM finance.income_report(W, asof, ARRAY['ALL']) l) || ' = ' || (SELECT (x.received - x.net_refunded - x.untied_refunds)::bigint FROM finance.enquiry_summary(W, asof) x WHERE x.dim = 'ALL'));
+        -- P29 · asking for a line leaves out what belongs to no line
+        msg := msg || jsonb_build_object('p29',
+                 (SELECT x.untied_refunds::bigint || '/' || x.funders::bigint || '/' || x.received::bigint FROM finance.enquiry_summary(W || '{"item": "SCHOOL FEES"}'::jsonb, asof) x WHERE x.dim = 'ALL')
+                 || ' | without ' || (SELECT x.untied_refunds::bigint || '/' || x.funders::bigint FROM finance.enquiry_summary(W, asof) x WHERE x.dim = 'ALL')
+                 || ' | line ' || (SELECT x.received::bigint FROM finance.enquiry_summary(W || '{"item": "SCHOOL FEES", "received": true}'::jsonb, asof) x WHERE x.dim = 'ALL'));
+        -- P30 · a reference replaced by a later one is never in the report
+        msg := msg || jsonb_build_object('p30',
+                 'paid set ' || (SELECT string_agg(right(b.reference, 3), ',' ORDER BY b.reference) FROM finance.enquiry_base(W || '{"paid": true}'::jsonb, asof) b WHERE b.reference IN ('CHK815-R4', 'CHK815-R5', 'CHK815-R6', 'CHK815-R7', 'CHK815-R2B', 'CHK815-R13'))
+                 || ' | rows ' || (SELECT count(*) FROM finance.enquiry_rows(W || '{"received": true}'::jsonb, asof, 'date_desc', NULL, NULL, 1000, false) e WHERE e.status = 'SUPERSEDED')
+                 || ' | in the base ' || (SELECT b.status FROM finance.enquiry_base(W, asof) b WHERE b.reference = 'CHK815-R6')
+                 || ' | line ' || (SELECT l.n || '/' || l.amount::bigint FROM finance.income_lines(W || jsonb_build_object('number', 'MOAUM/CHK/00/8154'), asof) l WHERE l.dim = 'ALL'));
+        -- P2 · a category added later is a line of its own with no change of code; two categories with one name are one line; a report name renames the line
+        PERFORM finance.set_payment_category('CHK815_NEW', 'Check V815 brand new fee', '{}', 'zzbrand815', 150, true, true);
+        PERFORM finance.set_payment_category('CHK815_TWIN', 'Check V815 brand new fee', '{}', 'zztwin815', 151, true, true);
+        PERFORM pg_temp.k815_pay((m ->> 'a1')::uuid, S, 'CHK815-N1', 'ZZBRAND815 fee', 1234, timestamptz '2815-10-22 12:00:00+01');
+        PERFORM pg_temp.k815_pay((m ->> 'a1')::uuid, S, 'CHK815-N2', 'ZZTWIN815 fee', 2000, timestamptz '2815-10-22 13:00:00+01');
+        t := (SELECT string_agg(l.key || '=' || l.n || '/' || l.amount::bigint || '/' || array_to_string(l.categories, '+'), ' ; ' ORDER BY l.key) FROM finance.income_lines(W, asof) l WHERE l.key LIKE 'CHECK V815%');
+        PERFORM finance.set_report_label('CHK815_NEW', 'check v815 renamed', 'check V815');
+        msg := msg || jsonb_build_object('p2', t || ' | renamed ' || (SELECT string_agg(l.key || '=' || l.n || '/' || l.amount::bigint, ' ; ' ORDER BY l.key) FROM finance.income_lines(W, asof) l WHERE l.key LIKE 'CHECK V815%')
+                 || ' | name ' || finance.set_report_label('CHK815_TWIN', NULL, 'check V815'));
+        RAISE EXCEPTION 'the V815 (5) check undoes its writes';
+    EXCEPTION WHEN raise_exception THEN
+        GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+        IF v_err <> 'the V815 (5) check undoes its writes' THEN RAISE; END IF;
+    END;
+
+    PERFORM pg_temp.assert('V815 (P4): the count and the amount are money received, once a payment reference — the enquiry''s own total; pending, expired, superseded, reversed, carried and wallet rows, the gateway test, and a fee the old wallet wholly covers are in neither',
+        coalesce(msg ->> 'p4' = 'report 27/368586 | base 27/368586 | summary 368586', false), msg ->> 'p4');
+    PERFORM pg_temp.assert('V815 (P5): refunds are taken over the received rows only, each capped at its payment, none against a reversed payment, and equal the enquiry''s net refunded (a refund of a fee the old wallet wholly covers included)',
+        coalesce(msg ->> 'p5' = 'all 23000 | summary 23000 | capped 5000 | transcripts 7000 | school fees 11000', false), msg ->> 'p5');
+    PERFORM pg_temp.assert('V815 (P6): a reversal sits beside the gross — a Bursary reversal of an applicant''s fee and a PAYDirect reversal of the payment''s own settlement are reversed, one the Bursary found stands (a decision or, before decisions were recorded, its words) is not, and a reversal of a second payment or of an unconfirmed reference reverses nothing; no reversed amount is in the lines',
+        coalesce(msg ->> 'p6' = 'F2:REVERSED,R12:REVERSED,R13:PENDING,R14:SUCCESSFUL,R15:SUCCESSFUL,R16:REVERSED,R17:SUCCESSFUL | all reversed 3/14000 | in amount 0', false), msg ->> 'p6');
+    PERFORM pg_temp.assert('V815 (P7): a payment reference counts once however many callbacks the gateway sent for it',
+        coalesce(msg ->> 'p7' = 'transcripts 3/17000 | R14 1 | events 2', false), msg ->> 'p7');
+    PERFORM pg_temp.assert('V815 (P8): one line for one item — the old portal''s "acceptance letter" and the portal''s acceptance fee are one, two descriptions that differ by a Pay Point code or a semester are one, the makeup of a fee is a line of its own',
+        coalesce(msg ->> 'p8' = 'ACCEPTANCE LETTER=2/20000/ACCEPTANCE+OTHER ; OUTSTANDING FEES=2/5000/OTHER ; OUTSTANDING FEES MAKEUP=1/1500/OTHER ; SCHOOL FEES=5/295000/SCHOOL_FEES', false), msg ->> 'p8');
+    PERFORM pg_temp.assert('V815 (P9): the lines, the months, the quarters, the faculties (the payer whose faculty is not known in a bucket of its own), the departments, the programmes and the sessions each add to the grand total — count, amount, refunds, reversals, wallet and carried',
+        coalesce(msg ->> 'p9' = 'DEPARTMENT true | FACULTY true | ITEM true | MONTH true | PROGRAMME true | QUARTER true | SESSION true | blank faculty 1500', false), msg ->> 'p9');
+    PERFORM pg_temp.assert('V815 (P10): a day is a Lagos day — a payment at midnight of the first day and one a microsecond before the last midnight are in, one a microsecond before the first day and one at the next midnight are out; the pushed-down window and the enquiry''s own test give the same rows',
+        coalesce(msg ->> 'p10' = 'B1,B2,B5 | no key B1,B2,B5 | received B1,B2,B5 | report 3/38', false), msg ->> 'p10');
+    PERFORM pg_temp.assert('V815 (P11): with received or paid the date window pushed into the confirmation indexes changes no row (every filter of a battery, the boundary days included), with the keys absent the rows and the cards are those of the function without V815''s fragments, and the report''s own argument is read once (the plan names the confirmation index and calls no filter parser)',
+        coalesce(msg ->> 'p11' = 'received ' || repeat('true ', 8) || '| paid ' || repeat('true ', 8) || '| as before ' || repeat('true ', 8) || '| summary as before ' || repeat('true ', 8) || '| plan index true parser false | argument false'
+                 AND msg ->> 'fragments' = '7/7 1/1', false), (msg ->> 'p11') || ' ' || (msg ->> 'fragments'));
+    PERFORM pg_temp.assert('V815 (P12): a fee the Bursary reversed is dated by the confirmation that was reversed — in the paid set and in the reversals on that day, in neither on any other',
+        coalesce(msg ->> 'p12' = 'in 1 reversed 1/2000 | after 0 reversed 1/3000 | before 0 reversed 1/9000', false), msg ->> 'p12');
+    PERFORM pg_temp.assert('V815 (P13): the line a Bursar opens is reconciled to the naira — for every line the enquiry lists as many payments as the line counts, totalling the line''s amount (the part of an old-wallet fee received for the fee that was part covered), page by page, and an unknown line lists nothing',
+        coalesce(msg ->> 'p13' = 'lines 13 wrong [] | paged 5/5 | part-covered fee 15000/10000 total 5000 | unknown item 0', false), msg ->> 'p13');
+    PERFORM pg_temp.assert('V815 (P14): the received key holds the rows that brought in money and no others (nothing pending, expired, superseded, reversed or wholly covered by the old wallet); without it those rows are there',
+        coalesce(msg ->> 'p14' = 'received kept 27/27 | open EXPIRED,PENDING,SUPERSEDED | with the key 0', false), msg ->> 'p14');
+    PERFORM pg_temp.assert('V815 (P15): as of a time, a payment confirmed after it is not counted (nor its refund) and a reference made after it is not there; at its own confirmation it is',
+        coalesce(msg ->> 'p15' = '5/252000/17000 | R12 0 F1 0 | R7 at its confirmation 1 a second before 0', false), msg ->> 'p15');
+    PERFORM pg_temp.assert('V815 (P2): a payment category is named by its report name, else its label tidied; two categories with one name are one line; one added later is a line of its own in capitals with no change of code; a report name renames the line',
+        coalesce(msg ->> 'p2' = 'CHECK V815 BRAND NEW FEE=2/3234/CHK815_NEW+CHK815_TWIN | renamed CHECK V815 BRAND NEW FEE=1/2000 ; CHECK V815 RENAMED=1/1234 | name CHECK V815 BRAND NEW FEE', false), msg ->> 'p2');
+    PERFORM pg_temp.assert('V815 (P23): only the dimensions asked for come back (the lines and the cards by default), the columns are the ones the contract names, and the lines by faculty, department and programme add up to the line',
+        coalesce(msg ->> 'p23' = 'ITEM,MONTH | ALL | ALL,ITEM | ALL,ITEM | none 0 | columns true lines true | by scope DEPARTMENT_ITEM true, FACULTY_ITEM true, PROGRAMME_ITEM true', false), msg ->> 'p23');
+    PERFORM pg_temp.assert('V815 (P24): the months and quarters are Lagos ones — a payment at 23:30 on the last day of a month in Lagos is in it, one at 23:30 UTC (00:30 the next day in Lagos) is in the next, across a quarter and a year',
+        coalesce(msg ->> 'p24' = '2815-10=1/17,2815-11=2/31,2815-12=3/38,2816-01=2/30 | 2815-Q4=6/86,2816-Q1=2/30', false), msg ->> 'p24');
+    PERFORM pg_temp.assert('V815 (P25): a College is held to its faculties — another faculty''s payment and the payer whose faculty is not known are in no dimension of its report, and the University''s report holds them in buckets of their own',
+        coalesce(msg ->> 'p25' = 'university =1500,BAMS=317086,ED=50000 | facs BAMS=317086 | fac BAMS=317086 | facs programmes 0 | all 317086/2', false), msg ->> 'p25');
+    PERFORM pg_temp.assert('V815 (P26): the wallet (NELFUND settlements and the covered part of an old-wallet fee) and the carried credits are shown apart, as the enquiry shows them, and are in neither the count nor the amount of a line',
+        coalesce(msg ->> 'p26' = 'wallet 4/50000 carried 1/20000 | summary 50000 20000 | in the line 5/295000', false), msg ->> 'p26');
+    PERFORM pg_temp.assert('V815 (P27): the old portal''s wallet is not counted twice — a fee part covered by the imported top-ups counts once with the part received, one wholly covered is in no line (its student still a payer) and in the wallet, a fee of nothing counts once, and a student''s payments add up to what was received plus the wallet',
+        coalesce(msg ->> 'p27' = 'E-WALLET TOP-UP=2/14000,SCHOOL FEES=1/5000 | all 3/19000 wallet 2/14000 payers 1 | paid 33000 | only a covered fee n 0 amount 0 wallet 1/6000 payers 1 in no line 0 | nothing owed n 1 amount 0', false), msg ->> 'p27');
+    PERFORM pg_temp.assert('V815 (P28): the refunds that name no payment and the funders'' credits are the enquiry''s own cards over a battery of filters (nothing where the enquiry shows nothing), the report''s net is the enquiry''s net',
+        coalesce(msg ->> 'p28' = '3000/7000 3000/7000 3000/7000 3000/7000 3000/7000 3000/0 0/7000 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 0/0 0/0 3000/7000 | report 3000/7000 | net 342586 = 342586', false), msg ->> 'p28');
+    PERFORM pg_temp.assert('V815 (P29): the enquiry opened from a line shows the line''s own cards — the refunds that name no payment and the funders'' credits, which belong to no line, are left out; without a line they are the enquiry''s own',
+        coalesce(msg ->> 'p29' = '0/0/295000 | without 3000/7000 | line 295000', false), msg ->> 'p29');
+    PERFORM pg_temp.assert('V815 (P30): a reference replaced by a later one is never in the report, the paid set or the received rows of the enquiry',
+        coalesce(msg ->> 'p30' = 'paid set -R7 | rows 0 | in the base SUPERSEDED | line 1/100000', false), msg ->> 'p30');
 END $$;
 
 -- ── result ────────────────────────────────────────────────────────────────
