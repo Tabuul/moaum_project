@@ -96,8 +96,8 @@ final class IncomeFixture {
     private int freeWindowYear() {
         for (int i = 0; i < 400; i++) {
             int y = ThreadLocalRandom.current().nextInt(1900, 1990);
-            String a = y + "-01-01 00:00:00+01";
-            String b = (y + 1) + "-01-01 00:00:00+01";
+            String a = (y - 1) + "-01-01 00:00:00+01";
+            String b = (y + 2) + "-01-01 00:00:00+01";
             boolean used = jdbc.sql("""
                     SELECT EXISTS (SELECT 1 FROM finance.payment_reference WHERE confirmed_at >= CAST(:a AS timestamptz) AND confirmed_at < CAST(:b AS timestamptz))
                         OR EXISTS (SELECT 1 FROM admissions.fee_reference WHERE confirmed_at >= CAST(:a AS timestamptz) AND confirmed_at < CAST(:b AS timestamptz))

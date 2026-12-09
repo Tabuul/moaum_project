@@ -485,4 +485,471 @@ class IncomeReportIT {
         java.math.BigDecimal facultySum = rows(asFaculty.get("scopes")).stream().map(s -> bd(map(s.get("total")).get("amount"))).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
         assertThat(facultySum).isEqualByComparingTo("60000");
     }
+
+    // ───────────────────────────── who reads what ─────────────────────────────
+
+    @Test
+    void theOptionsNameThePeriodsTheStatusesTheSessionsAndWhatTheOfficeMayConfigure() {
+        Map<String, Object> o = ok(http.get(bursar, INCOME + "/options"));
+        List<Map<String, Object>> periods = rows(o.get("periods"));
+        assertThat(periods).hasSize(21);
+        assertThat(periods.get(0).get("key")).isEqualTo("today");
+        assertThat(periods.get(periods.size() - 1).get("key")).isEqualTo("custom");
+        assertThat((List<String>) o.get("statuses")).containsExactly("SUCCESSFUL", "PART_REFUNDED", "REFUNDED");
+        assertThat(String.valueOf(o.get("today"))).matches("\\d{4}-\\d{2}-\\d{2}");
+        assertThat(String.valueOf(o.get("currentSession"))).matches("\\d{4}/\\d{4}");
+        assertThat(rows(o.get("sessionDates"))).isNotEmpty();
+        assertThat(rows(o.get("sessionDates")).get(0)).containsKeys("name", "startsOn", "endsOn");
+        assertThat(rows(o.get("categories"))).isNotEmpty();
+        assertThat(rows(o.get("categories")).get(0)).containsKey("item");
+        assertThat(o.get("office")).isEqualTo("bursar");
+        assertThat(map(o.get("scope")).get("kind")).isEqualTo("UNIVERSITY");
+        assertThat(map(o.get("canConfigure")).get("labels")).isEqualTo(true);
+        assertThat(map(o.get("canConfigure")).get("grants")).isEqualTo(true);
+        Map<String, Object> c = ok(http.get(controller, INCOME + "/options"));
+        assertThat(map(c.get("scope")).get("kind")).isEqualTo("COLLEGE");
+        assertThat(map(c.get("canConfigure")).get("labels")).isEqualTo(false);
+        assertThat(map(c.get("canConfigure")).get("grants")).isEqualTo(false);
+    }
+
+    @Test
+    void theCollegeFinanceControllerReadsTheCollegeAloneAndNothingOutsideItIsOpened() {
+        IncomeFixture f = main();
+        Map<String, Object> r = ok(http.get(controller, win(f, "report")));
+        assertThat(map(r.get("scope")).get("kind")).isEqualTo("COLLEGE");
+        Map<String, Map<String, Object>> by = byItem(r);
+        assertThat(by.keySet()).containsExactlyInAnyOrder("ACCEPTANCE LETTER", "E-WALLET TOP-UP", f.otherItem(), "SCHOOL FEES");
+        line(by, "ACCEPTANCE LETTER", 1, "4000", "0");
+        line(by, "E-WALLET TOP-UP", 1, "10000", "0");
+        line(by, f.otherItem(), 2, "8000", "5000");
+        line(by, "SCHOOL FEES", 2, "75000", "20000");
+        assertThat(((Number) map(r.get("total")).get("count")).intValue()).isEqualTo(6);
+        money(map(r.get("total")).get("amount"), "97000", "the College's total");
+        Map<String, Object> cards = map(r.get("cards"));
+        money(cards.get("refunds"), "25000", "refunds");
+        money(cards.get("unsourcedRefunds"), "3000", "the College student's refund that names no payment");
+        money(cards.get("net"), "69000", "net");
+        assertThat(((Number) cards.get("studentsPaid")).intValue()).isEqualTo(2);
+        assertThat(((Number) cards.get("applicantsPaid")).intValue()).isZero();
+        assertThat(map(r.get("apart")).get("unattributed")).as("a College never sees payers with no faculty").isNull();
+        // another faculty, department or programme asked for is refused; the forced scope is not a request
+        refused(http.get(controller, win(f, "report", "faculty", f.otherFaculty)), 422, "SCOPE_COLLEGE");
+        refused(http.get(controller, win(f, "report", "programme", f.otherProgramme)), 422, "SCOPE_COLLEGE");
+        refused(http.get(controller, win(f, "consolidated", "faculty", f.otherFaculty)), 422, "SCOPE_COLLEGE");
+        // the V811 list is the same College: its rows, never the other faculty's, never an applicant with no faculty
+        List<String> refs = rows(ok(http.get(controller, ENQUIRY + "/payments?" + query("from", f.from, "to", f.to, "limit", "200"))).get("rows")).stream()
+                .map(x -> String.valueOf(x.get("reference"))).toList();
+        assertThat(refs).contains(f.refSchool, f.refTopUp).doesNotContain(f.refOtherFaculty, f.refApplicant);
+        assertThat(http.get(controller, ENQUIRY + "/payments/" + f.refOtherFaculty).getStatusCode().value()).isEqualTo(403);
+        assertThat(http.get(controller, ENQUIRY + "/payments/" + f.refApplicant).getStatusCode().value()).isEqualTo(403);
+        assertThat(http.get(controller, ENQUIRY + "/payments/" + f.refSchool).getStatusCode().value()).isEqualTo(200);
+    }
+
+    @Test
+    void aFacultyFinanceControllerReadsItsFacultyAloneWhateverAnotherOfficeOfTheSamePersonIsGranted() {
+        IncomeFixture f = main();
+        UUID ff = granted("facultyfinance", "faculty", f.otherFaculty);
+        String t = TestTokens.token(ff, List.of("facultyfinance"));
+        Map<String, Object> o = ok(http.get(t, INCOME + "/options"));
+        assertThat(map(o.get("scope")).get("kind")).isEqualTo("FACULTY");
+        assertThat(map(map(o.get("scope")).get("faculty")).get("code")).isEqualTo(f.otherFaculty);
+        assertThat((List<?>) o.get("faculties")).as("the options list its faculty alone").hasSize(1);
+
+        Map<String, Object> r = ok(http.get(t, win(f, "report")));
+        assertThat(map(r.get("scope")).get("kind")).isEqualTo("FACULTY");
+        assertThat(rows(r.get("items"))).hasSize(1);
+        line(byItem(r), "SCHOOL FEES", 1, "60000", "0");
+        money(map(r.get("cards")).get("gross"), "60000", "the faculty's gross");
+        assertThat(ok(http.get(t, win(f, "report", "faculty", f.otherFaculty))).get("items")).isEqualTo(r.get("items"));
+        refused(http.get(t, win(f, "report", "faculty", f.collegeFaculty)), 422, "SCOPE_FACULTY");
+        refused(http.get(t, win(f, "report", "programme", f.collegeProgramme)), 422, "SCOPE_FACULTY");
+        // a parameter the report does not read is not read: the faculty is the grant's
+        assertThat(ok(http.get(t, win(f, "report", "fac", f.collegeFaculty, "facs", f.collegeFaculty))).get("items")).isEqualTo(r.get("items"));
+
+        // a cohort of the College is not this faculty's: refused, not a silent empty answer
+        UUID batch = it.db(() -> jdbc.sql("""
+                INSERT INTO college.batch (code, name, programme_code, entry_session, admission_year, level, created_by, created_office)
+                VALUES (:c, :nm, :p, :s, 2090, 300, gen_random_uuid(), 'academic') RETURNING id
+                """).param("c", "ZZINC" + f.n).param("nm", "Income report cohort " + f.n).param("p", f.collegeProgramme).param("s", f.session).query(UUID.class).single());
+        refused(http.get(t, win(f, "report", "cohort", String.valueOf(batch))), 422, "SCOPE_FACULTY");
+
+        // the V811 list and the detail are held to the faculty as well: the other faculty's payment and an applicant with no faculty are refused
+        List<String> refs = rows(ok(http.get(t, ENQUIRY + "/payments?" + query("from", f.from, "to", f.to, "limit", "200"))).get("rows")).stream()
+                .map(x -> String.valueOf(x.get("reference"))).toList();
+        assertThat(refs).contains(f.refOtherFaculty).doesNotContain(f.refSchool, f.refTopUp, f.refApplicant);
+        assertThat(http.get(t, ENQUIRY + "/payments/" + f.refOtherFaculty).getStatusCode().value()).isEqualTo(200);
+        assertThat(http.get(t, ENQUIRY + "/payments/" + f.refSchool).getStatusCode().value()).isEqualTo(403);
+        assertThat(http.get(t, ENQUIRY + "/payments/" + f.refApplicant).getStatusCode().value()).isEqualTo(403);
+        assertThat(http.get(t, ENQUIRY + "/payments/NO-SUCH-REFERENCE-" + f.n).getStatusCode().value()).isEqualTo(404);
+        // and its enquiry words its scope as the faculty, not as the University
+        Map<String, Object> eo = ok(http.get(t, ENQUIRY + "/options"));
+        assertThat(map(eo.get("scope")).get("kind")).isEqualTo("FACULTY");
+        assertThat(String.valueOf(map(eo.get("scope")).get("label"))).isEqualTo(jdbc.sql("SELECT name FROM ref.faculty WHERE code = :c").param("c", f.otherFaculty).query(String.class).single());
+
+        // a grant that names no faculty on the register reads nothing, and says why
+        UUID bare = it.person(it.freeNumber("ZZ-INC-FFB-", 6), "ZZINCFFB");
+        Map<String, Object> none = ok(http.get(TestTokens.token(bare, List.of("facultyfinance")), win(f, "report")));
+        assertThat(map(none.get("scope")).get("unresolved")).isEqualTo(true);
+        assertThat(rows(none.get("items"))).isEmpty();
+        assertThat(((Number) map(none.get("total")).get("count")).intValue()).isZero();
+    }
+
+    @Test
+    void aPersonWhoIsDeanOfOneFacultyAndFinanceControllerOfAnotherReadsEachDesksOwnFaculty() {
+        IncomeFixture f = main();
+        UUID p = it.person(it.freeNumber("ZZ-INC-DF-", 6), "ZZINCDF");
+        // the finance grant first, the Dean's later and for the College's faculty: the newer grant must not set the other office's faculty
+        it.db(() -> jdbc.sql("""
+                INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from)
+                VALUES (gen_random_uuid(), :p, 'facultyfinance', 'faculty', :f, 'integration test', :p, current_date - 3)
+                """).param("p", p).param("f", f.otherFaculty).update());
+        it.db(() -> jdbc.sql("""
+                INSERT INTO iam.office_assignment (id, person_id, office_code, scope_kind, scope_id, instrument, granted_by, valid_from)
+                VALUES (gen_random_uuid(), :p, 'dean', 'faculty', :f, 'integration test', :p, current_date)
+                """).param("p", p).param("f", f.collegeFaculty).update());
+        String t = TestTokens.token(p, List.of("facultyfinance", "dean"));
+        Map<String, Object> r = ok(http.getAs(t, "facultyfinance", win(f, "report")));
+        line(byItem(r), "SCHOOL FEES", 1, "60000", "0");
+        assertThat(rows(r.get("items"))).hasSize(1);
+        refused(http.getAs(t, "facultyfinance", win(f, "report", "faculty", f.collegeFaculty)), 422, "SCOPE_FACULTY");
+        assertThat(map(ok(http.getAs(t, "facultyfinance", "/api/v1/iam/me/scope"))).get("code")).isEqualTo(f.otherFaculty);
+        assertThat(map(ok(http.getAs(t, "dean", "/api/v1/iam/me/scope"))).get("code")).isEqualTo(f.collegeFaculty);
+        // the Dean is not a reader of the report
+        assertThat(http.getAs(t, "dean", win(f, "report")).getStatusCode().value()).isEqualTo(403);
+    }
+
+    @Test
+    void aStudentsAccountOfficerReadsEveryCategoryUntilTheBursarAssignsSomeAndThenOnlyThose() {
+        IncomeFixture f = main();
+        UUID sao = granted("studentaccounts", "institution", null);
+        String t = TestTokens.token(sao, List.of("studentaccounts"));
+        Map<String, Object> all = ok(http.get(t, win(f, "report")));
+        money(map(all.get("total")).get("amount"), "159500", "none assigned reads every category");
+        assertThat(map(all.get("scope")).get("categoriesAssigned")).isNull();
+
+        ResponseEntity<Map> set = http.put(bursar, INCOME + "/officers/" + sao + "/categories", Map.of("categories", List.of("SCHOOL_FEES"), "reason", "integration test", "clear", false));
+        assertThat(set.getStatusCode().value()).as(String.valueOf(set.getBody())).isEqualTo(200);
+        assertThat((List<String>) set.getBody().get("categories")).containsExactly("SCHOOL_FEES");
+
+        Map<String, Object> mine = ok(http.get(t, win(f, "report")));
+        assertThat(byItem(mine).keySet()).containsExactly("SCHOOL FEES");
+        line(byItem(mine), "SCHOOL FEES", 3, "135000", "20000");
+        assertThat((List<String>) map(mine.get("scope")).get("categoriesAssigned")).containsExactly("SCHOOL_FEES");
+        assertThat(String.join(" ", (List<String>) mine.get("notes"))).contains("held to the categories assigned to you");
+        refused(http.get(t, win(f, "report", "category", "GST")), 422, "SCOPE_CATEGORY");
+        assertThat(ok(http.get(t, win(f, "report", "category", "SCHOOL_FEES"))).get("items")).isEqualTo(mine.get("items"));
+        // the V811 enquiry is held to the same categories, and so is a payment's detail and the Outstanding page
+        List<String> refs = rows(ok(http.get(t, ENQUIRY + "/payments?" + query("from", f.from, "to", f.to, "limit", "200"))).get("rows")).stream()
+                .map(x -> String.valueOf(x.get("reference"))).toList();
+        assertThat(refs).contains(f.refSchool).doesNotContain(f.refOther, f.refTopUp);
+        assertThat(http.get(t, ENQUIRY + "/payments/" + f.refSchool).getStatusCode().value()).isEqualTo(200);
+        assertThat(http.get(t, ENQUIRY + "/payments/" + f.refOther).getStatusCode().value()).isEqualTo(403);
+        refused(http.get(t, ENQUIRY + "/outstanding?category=GST"), 422, "SCOPE_CATEGORY");
+        List<String> outstanding = (List<String>) ok(http.get(t, ENQUIRY + "/options")).get("outstandingCategories");
+        assertThat(outstanding).first().isEqualTo("SCHOOL_FEES");
+        // an officer cannot assign categories to anyone, themselves included
+        assertThat(http.put(t, INCOME + "/officers/" + sao + "/categories", Map.of("categories", List.of(), "reason", "integration test", "clear", true)).getStatusCode().value()).isEqualTo(403);
+
+        // an officer assigned only GST is offered GST on the Outstanding page, and school fees there are refused
+        UUID gstOnly = granted("studentaccounts", "institution", null);
+        String g = TestTokens.token(gstOnly, List.of("studentaccounts"));
+        assertThat(http.put(bursar, INCOME + "/officers/" + gstOnly + "/categories", Map.of("categories", List.of("GST"), "reason", "integration test", "clear", false))
+                .getStatusCode().value()).isEqualTo(200);
+        assertThat((List<String>) ok(http.get(g, ENQUIRY + "/options")).get("outstandingCategories")).first().isEqualTo("GST");
+        refused(http.get(g, ENQUIRY + "/outstanding?category=SCHOOL_FEES"), 422, "SCOPE_CATEGORY");
+
+        // the last category is not taken away by accident: an empty set needs the Bursar's confirmation
+        refused(http.put(bursar, INCOME + "/officers/" + sao + "/categories", Map.of("categories", List.of(), "reason", "integration test", "clear", false)), 422, "REPORT_GRANT_CLEAR_CONFIRM");
+        assertThat(http.put(bursar, INCOME + "/officers/" + sao + "/categories", Map.of("categories", List.of(), "reason", "integration test", "clear", true))
+                .getStatusCode().value()).isEqualTo(200);
+        money(map(ok(http.get(t, win(f, "report"))).get("total")).get("amount"), "159500", "cleared: every category again");
+    }
+
+    @Test
+    void internalAuditReadsTheUniversityAndNoOtherOfficeReadsAnythingWhateverTheTokenCarries() {
+        IncomeFixture f = main();
+        for (String office : List.of("audit", "deputyaudit")) {
+            Map<String, Object> r = ok(http.get(ItSupport.token(office), win(f, "report")));
+            assertThat(map(r.get("scope")).get("kind")).as(office).isEqualTo("UNIVERSITY");
+            money(map(r.get("total")).get("amount"), "159500", office);
+        }
+        List<String> reads = List.of(INCOME + "/options", win(f, "report"), win(f, "consolidated"), ENQUIRY + "/options",
+                ENQUIRY + "/payments?" + query("from", f.from, "to", f.to), ENQUIRY + "/summary?" + query("from", f.from, "to", f.to),
+                ENQUIRY + "/outstanding?category=SCHOOL_FEES", ENQUIRY + "/payments/" + f.refSchool);
+        for (String office : List.of("super", "ict", "admin", "lecturer", "dean")) {
+            String t = ItSupport.token(office);
+            for (String url : reads) assertThat(http.get(t, url).getStatusCode().value()).as(office + " " + url).isEqualTo(403);
+            assertThat(http.post(t, INCOME + "/audit", Map.of("accessId", UUID.randomUUID().toString(), "action", "PRINT")).getStatusCode().value()).as(office + " audit").isEqualTo(403);
+        }
+    }
+
+    @Test
+    void theActingOfficeIsPinnedAndAForgedParameterIsNeverReadAsAScope() {
+        IncomeFixture f = main();
+        // a token that carries a finance office and ict, acting as ict: nothing is read, however the office came into the token
+        UUID u = UUID.randomUUID();
+        String both = TestTokens.token(u, List.of("financecontroller", "ict"));
+        for (String url : List.of(INCOME + "/options", win(f, "report"), win(f, "consolidated"), ENQUIRY + "/options", ENQUIRY + "/payments?" + query("from", f.from, "to", f.to),
+                ENQUIRY + "/summary?" + query("from", f.from, "to", f.to), ENQUIRY + "/outstanding?category=SCHOOL_FEES", ENQUIRY + "/payments/" + f.refSchool)) {
+            assertThat(http.getAs(both, "ict", url).getStatusCode().value()).as("acting ict " + url).isEqualTo(403);
+        }
+        assertThat(http.send(both, "ict", HttpMethod.POST, INCOME + "/audit", Map.of("accessId", UUID.randomUUID().toString(), "action", "PRINT"), null).getStatusCode().value()).isEqualTo(403);
+        // acting as the finance office it is the College's: bound
+        Map<String, Object> asCollege = ok(http.getAs(both, "financecontroller", win(f, "report")));
+        assertThat(map(asCollege.get("scope")).get("kind")).isEqualTo("COLLEGE");
+        money(map(asCollege.get("total")).get("amount"), "97000", "acting as the Finance Controller");
+        // the Bursar's token that also carries super: acting super reads nothing, acting bursar the University
+        String bs = TestTokens.token(UUID.randomUUID(), List.of("bursar", "super"));
+        assertThat(http.getAs(bs, "super", win(f, "report")).getStatusCode().value()).isEqualTo(403);
+        assertThat(http.getAs(bs, "super", ENQUIRY + "/payments?" + query("from", f.from, "to", f.to)).getStatusCode().value()).isEqualTo(403);
+        money(map(ok(http.getAs(bs, "bursar", win(f, "report"))).get("total")).get("amount"), "159500", "acting as the Bursar");
+        // the access log is for the auditors: a token that carries super or audit but acts as a lecturer reads none of it
+        for (String carried : List.of("super", "audit")) {
+            String lecturer = TestTokens.token(UUID.randomUUID(), List.of(carried, "lecturer"));
+            assertThat(http.getAs(lecturer, "lecturer", "/api/v1/audit/enquiry-access").getStatusCode().value()).as(carried + " acting lecturer").isEqualTo(403);
+        }
+
+        // forged parameters: the College's scope, categories and the internal keys are not requests, so nothing changes
+        Map<String, Object> baseline = ok(http.get(controller, win(f, "report")));
+        Map<String, Object> forged = ok(http.get(controller, win(f, "report", "facs", f.otherFaculty, "fac", f.otherFaculty, "cats", "GST", "paid", "true", "received", "true",
+                "item", "SCHOOL FEES", "name", f.oName, "sort", "amount")));
+        assertThat(forged.get("items")).isEqualTo(baseline.get("items"));
+        assertThat(forged.get("total")).isEqualTo(baseline.get("total"));
+        assertThat(forged.get("cards")).isEqualTo(baseline.get("cards"));
+        // values that are not filters at all are refused before anything is read
+        refused(http.get(bursar, win(f, "report", "session", "x'; DROP TABLE finance.payment_reference;--")), 422, "ENQUIRY_FILTER");
+        refused(http.get(bursar, win(f, "report", "faculty", "A".repeat(200))), 422, "ENQUIRY_FILTER");
+        refused(http.get(bursar, win(f, "report", "status", "PENDING")), 422, "INCOME_STATUS");
+        refused(http.get(bursar, win(f, "report", "status", "REVERSED")), 422, "INCOME_STATUS");
+        assertThat(http.get(bursar, win(f, "report", "status", "SUCCESSFUL")).getStatusCode().value()).isEqualTo(200);
+    }
+
+    // ───────────────────────────── periods and the Lagos day ─────────────────────────────
+
+    @Test
+    void theLagosDayIsTheBoundaryOfAWindowToTheMicrosecondWhateverTheClockOfTheDatabase() {
+        IncomeFixture f = fixture();
+        f.sC = f.collegeStudent(f.cName, "10", "1");
+        String school = "School fees " + f.session;
+        String y = String.valueOf(f.year);
+        // in: the first instant of the first day, the last microsecond of the last day, 23:30 Lagos time on the last day written in UTC
+        f.pay(f.sC, school, 1000, y + "-08-01 00:00:00+01");
+        f.pay(f.sC, school, 2000, y + "-08-31 23:59:59.999999+01");
+        f.pay(f.sC, school, 4000, y + "-08-31 22:30:00+00");
+        // out: one microsecond before the first day, the midnight after the last, 00:30 Lagos time of the next day written in UTC
+        f.pay(f.sC, school, 8000, y + "-07-31 23:59:59.999999+01");
+        f.pay(f.sC, school, 16000, y + "-09-01 00:00:00+01");
+        f.pay(f.sC, school, 32000, y + "-08-31 23:30:00+00");
+
+        String window = query("from", y + "-08-01", "to", y + "-08-31");
+        Map<String, Object> r = ok(http.get(bursar, INCOME + "/report?period=custom&" + window));
+        line(byItem(r), "SCHOOL FEES", 3, "7000", "0");
+        assertThat(r.get("title")).isEqualTo("INCOME PER LINE ITEMS FROM " + y + "-08-01 TO " + y + "-08-31");
+        assertThat(map(r.get("period")).get("partial")).isEqualTo(false);
+        // the enquiry, given the same dates, opens the same three payments
+        Map<String, Object> drill = ok(http.get(bursar, ENQUIRY + "/payments?" + window + "&received=1"));
+        assertThat(((Number) drill.get("matchCount")).intValue()).isEqualTo(3);
+        money(drill.get("matchTotal"), "7000", "the same dates on the enquiry");
+        // the month series is the Lagos month
+        assertThat(rows(map(r.get("series")).get("month")).get(0).get("key")).isEqualTo(y + "-08");
+        // a day alone, and the first of the month alone
+        Map<String, Object> first = ok(http.get(bursar, INCOME + "/report?period=custom&" + query("from", y + "-08-01", "to", y + "-08-01")));
+        line(byItem(first), "SCHOOL FEES", 1, "1000", "0");
+        Map<String, Object> last = ok(http.get(bursar, INCOME + "/report?period=custom&" + query("from", y + "-08-31", "to", y + "-08-31")));
+        line(byItem(last), "SCHOOL FEES", 2, "6000", "0");
+    }
+
+    @Test
+    void thePeriodsOfTheCalendarAreWorkedOnTheServersLagosDateAndTheOpenOnesAreFlaggedPartial() {
+        IncomeFixture f = fixture();
+        String session = IncomeHttp.query("session", f.session);          // none of the University's payments: only this test's own session
+        LocalDate today = LocalDate.parse(String.valueOf(ok(http.get(bursar, INCOME + "/options")).get("today")));
+
+        Map<String, Object> t = ok(http.get(bursar, INCOME + "/report?period=today&" + session));
+        assertThat(map(t.get("period")).get("from")).isEqualTo(today.toString());
+        assertThat(map(t.get("period")).get("to")).isEqualTo(today.toString());
+        assertThat(map(t.get("period")).get("partial")).isEqualTo(true);
+        assertThat(t.get("title")).isEqualTo("INCOME PER LINE ITEMS FROM " + today + " TO " + today);
+        assertThat(String.join(" ", (List<String>) t.get("notes"))).contains("The period is not over");
+
+        Map<String, Object> month = ok(http.get(bursar, INCOME + "/report?period=this_month&" + session));
+        assertThat(map(month.get("period")).get("from")).isEqualTo(today.withDayOfMonth(1).toString());
+        assertThat(map(month.get("period")).get("to")).isEqualTo(today.toString());
+        assertThat(map(month.get("period")).get("partial")).isEqualTo(true);
+
+        Map<String, Object> yesterday = ok(http.get(bursar, INCOME + "/report?period=yesterday&" + session));
+        assertThat(map(yesterday.get("period")).get("from")).isEqualTo(today.minusDays(1).toString());
+        assertThat(map(yesterday.get("period")).get("partial")).isEqualTo(false);
+
+        // a custom range that reaches today is partial, one that ends before it is not
+        assertThat(map(ok(http.get(bursar, INCOME + "/report?period=custom&" + query("from", today.minusDays(5).toString(), "to", today.toString()) + "&" + session)).get("period"))
+                .get("partial")).isEqualTo(true);
+        assertThat(map(ok(http.get(bursar, INCOME + "/report?period=custom&" + query("from", today.minusDays(5).toString(), "to", today.minusDays(1).toString()) + "&" + session)).get("period"))
+                .get("partial")).isEqualTo(false);
+
+        // a quarter chosen with no year is the latest that has begun: the fourth, in the months before October, is last year's
+        int q4Year = today.getMonthValue() >= 10 ? today.getYear() : today.getYear() - 1;
+        LocalDate q4From = LocalDate.of(q4Year, 10, 1);
+        LocalDate q4End = LocalDate.of(q4Year, 12, 31);
+        Map<String, Object> q4 = ok(http.get(bursar, INCOME + "/report?period=q4&" + session));
+        assertThat(map(q4.get("period")).get("from")).isEqualTo(q4From.toString());
+        assertThat(map(q4.get("period")).get("to")).isEqualTo((q4End.isBefore(today) ? q4End : today).toString());
+        Map<String, Object> year = ok(http.get(bursar, INCOME + "/report?period=year&" + query("year", String.valueOf(today.getYear() - 1)) + "&" + session));
+        assertThat(map(year.get("period")).get("from")).isEqualTo((today.getYear() - 1) + "-01-01");
+        assertThat(map(year.get("period")).get("to")).isEqualTo((today.getYear() - 1) + "-12-31");
+        assertThat(map(year.get("period")).get("partial")).isEqualTo(false);
+
+        // a period that has not begun is refused, an unknown or malformed one is refused, nothing is read
+        refused(http.get(bursar, INCOME + "/report?period=year&" + query("year", String.valueOf(today.getYear() + 1))), 422, "INCOME_PERIOD_FUTURE");
+        refused(http.get(bursar, INCOME + "/report?period=q4&" + query("year", String.valueOf(today.getYear() + 1))), 422, "INCOME_PERIOD_FUTURE");
+        refused(http.get(bursar, INCOME + "/report?period=custom&" + query("from", today.plusDays(1).toString(), "to", today.plusDays(6).toString())), 422, "INCOME_PERIOD_FUTURE");
+        refused(http.get(bursar, INCOME + "/report?period=custom&" + query("from", "2020-02-01", "to", "2020-01-01")), 422, "INCOME_PERIOD");
+        refused(http.get(bursar, INCOME + "/report?period=custom&" + query("from", "2005-01-01", "to", "2020-01-01")), 422, "INCOME_PERIOD");
+        refused(http.get(bursar, INCOME + "/report?period=custom&" + query("from", "2020-01-01")), 422, "INCOME_PERIOD");
+        refused(http.get(bursar, INCOME + "/report?period=last_fortnight"), 422, "INCOME_PERIOD");
+        refused(http.get(bursar, INCOME + "/report?period=session"), 422, "INCOME_PERIOD");
+        refused(http.get(bursar, INCOME + "/report?period=session&" + query("periodSession", "9998/9999")), 422, "INCOME_SESSION_UNKNOWN");
+        refused(http.get(bursar, INCOME + "/report?period=session&" + query("periodSession", f.session)), 422, "INCOME_PERIOD_FUTURE");   // the test's session begins in the 3000s
+        refused(http.get(bursar, INCOME + "/report?period=today&" + query("asOf", "2999-01-01T00:00:00Z")), 422, "ENQUIRY_AS_OF");
+    }
+
+    @Test
+    void aWindowOverFourHundredDaysLeavesTheSeriesOutUnlessAskedForAndAShortOneCanLeaveThemOut() {
+        IncomeFixture f = fixture();
+        f.sC = f.collegeStudent(f.cName, "10", "1");
+        f.pay(f.sC, "School fees " + f.session, 3000, f.at("03-10", "10:00:00"));
+        String y = String.valueOf(f.year);
+        String twoYears = INCOME + "/report?period=custom&" + query("from", (f.year - 1) + "-01-01", "to", y + "-12-31");
+        Map<String, Object> long1 = ok(http.get(bursar, twoYears));
+        assertThat(long1.get("series")).isNull();
+        assertThat(long1.get("seriesSkipped")).isEqualTo(true);
+        line(byItem(long1), "SCHOOL FEES", 1, "3000", "0");
+        Map<String, Object> asked = ok(http.get(bursar, twoYears + "&series=1"));
+        assertThat(asked.get("series")).isNotNull();
+        assertThat(rows(map(asked.get("series")).get("month")).get(0).get("key")).isEqualTo(y + "-03");
+        Map<String, Object> short1 = ok(http.get(bursar, INCOME + "/report?period=custom&" + query("from", y + "-03-01", "to", y + "-03-31", "series", "0")));
+        assertThat(short1.get("series")).isNull();
+        assertThat(ok(http.get(bursar, INCOME + "/report?period=custom&" + query("from", y + "-03-01", "to", y + "-03-31"))).get("series")).isNotNull();
+    }
+
+    @Test
+    void anAcademicSessionsWindowBeginsTheDayAfterThePreviousOneEndedSoThePaymentsOfTheGapAreTheLaterSessions() {
+        IncomeFixture f = fixture();
+        f.sC = f.collegeStudent(f.cName, "10", "1");
+        int y = it.freeYear(1800, 1890, 2, 0);
+        String first = (y - 1) + "/" + y;
+        String second = y + "/" + (y + 1);
+        it.session(first, y - 1);          // 1 October of y-1 to 31 August of y
+        it.session(second, y);             // 1 October of y to 31 August of y+1: September of y belongs to nobody's dates
+        String school = "School fees " + f.session;
+        f.pay(f.sC, school, 5000, y + "-09-15 10:00:00+01");
+        f.pay(f.sC, school, 700, y + "-03-10 10:00:00+01");
+
+        Map<String, Object> later = ok(http.get(bursar, INCOME + "/report?period=session&" + query("periodSession", second, "compare", "1")));
+        Map<String, Object> p = map(later.get("period"));
+        assertThat(p.get("from")).isEqualTo(y + "-09-01");
+        assertThat(p.get("to")).isEqualTo((y + 1) + "-08-31");
+        assertThat(p.get("startsBeforeSession")).isEqualTo(true);
+        assertThat(p.get("session")).isEqualTo(second);
+        assertThat(p.get("partial")).isEqualTo(false);
+        line(byItem(later), "SCHOOL FEES", 1, "5000", "0");
+        assertThat(String.join(" ", (List<String>) later.get("notes"))).contains("the day after the previous academic session ended");
+        Map<String, Object> cmp = map(later.get("comparison"));
+        assertThat(cmp.get("available")).isEqualTo(true);
+        assertThat(map(cmp.get("previous")).get("from")).isEqualTo((y - 1) + "-10-01");
+        assertThat(map(cmp.get("previous")).get("to")).isEqualTo(y + "-08-31");
+
+        Map<String, Object> earlier = ok(http.get(bursar, INCOME + "/report?period=session&" + query("periodSession", first, "compare", "1")));
+        assertThat(map(earlier.get("period")).get("from")).isEqualTo((y - 1) + "-10-01");
+        assertThat(map(earlier.get("period")).get("startsBeforeSession")).isEqualTo(false);
+        line(byItem(earlier), "SCHOOL FEES", 1, "700", "0");          // the September payment is not the earlier session's
+        assertThat(map(earlier.get("comparison")).get("available")).isEqualTo(false);
+        assertThat(String.valueOf(map(earlier.get("comparison")).get("reason"))).contains("No earlier academic session is on the register");
+        assertThat(map(earlier.get("period")).get("session")).isEqualTo(first);
+    }
+
+    // ───────────────────────────── the access log ─────────────────────────────
+
+    @Test
+    void everyReadIsLoggedOnceAnExportIsLoggedAsTheReadThatMadeItAndARefusedRequestLogsNothing() {
+        IncomeFixture f = main();
+        UUID u = UUID.randomUUID();
+        String t = TestTokens.token(u, List.of("bursar"));
+        String ip = "198.51." + (f.n % 250) + "." + (1 + f.n % 200);
+        Map<String, String> from = Map.of("X-Forwarded-For", ip);
+        assertThat(uses(u)).isZero();
+
+        // refused requests: the use is recorded after the read, so nothing is recorded for a refusal
+        refused(http.send(t, null, HttpMethod.GET, win(f, "report", "status", "PENDING"), null, from), 422, "INCOME_STATUS");
+        refused(http.send(t, null, HttpMethod.GET, INCOME + "/report?period=bogus", null, from), 422, "INCOME_PERIOD");
+        assertThat(uses(u)).isZero();
+        long before = uses(controllerId);
+        refused(http.get(controller, win(f, "report", "faculty", f.otherFaculty)), 422, "SCOPE_COLLEGE");
+        assertThat(uses(controllerId)).isEqualTo(before);
+        UUID superId = UUID.randomUUID();
+        assertThat(http.get(TestTokens.token(superId, List.of("super")), win(f, "report")).getStatusCode().value()).isEqualTo(403);
+        assertThat(uses(superId)).isZero();
+
+        // the read: one INCOME_REPORT row, GENERATE, with the bounded filters, the resolved dates, the printed totals and the address
+        Map<String, Object> r = ok(http.send(t, null, HttpMethod.GET, win(f, "report"), null, from));
+        String id = String.valueOf(r.get("accessId"));
+        assertThat(uses(u)).isEqualTo(1);
+        Map<String, Object> row = jdbc.sql("""
+                SELECT kind, office, filters ->> 'action' AS action, filters ->> 'report' AS report, filters ->> 'from' AS d1, filters ->> 'to' AS d2,
+                       filters ->> 'period' AS period, row_count, ip, export_id, format, filters -> 'totals' ->> 'count' AS cnt, filters -> 'totals' ->> 'gross' AS gross
+                  FROM finance.enquiry_access WHERE id = CAST(:i AS uuid)
+                """).param("i", id).query().singleRow();
+        assertThat(row.get("kind")).isEqualTo("INCOME_REPORT");
+        assertThat(row.get("office")).isEqualTo("bursar");
+        assertThat(row.get("action")).isEqualTo("GENERATE");
+        assertThat(row.get("report")).isEqualTo("INCOME");
+        assertThat(row.get("d1")).isEqualTo(f.from);
+        assertThat(row.get("d2")).isEqualTo(f.to);
+        assertThat(row.get("period")).isEqualTo("custom");
+        assertThat(((Number) row.get("row_count")).intValue()).isEqualTo(4);
+        assertThat(row.get("ip")).isEqualTo(ip);
+        assertThat(row.get("export_id")).isNull();
+        assertThat(row.get("format")).isNull();
+        assertThat(row.get("cnt")).isEqualTo("8");
+        assertThat(new java.math.BigDecimal(String.valueOf(row.get("gross")))).isEqualByComparingTo("159500");
+
+        // an export is logged by naming the read; nothing the browser says about filters or rows is read
+        String generateId = id;
+        List<String> newIds = new ArrayList<>();
+        for (String action : List.of("PRINT", "EXPORT_XLSX", "EXPORT_PDF")) {
+            ResponseEntity<Map> logged = http.send(t, null, HttpMethod.POST, INCOME + "/audit",
+                    Map.of("accessId", generateId, "action", action, "params", Map.of("faculty", "ZZFORGED"), "rows", 9999), from);
+            assertThat(logged.getStatusCode().value()).as(String.valueOf(logged.getBody())).isEqualTo(200);
+            assertThat(logged.getBody().get("logged")).isEqualTo(true);
+            String newId = String.valueOf(logged.getBody().get("accessId"));
+            assertThat(newId).isNotEqualTo(generateId);
+            newIds.add(newId);
+            Map<String, Object> copy = jdbc.sql("""
+                    SELECT kind, filters ->> 'action' AS action, filters ->> 'from' AS d1, filters ->> 'to' AS d2, row_count, filters::text AS filters, ip
+                      FROM finance.enquiry_access WHERE id = CAST(:i AS uuid)
+                    """).param("i", newId).query().singleRow();
+            assertThat(copy.get("kind")).isEqualTo("INCOME_REPORT");
+            assertThat(copy.get("action")).isEqualTo(action);
+            assertThat(copy.get("d1")).isEqualTo(f.from);
+            assertThat(copy.get("d2")).isEqualTo(f.to);
+            assertThat(((Number) copy.get("row_count")).intValue()).isEqualTo(4);
+            assertThat(String.valueOf(copy.get("filters"))).doesNotContain("ZZFORGED");
+            assertThat(copy.get("ip")).isEqualTo(ip);
+        }
+        assertThat(uses(u)).isEqualTo(4);
+        // an id that is another person's, a made-up one, one that is not a GENERATE row, and an action nobody offers: nothing is logged
+        String other = TestTokens.token(UUID.randomUUID(), List.of("bursar"));
+        refused(http.post(other, INCOME + "/audit", Map.of("accessId", generateId, "action", "PRINT")), 422, "INCOME_AUDIT_UNKNOWN");
+        refused(http.post(t, INCOME + "/audit", Map.of("accessId", UUID.randomUUID().toString(), "action", "PRINT")), 422, "INCOME_AUDIT_UNKNOWN");
+        refused(http.post(t, INCOME + "/audit", Map.of("accessId", newIds.get(0), "action", "PRINT")), 422, "INCOME_AUDIT_UNKNOWN");
+        refused(http.post(t, INCOME + "/audit", Map.of("accessId", generateId, "action", "SHARE")), 422, "INCOME_AUDIT_ACTION");
+        assertThat(uses(u)).isEqualTo(4);
+
+        // Internal Audit finds the rows by the address, and the kind is on its list
+        Map<String, Object> log = ok(http.get(ItSupport.token("audit"), "/api/v1/audit/enquiry-access?" + query("q", ip, "kind", "INCOME_REPORT")));
+        assertThat((List<String>) log.get("kinds")).contains("INCOME_REPORT");
+        assertThat(((Number) log.get("total")).longValue()).isGreaterThanOrEqualTo(4);
+        assertThat(rows(log.get("rows")).stream().map(x -> String.valueOf(x.get("id")))).contains(generateId, newIds.get(0), newIds.get(1), newIds.get(2));
+        assertThat(http.get(controller, "/api/v1/audit/enquiry-access").getStatusCode().value()).isEqualTo(403);
+    }
 }
