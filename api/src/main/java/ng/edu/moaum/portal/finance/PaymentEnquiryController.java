@@ -2,8 +2,6 @@ package ng.edu.moaum.portal.finance;
 
 import java.math.BigDecimal;
 import java.sql.Types;
-import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,19 +12,17 @@ import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import ng.edu.moaum.portal.finance.EnquiryReads.Read;
+import ng.edu.moaum.portal.finance.EnquiryReads.Use;
 import ng.edu.moaum.portal.gst.GstPopulationKeeper;
-import ng.edu.moaum.portal.shared.ClientAddress;
 import ng.edu.moaum.portal.shared.DomainRuleViolation;
 import ng.edu.moaum.portal.shared.NotFound;
 import ng.edu.moaum.portal.shared.OfficeScope;
 import ng.edu.moaum.portal.student.StudentReach;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -44,11 +40,16 @@ import tools.jackson.databind.ObjectMapper;
  * one payment's detail (its payer's faculty read first, then the student's reach); the outstanding enquiry (finance.outstanding_enquiry).
  * Nothing here writes a payment. Every query, figures, outstanding enquiry, detail and export is recorded with the filters as bounded and
  * the address (finance.enquiry_access); Internal Audit reads that log.
+ *
+ * <p>V815: the readers are the Bursar, the Students Account Officer, the College's Finance Controller, the Faculty Financial Controller and
+ * Internal Audit (IncomeAccess.READERS; Super Administrator no longer reads the money, it still reads the access log without the
+ * names and numbers searched), and every endpoint pins the ACTING office to them. The log has a kind more, INCOME_REPORT, written by
+ * the income report (IncomeReportController).
  */
 @RestController
 class PaymentEnquiryController {
 
-    static final String READERS = "hasAnyAuthority('OFFICE_bursar','OFFICE_studentaccounts','OFFICE_financecontroller','OFFICE_audit','OFFICE_deputyaudit','OFFICE_super')";
+    static final String READERS = IncomeAccess.READERS;
     static final String AUDITORS = "hasAnyAuthority('OFFICE_audit','OFFICE_deputyaudit','OFFICE_super')";
     /** the most rows an export may hold: an Excel workbook, a printed (PDF) report */
     static final long XLSX_MAX = 50_000;
@@ -56,25 +57,26 @@ class PaymentEnquiryController {
 
     private final JdbcClient jdbc;
     private final EnquiryFilters filters;
-    private final EnquiryAccessLog log;
     private final OfficeScope scope;
     private final StudentReach reach;
     private final GstPopulationKeeper gst;
     private final ObjectMapper json;
     /** the reads of a request, read-only, in a transaction of their own — the use is recorded after it, never inside it (V813) */
-    private final TransactionTemplate reads;
+    private final EnquiryReads reads;
+    private final IncomeAccess access;
+    private final EnquiryOptions options;
 
-    PaymentEnquiryController(JdbcClient jdbc, EnquiryFilters filters, EnquiryAccessLog log, OfficeScope scope, StudentReach reach,
-                             GstPopulationKeeper gst, ObjectMapper json, PlatformTransactionManager transactions) {
-        this.reads = new TransactionTemplate(transactions);
-        this.reads.setReadOnly(true);
+    PaymentEnquiryController(JdbcClient jdbc, EnquiryFilters filters, OfficeScope scope, StudentReach reach,
+                             GstPopulationKeeper gst, ObjectMapper json, EnquiryReads reads, IncomeAccess access, EnquiryOptions options) {
         this.jdbc = jdbc;
         this.filters = filters;
-        this.log = log;
         this.scope = scope;
         this.reach = reach;
         this.gst = gst;
         this.json = json;
+        this.reads = reads;
+        this.access = access;
+        this.options = options;
     }
 
     private String f(EnquiryFilters.Applied a) {
@@ -83,18 +85,7 @@ class PaymentEnquiryController {
 
     /** an as-of time sent back by the screen (the first page's), or now on the first page */
     private String asOf(String given) {
-        if (given == null || given.isBlank()) {
-            return jdbc.sql("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')").query(String.class).single();
-        }
-        try {
-            Instant at = OffsetDateTime.parse(given.trim()).toInstant();
-            if (at.isAfter(Instant.now().plusSeconds(300))) {
-                throw new DomainRuleViolation("ENQUIRY_AS_OF", "The enquiry's time is in the future.");
-            }
-            return given.trim();
-        } catch (DateTimeParseException e) {
-            throw new DomainRuleViolation("ENQUIRY_AS_OF", "The enquiry's time is not one the portal gave.");
-        }
+        return AsOf.resolve(jdbc, given);
     }
 
     private static String format(String export) {
@@ -115,22 +106,9 @@ class PaymentEnquiryController {
         }
     }
 
-    /** a use recorded after the read (finance.enquiry_access): what kind, the filters as bounded, the rows, the payment, the export */
-    record Use(String kind, Map<String, Object> filters, long rows, String reference, UUID export, String format) { }
-
-    /** what a read answers, and the use to record once it is done */
-    record Read(Map<String, Object> out, Use use) { }
-
     /** the reads of a request, in one read-only transaction of their own; the use is recorded after it ends (one connection at a time) */
     private Map<String, Object> answered(Read r, HttpServletRequest request, String idKey) {
-        if (r.use() != null) {
-            UUID id = log.record(r.use().kind(), r.use().filters(), r.use().rows(), r.use().reference(), r.use().export(), r.use().format(),
-                    ClientAddress.of(request));
-            if (idKey != null && id != null) {
-                r.out().put(idKey, id);
-            }
-        }
-        return r.out();
+        return reads.answered(r, request, idKey);
     }
 
     /** the use a later page continues: the person's own first page of the same kind, filters, time and order (V813: the review of
@@ -154,56 +132,12 @@ class PaymentEnquiryController {
     @PreAuthorize(READERS)
     @Transactional(readOnly = true)
     Map<String, Object> options() {
+        access.pin();
         boolean college = scope.actingCollegeOffice();
-        String[] own = college ? scope.actingCollegeFaculties().toArray(String[]::new) : null;
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("college", college);
-        out.put("collegeFaculties", own == null ? List.of() : List.of(own));
-        out.put("currentSession", jdbc.sql("SELECT policy.university_current_session()").query(String.class).optional().orElse(null));
-        out.put("sessions", jdbc.sql("SELECT name FROM policy.academic_session ORDER BY name DESC").query(String.class).list());
-        out.put("faculties", jdbc.sql("SELECT code, name FROM ref.faculty WHERE (CAST(:own AS text[]) IS NULL OR code = ANY (CAST(:own AS text[]))) ORDER BY name")
-                .param("own", own, Types.ARRAY).query().listOfRows());
-        out.put("departments", jdbc.sql("SELECT code, name, faculty_code FROM ref.department WHERE (CAST(:own AS text[]) IS NULL OR faculty_code = ANY (CAST(:own AS text[]))) ORDER BY name")
-                .param("own", own, Types.ARRAY).query().listOfRows());
-        out.put("programmes", jdbc.sql("""
-                SELECT code, name, faculty_code, dept_code FROM ref.programme
-                 WHERE NOT archived AND (CAST(:own AS text[]) IS NULL OR faculty_code = ANY (CAST(:own AS text[]))) ORDER BY name
-                """).param("own", own, Types.ARRAY).query().listOfRows());
-        out.put("cohorts", jdbc.sql("""
-                SELECT b.id, b.code, b.name, b.programme_code, b.status, b.entry_session, b.level
-                  FROM college.batch b JOIN ref.programme p ON p.code = b.programme_code
-                 WHERE b.status <> 'ARCHIVED' AND (CAST(:own AS text[]) IS NULL OR p.faculty_code = ANY (CAST(:own AS text[])))
-                 ORDER BY b.programme_code, b.entry_session DESC, b.code
-                """).param("own", own, Types.ARRAY).query().listOfRows());
-        // the categories as the Bursary configured them (never a list of our own), whether each keeps an obligation the outstanding enquiry reads
-        List<Map<String, Object>> cats = jdbc.sql("""
-                SELECT c.code, c.label, c.purpose, c.revenue, c.ord FROM finance.payment_category c WHERE c.active ORDER BY c.ord, c.code
-                """).query().listOfRows();
-        for (Map<String, Object> c : cats) {
-            c.put("obligation", EnquiryFilters.OBLIGATIONS.contains(String.valueOf(c.get("code"))));
-        }
-        out.put("categories", cats);
-        out.put("purposes", jdbc.sql("SELECT code, label FROM finance.payment_purpose WHERE active ORDER BY ord, code").query().listOfRows());
-        out.put("statuses", EnquiryFilters.STATUSES);
-        out.put("sources", EnquiryFilters.SOURCES);
-        out.put("channels", jdbc.sql("""
-                SELECT channel FROM finance.payment_reference WHERE confirmed_at IS NOT NULL AND archived_at IS NULL AND channel IS NOT NULL GROUP BY channel
-                UNION SELECT channel FROM admissions.fee_reference WHERE confirmed_at IS NOT NULL AND channel IS NOT NULL GROUP BY channel
-                ORDER BY 1
-                """).query(String.class).list());
-        List<String> gateways = new ArrayList<>(jdbc.sql("""
-                SELECT gateway FROM finance.gateway_event WHERE outcome IN ('SETTLED', 'ALREADY_SETTLED') GROUP BY gateway
-                UNION SELECT gateway FROM finance.gateway_attempt GROUP BY gateway ORDER BY 1
-                """).query(String.class).list());
-        gateways.addAll(EnquiryFilters.BUCKETS);
-        out.put("gateways", gateways);
-        out.put("studentStatuses", jdbc.sql("SELECT DISTINCT status FROM people.student WHERE status IS NOT NULL ORDER BY 1").query(String.class).list());
-        out.put("levels", List.of(100, 200, 300, 400, 500, 600, 700, 800, 900));
+        // the faculties the choices are held to: the College's, or a Faculty Financial Controller's own; the University's (null) otherwise
+        String[] own = access.ownFaculties();
+        Map<String, Object> out = options.build(college, own);
         out.put("exportLimits", Map.of("xlsx", XLSX_MAX, "pdf", PDF_MAX));
-        Map<String, Object> applied = new LinkedHashMap<>();
-        applied.put("college", college);
-        if (college) applied.put("facs", List.of(own));
-        out.put("applied", applied);
         return out;
     }
 
@@ -216,7 +150,7 @@ class PaymentEnquiryController {
                                  @RequestParam(required = false) Integer limit, @RequestParam(required = false) String export,
                                  @RequestParam(required = false) UUID exportId, @RequestParam(required = false) UUID queryId,
                                  HttpServletRequest request) {
-        Read r = reads.execute(t -> paymentsRead(params, sort, after, asOf, limit, export, exportId, queryId));
+        Read r = reads.read(() -> paymentsRead(params, sort, after, asOf, limit, export, exportId, queryId));
         return answered(r, request, r.use() != null && "QUERY".equals(r.use().kind()) ? "queryId" : null);
     }
 
@@ -303,7 +237,7 @@ class PaymentEnquiryController {
     @PreAuthorize(READERS)
     Map<String, Object> summary(@RequestParam MultiValueMap<String, String> params, @RequestParam(required = false) String asOf, HttpServletRequest request) {
         // the GST population kept up to date before the read (it writes, in a transaction of its own), as the GST desk does
-        String[] gstSession = reads.execute(t -> {
+        String[] gstSession = reads.read(() -> {
             EnquiryFilters.Applied a = filters.build(params, true);
             List<String> cats = a.list("cats");
             if (cats.size() != 1 || !List.of("GST", "EPS").contains(cats.getFirst())) return null;
@@ -314,7 +248,7 @@ class PaymentEnquiryController {
         if (gstSession != null) {
             gst.ensure(gstSession[0], gstSession[1] == null ? null : Integer.valueOf(gstSession[1]), false);
         }
-        Read r = reads.execute(t -> summaryRead(params, asOf));
+        Read r = reads.read(() -> summaryRead(params, asOf));
         return answered(r, request, null);
     }
 
@@ -401,25 +335,22 @@ class PaymentEnquiryController {
     @GetMapping("/api/v1/finance/enquiry/payments/{reference}")
     @PreAuthorize(READERS)
     Map<String, Object> detail(@PathVariable String reference, HttpServletRequest request) {
-        Read r = reads.execute(t -> detailRead(reference));
+        Read r = reads.read(() -> detailRead(reference));
         return answered(r, request, null);
     }
 
     private Read detailRead(String reference) {
+        access.pin();
         String ref = reference == null ? "" : reference.trim().toUpperCase(Locale.ROOT);
         if (ref.isEmpty() || ref.length() > 80) {
             throw new NotFound("payment", reference);
         }
         Map<String, Object> payer = jdbc.sql("SELECT * FROM finance.enquiry_payer(:r)").param("r", ref).query().listOfRows().stream().findFirst()
                 .orElseThrow(() -> new NotFound("payment", ref));
-        // the payer's faculty first: a College office reads its College's payments alone — a payer of no faculty the portal knows
-        // (an applicant to another programme, JUPEB, a postgraduate applicant with no programme) is not the College's
-        if (scope.actingCollegeOffice()) {
-            String fac = (String) payer.get("faculty_code");
-            if (fac == null || scope.actingCollegeFaculties().stream().noneMatch(fac::equalsIgnoreCase)) {
-                throw new AccessDeniedException("This payment is outside the College; this office reads the College's payments alone.");
-            }
-        }
+        // the payer's faculty first: a College office reads its College's payments alone, a Faculty Financial Controller its faculty's — a
+        // payer of no faculty the portal knows (an applicant to another programme, JUPEB, a postgraduate applicant with no programme) is
+        // neither's
+        access.assertPayerInScope((String) payer.get("faculty_code"));
         if (payer.get("student_id") instanceof UUID student) {
             reach.check(student);
         }
@@ -428,6 +359,8 @@ class PaymentEnquiryController {
             throw new NotFound("payment", ref);
         }
         Map<String, Object> out = new LinkedHashMap<>(json.readValue(d, new TypeReference<Map<String, Object>>() { }));
+        // a Students Account Officer with categories assigned reads those payments alone
+        access.assertCategoryAllowed(out.get("category") == null ? null : String.valueOf(out.get("category")));
         Map<String, Object> applied = new LinkedHashMap<>();
         applied.put("ref", ref);
         applied.put("college", scope.actingCollegeOffice());
@@ -446,11 +379,18 @@ class PaymentEnquiryController {
                                     @RequestParam(required = false) String state, @RequestParam(defaultValue = "1") int page,
                                     @RequestParam(required = false) Integer size, @RequestParam(required = false) String export,
                                     @RequestParam(required = false) UUID exportId, HttpServletRequest request) {
+        access.pin();
         String c = category == null ? "" : category.trim().toUpperCase(Locale.ROOT);
+        // a Students Account Officer with categories assigned reads those alone: refused before the GST population is brought up to date
+        List<String> assigned = access.assignedCategories();
+        if (!assigned.isEmpty() && !c.isEmpty() && !assigned.contains(c)) {
+            throw new DomainRuleViolation("SCOPE_CATEGORY", "That payment category is not one assigned to you.",
+                    new DomainRuleViolation.Remedy("Choose from the categories the Bursar assigned to you.", "Bursar"));
+        }
         // the GST population kept up to date before the read (it writes, in a transaction of its own), as the GST desk does
         Object keptAt = null;
         if ("GST".equals(c) || "EPS".equals(c)) {
-            String[] gs = reads.execute(t -> {
+            String[] gs = reads.read(() -> {
                 EnquiryFilters.Applied a = filters.build(params, false);
                 String session = a.text("session") != null ? a.text("session")
                         : jdbc.sql("SELECT policy.university_current_session()").query(String.class).optional().orElse(null);
@@ -459,7 +399,7 @@ class PaymentEnquiryController {
             keptAt = gst.ensure(gs[0], gs[1] == null ? null : Integer.valueOf(gs[1]), false);
         }
         Object kept = keptAt;
-        Read r = reads.execute(t -> outstandingRead(params, c, state, page, size, export, exportId, kept));
+        Read r = reads.read(() -> outstandingRead(params, c, state, page, size, export, exportId, kept));
         return answered(r, request, null);
     }
 
@@ -468,6 +408,11 @@ class PaymentEnquiryController {
         List<Map<String, Object>> paymentsOnly = jdbc.sql("""
                 SELECT code, label FROM finance.payment_category WHERE active AND revenue AND NOT (code = ANY (CAST(:o AS text[]))) ORDER BY ord, code
                 """).param("o", EnquiryFilters.OBLIGATIONS.toArray(String[]::new), Types.ARRAY).query().listOfRows();
+        List<String> assigned = access.assignedCategories();
+        if (!assigned.isEmpty() && !assigned.contains(c)) {
+            throw new DomainRuleViolation("SCOPE_CATEGORY", "That payment category is not one assigned to you.",
+                    new DomainRuleViolation.Remedy("Choose from the categories the Bursar assigned to you.", "Bursar"));
+        }
         if (!EnquiryFilters.OBLIGATIONS.contains(c)) {
             throw new DomainRuleViolation("ENQUIRY_NO_OBLIGATION", "No expected obligation is kept for " + (c.isEmpty() ? "that category" : c)
                     + "; only its payments can be read, so 'yet to pay' cannot be counted.",
@@ -557,6 +502,7 @@ class PaymentEnquiryController {
                                @RequestParam(required = false) String office, @RequestParam(required = false) String kind,
                                @RequestParam(required = false) String q, @RequestParam(defaultValue = "1") int page,
                                @RequestParam(defaultValue = "50") int size) {
+        access.pinAuditors();
         java.time.LocalDate d1;
         java.time.LocalDate d2;
         try {
@@ -590,12 +536,22 @@ class PaymentEnquiryController {
                 """ + where + " ORDER BY a.at DESC, a.id LIMIT :lim OFFSET :off")
                 .param("d1", d1, Types.DATE).param("d2", d2, Types.DATE).param("o", o, Types.VARCHAR).param("k", k, Types.VARCHAR)
                 .param("q", w, Types.VARCHAR).param("lim", sz).param("off", (long) (pg - 1) * sz).query().listOfRows();
+        // the log holds the names and numbers people searched for: Super Administrator reads who used what, not whom they looked up
+        if ("super".equals(access.office())) {
+            for (Map<String, Object> row : rows) {
+                if (row.get("filters") instanceof String text && !text.isBlank()) {
+                    Map<String, Object> kept = new LinkedHashMap<>(json.readValue(text, new TypeReference<Map<String, Object>>() { }));
+                    for (String term : List.of("name", "number", "jamb", "q", "ref", "receipt")) kept.remove(term);
+                    row.put("filters", json.writeValueAsString(kept));
+                }
+            }
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("rows", rows);
         out.put("total", total);
         out.put("page", pg);
         out.put("size", sz);
-        out.put("kinds", List.of("QUERY", "SUMMARY", "OUTSTANDING", "DETAIL", "EXPORT"));
+        out.put("kinds", List.of("QUERY", "SUMMARY", "OUTSTANDING", "DETAIL", "EXPORT", "INCOME_REPORT"));
         out.put("offices", jdbc.sql("""
                 SELECT a.office AS code, coalesce(o.label, a.office) AS label, count(*) AS uses
                   FROM finance.enquiry_access a LEFT JOIN ref.office o ON o.code = a.office GROUP BY a.office, o.label ORDER BY 2

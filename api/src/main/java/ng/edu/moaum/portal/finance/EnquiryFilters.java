@@ -25,6 +25,11 @@ import org.springframework.util.MultiValueMap;
  * (OfficeScope.actingCollegeFaculties, never a hard-coded college), and a faculty, department, programme or MBBS cohort outside it is
  * refused with OfficeScope.bound's rule and words. The filters as bounded go to the database as one jsonb (finance.enquiry_filter_of) and
  * back to the screen as {@code applied}, from which every export builds its heading.
+ *
+ * <p>V815: the acting office is pinned first (IncomeAccess.pin: a payment report is read only in a reader office), a Students Account
+ * Officer with payment categories assigned is held to them, a Faculty Financial Controller to its faculty (OfficeScope.bound; its cohort
+ * likewise), and two keys more are read for the drill-down of the income report: {@code item} (the report line) and {@code received}
+ * (only payments that brought in money). The key {@code paid} is the database's own and is never read from a request.
  */
 @Component
 class EnquiryFilters {
@@ -40,14 +45,17 @@ class EnquiryFilters {
 
     private final JdbcClient jdbc;
     private final OfficeScope scope;
+    private final IncomeAccess access;
 
-    EnquiryFilters(JdbcClient jdbc, OfficeScope scope) {
+    EnquiryFilters(JdbcClient jdbc, OfficeScope scope, IncomeAccess access) {
         this.jdbc = jdbc;
         this.scope = scope;
+        this.access = access;
     }
 
-    /** the filters as bounded: what goes to the database, whether a College office asked, and the College's faculties */
-    record Applied(Map<String, Object> filters, boolean college, List<String> faculties) {
+    /** the filters as bounded: what goes to the database, whether a College office asked, the College's faculties, whether a Faculty
+     *  Financial Controller asked (its faculty is among the filters) and the acting office */
+    record Applied(Map<String, Object> filters, boolean college, List<String> faculties, boolean facultyBound, String office) {
 
         String text(String key) {
             Object v = filters.get(key);
@@ -67,6 +75,8 @@ class EnquiryFilters {
             if (college) {
                 out.put("facs", faculties);
             }
+            out.put("facultyBound", facultyBound);
+            out.put("office", office);
             return out;
         }
     }
@@ -119,6 +129,7 @@ class EnquiryFilters {
      * date range and no reference, receipt or number reads the University's current session (the College's enquiry reads every session).
      */
     Applied build(MultiValueMap<String, String> p, boolean defaultSession) {
+        access.pin();
         Map<String, Object> f = new LinkedHashMap<>();
         boolean college = scope.actingCollegeOffice();
         List<String> own = college ? scope.actingCollegeFaculties() : List.of();
@@ -198,6 +209,10 @@ class EnquiryFilters {
                 throw new DomainRuleViolation("SCOPE_COLLEGE", "That cohort is not in your college.",
                         new DomainRuleViolation.Remedy("Choose from your own college in the bar; your office bounds what you see.", "You"));
             }
+            if (access.facultyBound() && !cf.equalsIgnoreCase(access.forcedFaculty())) {
+                throw new DomainRuleViolation("SCOPE_FACULTY", "That cohort is not in your faculty.",
+                        new DomainRuleViolation.Remedy("Choose from your own faculty in the bar; your office bounds what you see.", "You"));
+            }
             f.put("cohort", id.toString());
         }
         String adm = one(p, "adm");
@@ -211,6 +226,20 @@ class EnquiryFilters {
                 if (!known.contains(c)) throw bad("category " + c);
             }
             f.put("cats", cats);
+        }
+        // V815: a Students Account Officer with categories assigned reads those alone (none assigned: every category, as before)
+        List<String> assigned = access.assignedCategories();
+        if (!assigned.isEmpty()) {
+            if (cats.isEmpty()) {
+                f.put("cats", assigned);
+            } else {
+                for (String c : cats) {
+                    if (!assigned.contains(c)) {
+                        throw new DomainRuleViolation("SCOPE_CATEGORY", "That payment category is not one assigned to you.",
+                                new DomainRuleViolation.Remedy("Choose from the categories the Bursar assigned to you.", "Bursar"));
+                    }
+                }
+            }
         }
         String purpose = one(p, "purpose");
         if (purpose != null) {
@@ -262,7 +291,18 @@ class EnquiryFilters {
             f.put("src", src);
         }
         put(f, "q", one(p, "q"));
-        return new Applied(f, college, own);
+        // V815: the report line a drill-down opens (upper case, single spaces: how the database names a line), and only the payments that
+        // brought in money; a client's `paid` is never read
+        String item = one(p, "item");
+        if (item != null) {
+            String t = item.toUpperCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+            if (!t.isEmpty()) f.put("item", t);
+        }
+        String received = one(p, "received");
+        if ("1".equals(received) || "true".equalsIgnoreCase(received)) {
+            f.put("received", Boolean.TRUE);
+        }
+        return new Applied(f, college, own, access.facultyBound(), access.office());
     }
 
     private static BigDecimal amount(String v, String what) {
