@@ -89,5 +89,8 @@ The signature is never public. The offices above read it, and an applicant or a 
   - A letter WinAnsi cannot print is folded to its base letter (a Yoruba dotted O as O) rather than printed as "?". A note that
   would run into the foot of the page starts the next page. The line "name · number · generated", which ran into the letter's standard
   footer, is gone: that footer already carries the application number and the date.
+- **The COURSE line (9 December 2026).** It prints the programme's name alone, as the catalogue states it ("M.Sc. Clinical Psychology"); the award's code that
+  followed it in brackets ("(MSC)") is no longer printed, on any programme's letter, the applicant's and the student's alike (the owner's word:
+  "remove (MSC) from admission letter for all programme"). Nothing is stored differently: the programme's award is still kept and shown on the desks.
 - **Students' requests.** A student's **Request a document** wizard offers only the kinds a student may request. Before V800 it also
   listed the admission letter and the screening forms, which the API refused.

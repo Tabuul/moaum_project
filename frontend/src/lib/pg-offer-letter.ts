@@ -136,7 +136,8 @@ export function pgOfferPages(s: PgOfferLetter, art: PgOfferArt): Page[] {
   y = p.paragraph(L, y, "I am pleased to confirm your offer of provisional admission into the Rev. Fr. Moses Orshio Adasu University, Makurdi, as approved by the Postgraduate School, as follows:", A4.w - 2 * L, 10, 1.4) - 8;
 
   const line = (k: string, v: string) => { p.text(L, y, k, 10.5, true); p.text(L + 130, y, clean(v), 10.5, true); y -= 17; };
-  line("COURSE:", `${s.programme}${s.award ? ` (${s.award})` : ""}`);
+  // the programme as the catalogue names it (M.Sc. Clinical Psychology): the award's code in brackets after it ((MSC)) is not printed (the owner, 9 December 2026)
+  line("COURSE:", s.programme);
   if (s.specialisation) line("SPECIALISATION:", s.specialisation.toUpperCase());
   line("PROGRAMME:", "POSTGRADUATE");
   line("FACULTY:", s.faculty);

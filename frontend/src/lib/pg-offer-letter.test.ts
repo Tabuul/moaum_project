@@ -179,3 +179,13 @@ test("a name with letters the PDF cannot print is folded to their base letters, 
   assert.ok(words.includes("Secretary - Postgraduate School's Office"), "a dash and a curly apostrophe stand in as the writer prints them");
   assert.ok(!words.some((w) => w.includes("?")));
 });
+
+test("the COURSE line is the programme's name alone: the award's code in brackets after it is not printed, whatever the programme (the owner, 9 December 2026)", () => {
+  for (const [programme, award] of [["Clinical Psychology", "MSC"], ["Computer Science", "M.Sc."], ["Public Health", "MPH"], ["Education", null]] as const) {
+    const { lines } = readBack(draw(TEMPLATE, null, { programme, award }).bytes);
+    const course = lines.find((l) => l.s === programme);
+    assert.ok(course, `the course line reads ${programme}: ${lines.map((l) => l.s).filter((w) => w.includes(programme)).join(" | ")}`);
+    assert.ok(!lines.some((l) => l.s.includes("(") && l.s.includes(programme)), "no bracket follows the programme");
+    if (award) assert.ok(!lines.some((l) => l.s.includes(`(${award})`)), "the award's code is nowhere on the letter in brackets");
+  }
+});
