@@ -91,6 +91,18 @@ Officer) and History. Filters: faculty, programme, level (with "Outside the prog
 all), use, semester, spillover, students. Tick lines and choose **Remove selected** for a bulk removal with its preview. The Excel and
 PDF reports carry the status when they list more than the lines in force.
 
+**The sessions listed (10 December 2026).** The session selector, the Session field of **Add an item** and the copy-from list offer every
+session from **2009/2010** to the newest session on the academic calendar (and the session in the address), newest first. The calendar
+itself begins later (the owner's screen stopped at 2018/2019), and the old portal's students came in from 2009, so the school-fee history
+the Bursary has to state and reconcile reaches back further than the calendar. A fee line names its session as text
+(`finance.fee_schedule.session`, no key to the calendar), so the list is made in the screen (`feeSetupSessions` in `lib/sessions.ts`, floor
+`FEE_SETUP_FIRST_SESSION`), and **nothing is added to the academic calendar**: no cohort, level or spillover reading sees a session that is
+only listed here (those count sessions by their names). Two things to know before lines are stated for an old session. (1) Where no
+*Assess from* session is set on Historical Fees & Clearance, the first session assessed is the earliest session that has a fee line
+(`finance.historical_start`), so one line in 2009/2010 would make every student's account be assessed from then and a session between with
+no lines at all would read "requires review"; set *Assess from* first, or state the sessions in order. (2) *Assess from* is a key to the
+calendar, so it can be set no earlier than the earliest calendar session until the earlier sessions are put on the calendar.
+
 ## API
 
 | Method | Path | |

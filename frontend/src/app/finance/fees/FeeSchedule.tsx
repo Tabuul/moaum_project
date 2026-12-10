@@ -95,7 +95,7 @@ function transferFeeRevision(v: Record<string, unknown>): TransferFeeRevision {
 const naira = (n: number | string) => `₦${Number(n).toLocaleString("en-NG")}`;
 const whenStated = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : null);
 
-export function FeeSchedule({ session, schedule, open, faculties, feeGroups, programmes, applicantFees, feeItems, sessions, actingOffice, gstFee = null, siwesFee = null, iutFee = null, feePolicy = null, permissions = null, pgStages = [] }: { gstFee?: GstFeePage | null; siwesFee?: SiwesFeeView | null; iutFee?: IutFeeView | null; feePolicy?: "CARRY" | "REFUSE" | null; permissions?: string[] | null; pgStages?: PgStageOption[]; session: string; schedule: Schedule; open: OpenReference[]; faculties: { code: string; name: string }[]; feeGroups: FeeGroup[]; programmes: ProgrammeOption[]; applicantFees: ApplicantFees | null; feeItems: FeeItem[]; sessions: string[]; actingOffice: string | null }) {
+export function FeeSchedule({ session, schedule, open, faculties, feeGroups, programmes, applicantFees, feeItems, sessions, feeSessions = sessions, actingOffice, gstFee = null, siwesFee = null, iutFee = null, feePolicy = null, permissions = null, pgStages = [] }: { gstFee?: GstFeePage | null; siwesFee?: SiwesFeeView | null; iutFee?: IutFeeView | null; feePolicy?: "CARRY" | "REFUSE" | null; permissions?: string[] | null; pgStages?: PgStageOption[]; session: string; schedule: Schedule; open: OpenReference[]; faculties: { code: string; name: string }[]; feeGroups: FeeGroup[]; programmes: ProgrammeOption[]; applicantFees: ApplicantFees | null; feeItems: FeeItem[]; sessions: string[]; feeSessions?: string[]; actingOffice: string | null }) {
   const router = useRouter();
   const queryNav = useQueryNav();
   const may = actingOffice === "bursar" || actingOffice === "super";
@@ -532,7 +532,7 @@ export function FeeSchedule({ session, schedule, open, faculties, feeGroups, pro
       )}
       <Panel title={`The charges for ${session}`} right={<span className="row">
         <select aria-label="Session" className="ctl" style={{ width: "auto" }} value={session} onChange={(e) => { if (e.target.value !== session) queryNav(`/finance/fees?session=${encodeURIComponent(e.target.value)}`); }}>
-          {(sessions.length ? sessions : [session]).map((s) => <option key={s} value={s}>{s}</option>)}
+          {(feeSessions.length ? feeSessions : [session]).map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
         <Btn kind="primary" disabled={!can("CREATE_FEE_STRUCTURE")} onClick={() => { setEditingId(null); setAdding(true); setEdits({}); }}>Add an item</Btn>
       </span>}>
@@ -676,7 +676,7 @@ export function FeeSchedule({ session, schedule, open, faculties, feeGroups, pro
       <SpillBasis session={session} may={actingOffice === "bursar" || actingOffice === "super"} mayFees={mayFees} />
       {/* V580: what correcting every waiting level would do to the current session's charges */}
       <LevelFeeEffectRun mayStart={mayFees} mayStateFees={mayFees} mayCorrect={["academic", "registrar", "dregistrar", "super"].includes(actingOffice ?? "")} />
-      <FeeCopy session={session} sessions={sessions} may={mayFees} />
+      <FeeCopy session={session} sessions={feeSessions} may={mayFees} />
       {/* V520: every change to the session's fee lines, from the audit trail */}
       <FeeHistory session={session} />
       {mayFees ? (
@@ -766,7 +766,7 @@ export function FeeSchedule({ session, schedule, open, faculties, feeGroups, pro
           ) : null}
           {val("item") === "__other__" ? <Field id="fio" label="Item name" hint="The name this charge appears under"><input id="fio" className="ctl" value={val("itemOther")} onChange={(e) => setEdits({ ...edits, itemOther: e.target.value })} placeholder="e.g. Faculty dues" /></Field> : null}
           <div className="grid grid--2">
-            <Field id="fs" label="Session" hint={editingId ? "A line stays in its session; state it in another session and remove it here" : "Which session this charge is for"}><select id="fs" className="ctl" disabled={!!editingId} value={addSession} onChange={(e) => setEdits({ ...edits, addSession: e.target.value })}>{(sessions.length ? sessions : [session]).map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
+            <Field id="fs" label="Session" hint={editingId ? "A line stays in its session; state it in another session and remove it here" : "Which session this charge is for"}><select id="fs" className="ctl" disabled={!!editingId} value={addSession} onChange={(e) => setEdits({ ...edits, addSession: e.target.value })}>{(feeSessions.length ? feeSessions : [session]).map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
             <Field id="fsem" label="Semester" hint="Blank for the whole session"><select id="fsem" className="ctl" value={val("semester")} onChange={(e) => setEdits({ ...edits, semester: e.target.value })}><option value="">Whole session</option><option value="1">First semester</option><option value="2">Second semester</option></select></Field>
           </div>
           <Field id="fk" label="Kind" hint="A late fee is charged only during the window's late period, when the obligation was not met in time">

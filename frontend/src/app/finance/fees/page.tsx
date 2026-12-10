@@ -5,7 +5,7 @@ import { FeeSchedule, type Schedule, type OpenReference, type FeeGroup, type Pro
 import type { GstFeePage } from "@/lib/gst";
 import type { SiwesFeeView } from "@/lib/siwes";
 import type { IutFeeView } from "./IutFeePanel";
-import { sessionByDate } from "@/lib/sessions";
+import { feeSetupSessions, sessionByDate } from "@/lib/sessions";
 
 export const dynamic = "force-dynamic";
 
@@ -59,6 +59,7 @@ export default async function FeesPage({ searchParams }: { searchParams: Promise
           feePolicy={feePolicy.ok ? feePolicy.data.policy : null}
           feeItems={feeItems.ok ? feeItems.data : []}
           sessions={sessions.ok ? sessions.data.map((s) => s.name) : [session]}
+          feeSessions={feeSetupSessions(sessions.ok ? sessions.data.map((s) => s.name) : [], session)}
           actingOffice={me.ok ? me.data.activeOffice : null}
           permissions={feePerms.ok ? feePerms.data.permissions : null}
           pgStages={pgStages.ok ? pgStages.data : []}
