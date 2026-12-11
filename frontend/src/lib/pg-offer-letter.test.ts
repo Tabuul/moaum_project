@@ -189,3 +189,26 @@ test("the COURSE line is the programme's name alone: the award's code in bracket
     if (award) assert.ok(!lines.some((l) => l.s.includes(`(${award})`)), "the award's code is nowhere on the letter in brackets");
   }
 });
+
+test("the letter carries the logo and a diagonal ADMISSION LETTER watermark on every page, drawn behind the content", () => {
+  // a crest so the logo watermark is drawn; long notes/title push the signatory block to a second page so both pages are checked
+  const crest = { data: fakeJpeg(600, 600), width: 600, height: 600 };
+  const longNotes = Array.from({ length: 16 }, (_, i) => `Note ${i + 1}: ${"the applicant should read this carefully before acceptance ".repeat(2)}`).join("\n");
+  const pages = pgOfferPages({ ...LETTER, template: { ...TEMPLATE, remarks: longNotes }, signature: null },
+    { crest, signature: null, qr: fakeQr(), today: "2026-12-11" });
+  assert.ok(pages.length >= 2, "the long letter runs to a second page");
+  for (const pg of pages) {
+    const stream = pg.ops.join("\n");
+    // the diagonal text: one 45 degrees (cos=sin=0.7071) text matrix carrying ADMISSION LETTER
+    const diag = pg.ops.findIndex((o) => /0\.7071 0\.7071 -0\.7071 0\.7071 .* Tm \(ADMISSION LETTER\) Tj/.test(o));
+    assert.ok(diag >= 0, "the diagonal ADMISSION LETTER watermark is on the page");
+    // the logo watermark: a faint (GSW) image draw
+    const logo = pg.ops.findIndex((o) => /\/GSW gs .* cm \/Im\d+ Do Q/.test(o));
+    assert.ok(logo >= 0, "the faint logo watermark is on the page");
+    // both are drawn before the first line of letter text — so the content sits on top of the mark, which shows only in the whitespace
+    const firstText = pg.ops.findIndex((o) => /Td \(.*\) Tj/.test(o));
+    assert.ok(firstText >= 0, "the page carries text");
+    assert.ok(diag < firstText && logo < firstText, "the watermarks are drawn before the content");
+    assert.ok(stream.indexOf("ADMISSION LETTER") < stream.search(/Td \(/), "the mark precedes the first line of text in the stream");
+  }
+});

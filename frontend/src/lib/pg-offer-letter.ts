@@ -178,5 +178,24 @@ export function pgOfferPages(s: PgOfferLetter, art: PgOfferArt): Page[] {
     footer.forEach((f, i) => pg.text(L, FOOT.last + (footer.length - 1 - i) * FOOT.lead, f, FOOT.size, false, [0.4, 0.4, 0.4]));
     pg.text(L, 52, `Scan the code to verify this offer, or enter the application number and the code ${code} on the portal`, 7.5, false, [0.4, 0.4, 0.4]);
   }
+
+  // the watermarks behind the whole letter, on every page: the crest (the University's logo) large and faint in the middle, and
+  // "Admission Letter" across the page on the diagonal. They are drawn FIRST on each page — the content already built above is kept and
+  // re-appended over them — so the mark shows through the whitespace and never over the words (the Page class draws in order).
+  for (const pg of pages) watermark(pg, art.crest);
+
   return pages;
 }
+
+/** draw the logo and the diagonal "Admission Letter" mark beneath a page's existing content. The crest fills a centred square at the
+ *  Page's faint watermark opacity; the text is one big 45° line, centred, light enough to read the letter through it. */
+function watermark(pg: Page, crest: Image | null): void {
+  const content = pg.ops;
+  pg.ops = [];
+  if (crest) pg.imageWatermark(A4.w / 2 - WATERMARK.logo / 2, A4.h / 2 - WATERMARK.logo / 2, WATERMARK.logo, WATERMARK.logo, crest);
+  pg.bigDiagonalWatermark("ADMISSION LETTER", WATERMARK.textSize, WATERMARK.textGrey);
+  pg.ops.push(...content);
+}
+
+/** the logo square's side (pt), and the diagonal text's size and grey (0 black … 1 white) */
+const WATERMARK = { logo: 330, textSize: 50, textGrey: 0.86 } as const;
